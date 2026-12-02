@@ -7,6 +7,10 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.26] - 2026-12-02
+### Adicionado
+- Tudo o que ficava fixo nos recursos novos agora vem do JSON: `telemetria.excluir` (blocos que não vão no envio); `seguranca.pin` (tentativas e bloqueio do PIN por sistema, antes fixos em 5 e 5 min); `aparencia.indicadorPaginas`; `avisoNaoInstalado` no item com `pacote`; `audio.canal` (notificação, alarme ou mídia) e `textoBotao` nas notificações; textos e opções da tela de `autenticacao` (`titulo`, `rotulo`, `textoEntrar`, `botaoCamera`, `textoCamera`, `teclado`, `mostrarNome`, `permitirSair`, `textoSair`).
+
 ## [1.0.25] - 2026-12-02
 ### Adicionado
 - **Páginas no hub**: `aparencia.itensPorPagina` (cartões por página) e `pagina` por item; o usuário troca de página deslizando para os lados, com bolinhas indicando a atual.

@@ -171,4 +171,14 @@ class NotificacoesParserTest {
         val p = parse("""{"mensagem":"m","botoes":[{"texto":"Ouvi","confirma":true},{"texto":"Depois"}]}""").popups.single()
         assertTrue(p.botoes[0].confirma); assertFalse(p.botoes[1].confirma)
     }
+
+    @Test fun audio_canal_eTextoDoBotao() {
+        assertEquals("alarme", parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3","canal":"ALARME"}}""").popups.single().audio!!.canal)
+        assertEquals("midia", parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3","canal":"midia"}}""").popups.single().audio!!.canal)
+        assertEquals("notificacao", parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3","canal":"outro"}}""").popups.single().audio!!.canal)
+        assertEquals("notificacao", parse("""{"mensagem":"m","audio":"https://a.com/x.mp3"}""").popups.single().audio!!.canal)
+        assertEquals("Entendi", parse("""{"tipo":"audio","audio":"https://a.com/x.mp3","confirmarVisto":true,"textoBotao":"Entendi"}""").popups.single().botoes[0].texto)
+        assertEquals("Fechar", parse("""{"mensagem":"m","textoBotao":"Fechar"}""").popups.single().botoes[0].texto)
+        assertEquals("OK", parse("""{"mensagem":"m"}""").popups.single().botoes[0].texto)
+    }
 }

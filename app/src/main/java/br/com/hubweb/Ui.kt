@@ -137,6 +137,7 @@ fun LauncherScreen(
     /** Colaborador identificado (bloco `autenticacao`) e a saída dele; null = ninguém / sem autenticação. */
     colaborador: String? = null,
     onSair: (() -> Unit)? = null,
+    textoSair: String = "Sair",
 ) {
     var askPassword by remember { mutableStateOf(false) }
     val ap = repo.aparencia
@@ -192,7 +193,7 @@ fun LauncherScreen(
             }
             if (colaborador != null) {
                 Text(colaborador, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
-                if (onSair != null) TextButton(onClick = onSair) { Text("Sair") }
+                if (onSair != null) TextButton(onClick = onSair) { Text(textoSair) }
             }
             // Escolha dos botões flutuantes (calculadora e URLs da lista); aceso = há algum ligado.
             IconButton(onClick = onFloating) {
@@ -234,7 +235,7 @@ fun LauncherScreen(
                 HorizontalPager(pager, Modifier.weight(1f)) { i ->
                     HubGrade(linhasPorPagina[i], ap.colunas, ajusteNome, onOpen, onLimparCache, Modifier.fillMaxSize())
                 }
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
+                if (ap.indicadorPaginas) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
                     repeat(paginas.size) { i ->
                         Box(
                             Modifier.padding(horizontal = 4.dp).size(if (i == pager.currentPage) 10.dp else 7.dp).clip(CircleShape)

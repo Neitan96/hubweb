@@ -28,6 +28,8 @@ class TelemetriaConfig(
     /** Token próprio; se ausente, usa o da lista quando for o mesmo servidor. */
     val token: String?,
     val localizacao: Boolean,
+    /** Blocos do payload que NÃO vão no envio (ex.: "hardware", "permissoes"); `timestamp` e `dispositivo` sempre vão. */
+    val excluir: Set<String> = emptySet(),
 )
 
 /**
@@ -78,6 +80,8 @@ class Aparencia(
     val toquesSecreto: Int = 7,
     /** Colunas do grid do hub (1 a 8); 0 = automático, conforme a largura da tela. */
     val colunas: Int = 0,
+    /** Mostra as bolinhas que indicam a página do hub (só com páginas). */
+    val indicadorPaginas: Boolean = true,
     /** Quantos cartões por página do hub; 0 = tudo numa tela só. Com páginas, o usuário troca deslizando para os lados. */
     val itensPorPagina: Int = 0,
 )
@@ -741,6 +745,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     pagina = o.optInt("pagina", 0).coerceIn(0, 50),
                     pacote = pacote,
                     autenticar = o.bool("autenticar", false),
+                    avisoNaoInstalado = o.str("avisoNaoInstalado")?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
                 )
             }
             return out.distinctBy { it.id }
@@ -945,6 +950,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     frequenciaSegundos = t.optInt("frequenciaSegundos", 60).coerceIn(10, 86_400),
                     token = t.str("token")?.trim()?.takeIf { it.isNotEmpty() },
                     localizacao = t.bool("localizacao", true),
+                    excluir = t.optJSONArray("excluir")?.let { a -> (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() }.toSet() }.orEmpty(),
                 )
             }
             // "eventos": {"url": "https://...", "token": "...", "ativo": true}. Sem "url" os eventos usam o endpoint da telemetria.
@@ -986,6 +992,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     ocultarAvisoLista = a.bool("ocultarAvisoLista", false),
                     toquesSecreto = a.optInt("toquesSecreto", 7).coerceIn(3, 20),
                     colunas = a.optInt("colunas", 0).let { if (it <= 0) 0 else it.coerceIn(1, 8) },
+                    indicadorPaginas = a.bool("indicadorPaginas", true),
                     itensPorPagina = a.optInt("itensPorPagina", 0).let { if (it <= 0) 0 else it.coerceIn(1, 200) },
                 )
             }

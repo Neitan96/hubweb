@@ -144,6 +144,8 @@ data class AppItem(
     val pacote: String? = null,
     /** Só abre depois de o colaborador se identificar (bloco `autenticacao` da lista). */
     val autenticar: Boolean = false,
+    /** Texto do aviso quando o app do `pacote` não está instalado; null = o padrão. */
+    val avisoNaoInstalado: String? = null,
 ) {
     val id: String get() = "$nome|$urlInicial"
 

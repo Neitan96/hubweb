@@ -434,6 +434,8 @@ class Telemetry(
                 "usuarioAtual",
                 t?.current()?.let { JSONObject().put("sistema", it.sistema).put("login", it.login) } ?: JSONObject.NULL,
             )
+            // `telemetria.excluir`: o administrador tira os blocos que não quer receber (menos o timestamp e o dispositivo).
+            for (k in cfg.excluir) if (k != "timestamp" && k != "dispositivo") remove(k)
         }
     }
 

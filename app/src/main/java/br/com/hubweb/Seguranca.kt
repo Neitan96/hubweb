@@ -105,6 +105,9 @@ class AdulteradoConfig(val acao: String, val verificar: Set<String>, val assinat
     }
 }
 
+/** Limite de erros do PIN por sistema (`pinSha256`): depois de [tentativasMaximas] erros seguidos, todos os PINs ficam bloqueados por [bloqueioMinutos]. */
+class PinConfig(val tentativasMaximas: Int = 5, val bloqueioMinutos: Int = 5)
+
 /** Proteção das Configurações do app. */
 class ProtecaoConfig(
     val tentativasMaximas: Int,
@@ -123,6 +126,7 @@ class SegurancaConfig(
     /** Diferença (min) entre o relógio do aparelho e o do servidor a partir da qual sai o alerta; 0 = sem alerta. */
     val alertarDesvioMinutos: Int,
     val bloquearCapturaTela: Boolean,
+    val pin: PinConfig = PinConfig(),
 ) {
     companion object {
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).trim().takeIf { it.isNotEmpty() }
@@ -183,7 +187,10 @@ class SegurancaConfig(
                 )
             }
             val relogio = o.optJSONObject("relogio")?.optInt("alertarDesvioMinutos", 5)?.coerceIn(0, 1_440) ?: 5
-            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false))
+            val pin = o.optJSONObject("pin")?.let { p ->
+                PinConfig(p.optInt("tentativasMaximas", 5).coerceIn(1, 50), p.optInt("bloqueioMinutos", 5).coerceIn(1, 1_440))
+            } ?: PinConfig()
+            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false), pin)
         }
     }
 }

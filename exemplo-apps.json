@@ -99,6 +99,8 @@
     "toquesSecreto_doc": "Quantos toques rápidos (cada um a menos de 1,5 s do anterior) no título ou na logo abrem as configurações. De 3 a 20; padrão 7. Funciona também com a engrenagem visível.",
     "colunas": 0,
     "colunas_doc": "Quantas colunas o grid do hub tem, de 1 a 8. 0 (padrão) ou ausente = automático: o número de colunas depende da largura da tela. Com valor fixo, os cartões se ajustam à largura (muitas colunas em tela estreita deixam o nome do sistema cortado).",
+    "indicadorPaginas": true,
+    "indicadorPaginas_doc": "Mostra as bolinhas que indicam a página do hub quando há páginas (padrão true).",
     "itensPorPagina": 0,
     "itensPorPagina_doc": "OPCIONAL (padrão 0). Divide o hub em páginas, que o usuário troca deslizando para os lados (com bolinhas indicando a página). É o número de cartões por página (1 a 200), na ordem de grupo, ordem e nome; 0 ou ausente = tudo numa tela só. Se algum item tem 'pagina', vale ela e este número é ignorado."
   },
@@ -206,7 +208,25 @@
     "bloqueioMinutos": 5,
     "bloqueioMinutos_doc": "Por quanto tempo a entrada fica bloqueada depois das tentativas (1 a 1440; padrão 5). Gera o alerta 'autenticacao_bloqueada'.",
     "mensagem": "Passe o crachá ou digite a matrícula.",
-    "mensagem_doc": "Texto da tela de entrada (padrão: 'Identifique-se para usar o aplicativo.')."
+    "mensagem_doc": "Texto da tela de entrada (padrão: 'Identifique-se para usar o aplicativo.').",
+    "titulo": "Identificação",
+    "titulo_doc": "Título da janela de entrada de um sistema (padrão 'Identificação').",
+    "rotulo": "Matrícula ou crachá",
+    "rotulo_doc": "Rótulo do campo de digitação (padrão 'Matrícula ou crachá').",
+    "textoEntrar": "Entrar",
+    "textoEntrar_doc": "Texto do botão de confirmar (padrão 'Entrar').",
+    "botaoCamera": true,
+    "botaoCamera_doc": "Mostra o botão de ler o crachá pela câmera (padrão true). false deixa só o campo (o leitor do coletor continua digitando nele).",
+    "textoCamera": "Ler crachá com a câmera",
+    "textoCamera_doc": "Texto do botão da câmera (padrão 'Ler crachá com a câmera').",
+    "teclado": "texto",
+    "teclado_doc": "Teclado do campo: 'texto' (padrão) ou 'numerico' (para matrículas só com números).",
+    "mostrarNome": true,
+    "mostrarNome_doc": "Mostra o nome do colaborador no cabeçalho do hub (padrão true).",
+    "permitirSair": true,
+    "permitirSair_doc": "Mostra o botão Sair no cabeçalho do hub (padrão true). false deixa a saída só por 'sessaoMinutos' e 'inatividadeMinutos'.",
+    "textoSair": "Sair",
+    "textoSair_doc": "Texto do botão Sair (padrão 'Sair')."
   },
   "autenticacao_doc": "OPCIONAL. Veja o README (seção 'Autenticação do colaborador').",
   "seguranca": {
@@ -289,6 +309,13 @@
     },
     "relogio_doc": "Veja acima.",
     "bloquearCapturaTela": false,
+    "pin": {
+      "tentativasMaximas": 5,
+      "tentativasMaximas_doc": "PINs errados seguidos (de qualquer sistema com 'pinSha256') até bloquear todos os PINs (1 a 50; padrão 5).",
+      "bloqueioMinutos": 5,
+      "bloqueioMinutos_doc": "Por quanto tempo os PINs ficam bloqueados (1 a 1440; padrão 5)."
+    },
+    "pin_doc": "OPCIONAL. Limite de erros do PIN por sistema.",
     "bloquearCapturaTela_doc": "true impede captura de tela e gravação em todo o app. Para só alguns sistemas, use 'bloquearCaptura' no item de apps."
   },
   "seguranca_doc": "OPCIONAL. Todas as partes são opcionais.",
@@ -302,7 +329,9 @@
     "token": null,
     "token_doc": "Token opcional (Authorization: Bearer). Sem ele, vale o token da lista, se a URL for do mesmo servidor. Aqui vale null (sem token próprio).",
     "localizacao": true,
-    "localizacao_doc": "false não pede nem envia a localização (padrão true). Com true, o Android pede a permissão ao usuário na primeira abertura."
+    "localizacao_doc": "false não pede nem envia a localização (padrão true). Com true, o Android pede a permissão ao usuário na primeira abertura.",
+    "excluir": ["permissoes"],
+    "excluir_doc": "OPCIONAL. Blocos que o app NÃO manda na telemetria, para reduzir o tamanho do envio: hardware, seguranca, uso, usuarios, usuarioAtual, localizacao, rede, bateria, app, lista, dicas, politicas, relogio, configuracoes, atualizacao, segundoPlano, notificacoes, autenticacao, colaborador, comandos, permissoes. 'timestamp' e 'dispositivo' sempre vão. Cuidado com 'uso': o que ele acumula é descartado depois de cada envio."
   },
   "telemetria_doc": "Bloco opcional.",
 
@@ -518,6 +547,8 @@
     {
       "nome": "Câmera",
       "pacote": "com.android.camera2",
+      "avisoNaoInstalado": "A câmera não está disponível neste aparelho.",
+      "avisoNaoInstalado_doc": "OPCIONAL. Texto do aviso quando o app do 'pacote' não está instalado (padrão: '<nome>: app não instalado neste aparelho.').",
       "pacote_doc": "OPCIONAL. Nome do pacote de um APP INSTALADO NO APARELHO (ex.: com.android.chrome). O cartão aparece no hub e abre esse app no lugar de uma URL (não precisa de urlInicial). Ícone: o do próprio app, ou o 'icone' em base64. Vale 'horarios', 'pin', 'autenticar' e o bloqueio do aparelho. Se o app não estiver instalado, mostra um aviso. No kiosk com device owner o pacote é liberado para abrir. O app abre fora do HubWeb: o uso dele não entra na telemetria, só o evento 'app_aberto'."
     },
 

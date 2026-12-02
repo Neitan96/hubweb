@@ -18,11 +18,11 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 $esperado = @{
   'raiz'              = @('autenticacao','seguranca','notificacoes','alertas','comandos','removerSerial','nomeDispositivo','desativado','mensagemDesativado','remover','desativarSemListaHoras','motorPadrao','webviewMinimo','abrirAoEntrar','novaConfigUrl','novoToken','timeoutInatividadeMinutos','sistemasAbertos','apps','fundoUrl','rodape','senhaSha256','senha','modoKiosk','aparencia','dicas','atualizacao','telemetria','eventos','calculadora')
   'horarios'          = @('de','ate','dias','horaInicio','horaFim')
-  'apps[]'            = @('nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','horarios','permitirLimparCache','bloquearCaptura','pagina','pacote','autenticar','pin','pinSha256','pinValidadeMinutos','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
+  'apps[]'            = @('nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','horarios','permitirLimparCache','bloquearCaptura','pagina','pacote','avisoNaoInstalado','autenticar','pin','pinSha256','pinValidadeMinutos','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
   'sistemasAbertos[]' = @('ramMinimaMb','quantidade')
   'abrirAoEntrar'     = @('sistema','url','quando')
   'barra'             = @('visivel','voltar','atualizar','inicio')
-  'aparencia'         = @('nome','logoUrl','logoAltura','ocultarAtualizar','ocultarConfiguracoes','ocultarUltimaAtualizacao','ocultarAvisoLista','toquesSecreto','colunas','itensPorPagina')
+  'aparencia'         = @('nome','logoUrl','logoAltura','ocultarAtualizar','ocultarConfiguracoes','ocultarUltimaAtualizacao','ocultarAvisoLista','toquesSecreto','colunas','indicadorPaginas','itensPorPagina')
   'dicas'             = @('url','token')
   'atualizacao'       = @('lista','dicas','app')
   'atualizacao.lista' = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo','segundoPlanoHoras','somenteConfiguracoes','botaoNoHub')
@@ -30,10 +30,11 @@ $esperado = @{
   'atualizacao.app'   = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo','somenteConfiguracoes','rollout','versaoMaxima','versaoMinima')
   'rollout'           = @('percentual','apartirDe','somente')
   'alertas'           = @('bateriaPercentual','armazenamentoMb')
-  'autenticacao'      = @('app','sistemas','url','token','codigos','semRede','sessaoMinutos','inatividadeMinutos','tentativasMaximas','bloqueioMinutos','mensagem')
+  'autenticacao'      = @('app','sistemas','url','token','codigos','semRede','sessaoMinutos','inatividadeMinutos','tentativasMaximas','bloqueioMinutos','mensagem','titulo','rotulo','textoEntrar','botaoCamera','textoCamera','teclado','mostrarNome','permitirSair','textoSair')
   'codigos[]'         = @('codigo','nome')
   'notificacoes'      = @('url','token','frequenciaSegundos','ativo')
-  'seguranca'         = @('redes','cerca','adulterado','configuracoes','relogio','bloquearCapturaTela')
+  'seguranca'         = @('redes','cerca','adulterado','configuracoes','relogio','bloquearCapturaTela','pin')
+  'seguranca.pin'     = @('tentativasMaximas','bloqueioMinutos')
   'seguranca.redes'   = @('permitidas','acao','tolerarSegundos','dadosMoveis','ethernet','semRede','semLeitura')
   'redes.permitidas[]' = @('ssid','bssid')
   'seguranca.cerca'   = @('locais','acao','tolerarSegundos','semLocalizacao','idadeMaximaMinutos')
@@ -42,7 +43,7 @@ $esperado = @{
   'seguranca.configuracoes' = @('tentativasMaximas','bloqueioMinutos','trancarAposMinutos','exigirSenha')
   'seguranca.relogio' = @('alertarDesvioMinutos')
   'comandos[]'        = @('id','tipo','sistema','url','alvo')
-  'telemetria'        = @('url','frequenciaSegundos','token','localizacao')
+  'telemetria'        = @('url','frequenciaSegundos','token','localizacao','excluir')
   'eventos'           = @('url','token','ativo','erros')
   'calculadora'       = @('habilitada','obrigatoria','inicial','travada','posicao')
   'posicao'           = @('x','y')
@@ -75,7 +76,7 @@ function Visita($o, [string]$bloco) {
       'raiz|alertas'      { Visita $filho 'alertas' }
       'raiz|notificacoes' { Visita $filho 'notificacoes' }
       'raiz|autenticacao' { Visita $filho 'autenticacao'; foreach ($i in @($filho.codigos)) { Visita $i 'codigos[]' } }
-      'raiz|seguranca'    { Visita $filho 'seguranca'; Visita $filho.redes 'seguranca.redes'; foreach ($i in @($filho.redes.permitidas)) { Visita $i 'redes.permitidas[]' }; Visita $filho.cerca 'seguranca.cerca'; foreach ($i in @($filho.cerca.locais)) { Visita $i 'cerca.locais[]' }; Visita $filho.adulterado 'seguranca.adulterado'; Visita $filho.configuracoes 'seguranca.configuracoes'; Visita $filho.relogio 'seguranca.relogio' }
+      'raiz|seguranca'    { Visita $filho 'seguranca'; Visita $filho.redes 'seguranca.redes'; foreach ($i in @($filho.redes.permitidas)) { Visita $i 'redes.permitidas[]' }; Visita $filho.cerca 'seguranca.cerca'; foreach ($i in @($filho.cerca.locais)) { Visita $i 'cerca.locais[]' }; Visita $filho.adulterado 'seguranca.adulterado'; Visita $filho.configuracoes 'seguranca.configuracoes'; Visita $filho.relogio 'seguranca.relogio'; Visita $filho.pin 'seguranca.pin' }
       'raiz|comandos'     { foreach ($i in @($filho)) { Visita $i 'comandos[]' } }
       'raiz|telemetria'   { Visita $filho 'telemetria' }
       'raiz|eventos'      { Visita $filho 'eventos' }

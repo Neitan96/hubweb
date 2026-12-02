@@ -73,6 +73,20 @@ class AutenticacaoConfig(
     val bloqueioMinutos: Int,
     /** Texto na tela de entrada; null = o padrão. */
     val mensagem: String?,
+    /** Textos e opções da tela de entrada. */
+    val titulo: String = "Identificação",
+    val rotulo: String = "Matrícula ou crachá",
+    val textoEntrar: String = "Entrar",
+    val textoCamera: String = "Ler crachá com a câmera",
+    val textoSair: String = "Sair",
+    /** Mostra o botão de ler o crachá pela câmera. */
+    val botaoCamera: Boolean = true,
+    /** Mostra o nome do colaborador no cabeçalho do hub. */
+    val mostrarNome: Boolean = true,
+    /** Mostra o botão Sair no cabeçalho do hub. */
+    val permitirSair: Boolean = true,
+    /** Teclado do campo: "texto" (padrão) ou "numerico" (matrículas só com números). */
+    val teclado: String = "texto",
 ) {
     fun exige(item: AppItem): Boolean = app || item.autenticar || item.nome.lowercase() in sistemas
 
@@ -101,6 +115,15 @@ class AutenticacaoConfig(
                 tentativasMaximas = o.optInt("tentativasMaximas", 5).coerceIn(1, 50),
                 bloqueioMinutos = o.optInt("bloqueioMinutos", 5).coerceIn(1, 1440),
                 mensagem = str("mensagem")?.take(300),
+                titulo = str("titulo")?.take(60) ?: "Identificação",
+                rotulo = str("rotulo")?.take(60) ?: "Matrícula ou crachá",
+                textoEntrar = str("textoEntrar")?.take(30) ?: "Entrar",
+                textoCamera = str("textoCamera")?.take(60) ?: "Ler crachá com a câmera",
+                textoSair = str("textoSair")?.take(30) ?: "Sair",
+                botaoCamera = if (o.isNull("botaoCamera")) true else o.optBoolean("botaoCamera", true),
+                mostrarNome = if (o.isNull("mostrarNome")) true else o.optBoolean("mostrarNome", true),
+                permitirSair = if (o.isNull("permitirSair")) true else o.optBoolean("permitirSair", true),
+                teclado = if (str("teclado")?.lowercase() in listOf("numerico", "numérico", "numero")) "numerico" else "texto",
             )
         }
     }
@@ -304,6 +327,7 @@ class Autenticacao(
 /** Campo de matrícula/crachá com leitura pela câmera. O leitor físico do coletor digita o código e manda Enter. */
 @Composable
 private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (String) -> Unit) {
+    val cfg = auth.config
     var texto by remember { mutableStateOf("") }
     val foco = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
@@ -312,19 +336,22 @@ private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (Stri
         OutlinedTextField(
             value = texto, onValueChange = { texto = it; auth.limparErro() },
             modifier = Modifier.fillMaxWidth().focusRequester(foco), singleLine = true,
-            label = { Text(auth.erro ?: "Matrícula ou crachá") }, isError = auth.erro != null,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            label = { Text(auth.erro ?: cfg?.rotulo ?: "Matrícula ou crachá") }, isError = auth.erro != null,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (cfg?.teclado == "numerico") androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
+                imeAction = ImeAction.Done,
+            ),
             keyboardActions = KeyboardActions(onDone = { enviar() }),
         )
-        OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !auth.validando) {
+        if (cfg?.botaoCamera != false) OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !auth.validando) {
             Icon(painterResource(R.drawable.ic_qr_scan), null, Modifier.size(18.dp))
             Spacer(Modifier.size(8.dp))
-            Text("Ler crachá com a câmera")
+            Text(cfg?.textoCamera ?: "Ler crachá com a câmera")
         }
         if (auth.validando) {
             CircularProgressIndicator(Modifier.size(24.dp).align(Alignment.CenterHorizontally), strokeWidth = 2.dp)
         } else {
-            Button(onClick = enviar, enabled = texto.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Entrar") }
+            Button(onClick = enviar, enabled = texto.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(cfg?.textoEntrar ?: "Entrar") }
         }
     }
 }
@@ -396,7 +423,7 @@ fun EntradaScreen(
 fun EntradaDialog(sistema: String, auth: Autenticacao, onScan: () -> Unit, onEntrar: (String) -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
-        title = { Text("Identificação") },
+        title = { Text(auth.config?.titulo ?: "Identificação") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(auth.config?.mensagem ?: "Para abrir $sistema, digite a matrícula ou leia o crachá.")

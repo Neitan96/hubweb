@@ -248,4 +248,35 @@ class ConfigParseTest {
         assertNull(lista().autenticacao)
         assertTrue(lista("\"autenticacao\":{\"app\":true}").autenticacao!!.app)
     }
+
+    @Test fun opcoesNovas_vindasDoJson() {
+        val c = lista(
+            "\"telemetria\":{\"url\":\"https://t.exemplo.com\",\"excluir\":[\"hardware\",\" permissoes \",\"\"]},\"aparencia\":{\"indicadorPaginas\":false}," +
+                "\"seguranca\":{\"pin\":{\"tentativasMaximas\":3,\"bloqueioMinutos\":15}}",
+            app("\"pacote\":\"com.android.chrome\",\"avisoNaoInstalado\":\"Instale o Chrome\""),
+        )
+        assertEquals(setOf("hardware", "permissoes"), c.telemetria!!.excluir)
+        assertFalse(c.aparencia!!.indicadorPaginas)
+        assertEquals(3, c.seguranca!!.pin.tentativasMaximas); assertEquals(15, c.seguranca!!.pin.bloqueioMinutos)
+        assertEquals("Instale o Chrome", c.items.single().avisoNaoInstalado)
+        // padrões
+        val p = lista("\"telemetria\":{\"url\":\"https://t.exemplo.com\"},\"aparencia\":{},\"seguranca\":{\"bloquearCapturaTela\":true}")
+        assertTrue(p.telemetria!!.excluir.isEmpty()); assertTrue(p.aparencia!!.indicadorPaginas)
+        assertEquals(5, p.seguranca!!.pin.tentativasMaximas); assertEquals(5, p.seguranca!!.pin.bloqueioMinutos)
+    }
+
+    @Test fun autenticacao_textosEOpcoes() {
+        val a = AutenticacaoConfig.parse(
+            org.json.JSONObject(
+                """{"titulo":"Quem é você?","rotulo":"Matrícula","textoEntrar":"Ir","botaoCamera":false,"textoCamera":"Câmera",
+                    "teclado":"Numérico","mostrarNome":false,"permitirSair":false,"textoSair":"Encerrar"}""",
+            ),
+        )!!
+        assertEquals("Quem é você?", a.titulo); assertEquals("Matrícula", a.rotulo); assertEquals("Ir", a.textoEntrar)
+        assertFalse(a.botaoCamera); assertEquals("Câmera", a.textoCamera); assertEquals("numerico", a.teclado)
+        assertFalse(a.mostrarNome); assertFalse(a.permitirSair); assertEquals("Encerrar", a.textoSair)
+        val p = AutenticacaoConfig.parse(org.json.JSONObject("{}"))!!
+        assertEquals("Identificação", p.titulo); assertEquals("Matrícula ou crachá", p.rotulo); assertEquals("Entrar", p.textoEntrar)
+        assertTrue(p.botaoCamera && p.mostrarNome && p.permitirSair); assertEquals("texto", p.teclado); assertEquals("Sair", p.textoSair)
+    }
 }

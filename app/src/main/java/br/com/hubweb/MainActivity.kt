@@ -395,8 +395,9 @@ class MainActivity : ComponentActivity() {
                                     android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
                                 } else screen = Screen.SETTINGS
                             },
-                            colaborador = auth.colaborador?.nome,
-                            onSair = if (auth.colaborador != null) ({ auth.sair("manual"); fecharSistemas(); pinOkEm.clear() }) else null,
+                            colaborador = if (auth.config?.mostrarNome != false) auth.colaborador?.nome else null,
+                            onSair = if (auth.colaborador != null && auth.config?.permitirSair != false) ({ auth.sair("manual"); fecharSistemas(); pinOkEm.clear() }) else null,
+                            textoSair = auth.config?.textoSair ?: "Sair",
                         )
                         Screen.BROWSER -> current?.let { e ->
                             BrowserScreen(
@@ -720,12 +721,13 @@ class MainActivity : ComponentActivity() {
             return null
         }
         pinFalhas++
-        if (pinFalhas >= 5) {
+        val pc = repo.seguranca?.pin ?: PinConfig()
+        if (pinFalhas >= pc.tentativasMaximas) {
             pinFalhas = 0
-            pinBloqueadoAte = agora + 5 * 60_000L
-            return "PIN incorreto. Bloqueado por 5 min."
+            pinBloqueadoAte = agora + pc.bloqueioMinutos * 60_000L
+            return "PIN incorreto. Bloqueado por ${pc.bloqueioMinutos} min."
         }
-        return "PIN incorreto ($pinFalhas/5)."
+        return "PIN incorreto ($pinFalhas/${pc.tentativasMaximas})."
     }
 
     /**
@@ -1067,7 +1069,7 @@ class MainActivity : ComponentActivity() {
         val pacote = item.pacote ?: return
         val intent = packageManager.getLaunchIntentForPackage(pacote)
         if (intent == null) {
-            android.widget.Toast.makeText(this, "${item.nome}: app não instalado neste aparelho.", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, item.avisoNaoInstalado ?: "${item.nome}: app não instalado neste aparelho.", android.widget.Toast.LENGTH_LONG).show()
             AppLog.historico("app do aparelho ${item.nome} ($pacote) → não instalado")
             return
         }

@@ -96,7 +96,7 @@ Campos de cada item de `apps`:
 | `barra.posicao` | não | `"topo"` | Onde fica a barra do sistema (launcher, voltar, atualizar, início): `"topo"` ou `"baixo"`. Igual no WebView e no Gecko (junto de `barra.visivel`, `barra.voltar`, `barra.atualizar`, `barra.inicio`) |
 | `recarregarAoMudar` | não | `true` | Se a `urlInicial` tem variáveis (`{usuario}`, `{ssid}`, `{nome}`, `{versaoLista}`...), volta à `urlInicial` quando o valor de alguma delas muda. Variáveis que mudam o tempo todo (`bateria`, `carregando`, `sinalDbm`, `ramLivreMb`, `armazenamentoLivreMb`, `hora`, `data`, `lat`, `lon`, `sistemaAnterior`) são ignoradas na comparação. Verifica a cada 15 s. `false` desliga |
 | `pagina` | não | `0` (automática) | Número da página do hub (1, 2, 3...) em que o cartão aparece, quando o hub tem páginas. Se algum item tiver `pagina`, as páginas seguem esses números (item sem `pagina` vai para a 1). Veja `aparencia.itensPorPagina` |
-| `pacote` | não | | Nome do pacote de um **app instalado no aparelho** (ex.: `com.android.chrome`). O cartão aparece no hub e abre esse app no lugar de uma URL (o item não precisa de `urlInicial`). O ícone é o do próprio app, ou o `icone` em base64. Valem `horarios`, `pin`, `autenticar` e o bloqueio do aparelho. Sempre é cartão do hub (nunca flutuante). Se o app não estiver instalado, mostra um aviso. No kiosk com device owner, o pacote é liberado para abrir. O app abre **fora do HubWeb**: o uso dele não entra na telemetria, só o evento `app_aberto` (com `dados.pacote`) |
+| `pacote` | não | | Nome do pacote de um **app instalado no aparelho** (ex.: `com.android.chrome`). O cartão aparece no hub e abre esse app no lugar de uma URL (o item não precisa de `urlInicial`). O ícone é o do próprio app, ou o `icone` em base64. Valem `horarios`, `pin`, `autenticar` e o bloqueio do aparelho. Sempre é cartão do hub (nunca flutuante). Se o app não estiver instalado, mostra um aviso (o texto é `avisoNaoInstalado`, opcional). No kiosk com device owner, o pacote é liberado para abrir. O app abre **fora do HubWeb**: o uso dele não entra na telemetria, só o evento `app_aberto` (com `dados.pacote`) |
 | `autenticar` | não | `false` | `true` faz o sistema só abrir depois de o colaborador se identificar (veja "Autenticação do colaborador"). Também vale listar o nome em `autenticacao.sistemas` |
 
 ## Configurações do app
@@ -197,6 +197,8 @@ $h = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetByt
 ## PIN por sistema
 Em um item de `apps`: `"pinSha256": "<sha256 hex>"` (ou `"pin": "1234"`, que o app guarda só como hash) faz o app pedir o PIN antes de abrir o sistema, pelo hub, pelo botão flutuante ou por `abrirAoEntrar`. `pinValidadeMinutos` (padrão `0`) diz por quanto tempo um PIN digitado vale; o timeout de inatividade cancela os PINs liberados. 5 erros bloqueiam os PINs por 5 minutos. Para aparelho compartilhado, combine com `timeoutInatividadeMinutos`.
 
+O limite de erros é configurável em `seguranca.pin`: `tentativasMaximas` (1 a 50; padrão 5) PINs errados seguidos bloqueiam **todos** os PINs por `bloqueioMinutos` (1 a 1440; padrão 5).
+
 ## Autenticação do colaborador
 Bloco `autenticacao` da raiz. O colaborador **se identifica** (digita a matrícula, lê o crachá pela câmera ou com o leitor do coletor, que digita o código e manda Enter) para usar o app inteiro ou só certos sistemas. O exemplo documentado está em `exemplo-apps.json`.
 
@@ -217,6 +219,7 @@ Bloco `autenticacao` da raiz. O colaborador **se identifica** (digita a matrícu
 - **Sessão:** `sessaoMinutos` (0 = sem prazo) e `inatividadeMinutos` (0 = não sai) encerram a identificação e fecham os sistemas. O botão **Sair** no cabeçalho do hub também. A identificação fica só na memória: ao fechar o app, ninguém continua identificado.
 - **Onde aparece:** o nome vai no cabeçalho do hub; a telemetria leva `colaborador` (`codigo`, `nome`, `login`, `desde`, ou `null`) e o bloco `autenticacao` (estado); **todo evento** leva `colaborador`; as variáveis `{colaborador}` e `{cracha}` valem na `urlInicial` e no rodapé.
 - **Eventos:** `entrada` (colaborador identificado; `usuario` = login ou código, `dados` com `codigo`, `nome`, `login`), `saida` (`dados.motivo` = `manual`, `sessao` ou `inatividade`) e `entrada_recusada` (`dados.codigo` e `motivo` = `recusado` ou `sem_servidor`).
+- **Textos e opções da tela** (todos opcionais): `mensagem` (texto da tela de entrada), `titulo` (da janela de um sistema; padrão "Identificação"), `rotulo` (do campo; padrão "Matrícula ou crachá"), `textoEntrar` ("Entrar"), `botaoCamera` (`false` esconde o botão da câmera) e `textoCamera`, `teclado` (`texto` ou `numerico`), `mostrarNome` (nome no cabeçalho do hub), `permitirSair` (botão Sair; `false` deixa a saída só pelo prazo e pela inatividade) e `textoSair`.
 - Sem o bloco, nada muda. Cuidado: códigos de crachá em `codigos` ficam legíveis no JSON; para muitos colaboradores use `url`.
 
 ## Liberação da atualização em etapas
@@ -359,6 +362,8 @@ O servidor pode mandar mensagens para o aparelho. Elas são definidas **só pela
 | `audio` | | URL (http ou https) do arquivo, ou um objeto `{url, volume, repetir}`. O áudio toca **pela rede, em fluxo** (não fica guardado no aparelho). Se a URL for do mesmo servidor das notificações e https, o token vai junto (`Authorization: Bearer`) |
 | `audio.volume` | `100` | 0 a 100, em relação ao volume de notificação do aparelho |
 | `audio.repetir` | `1` vez | Um número (vezes, até 20) ou `true` (repete até o pop-up ou alerta fechar) |
+| `audio.canal` | `notificacao` | Por qual volume do Android o áudio toca: `notificacao` (volume de notificação), `alarme` (volume de alarme: mais difícil de passar despercebido) ou `midia` (volume de mídia) |
+| `textoBotao` | `Visto` (no `tipo` `audio` com `confirmarVisto`) ou `OK` | Texto do botão que o app cria quando não há `botoes` (pop-up) |
 | `tipo` | | `"audio"`: uma notificação só de áudio. Com `confirmarVisto: true` vira um pop-up que **só fecha no botão "Visto"** (a mensagem padrão é "Mensagem de áudio"); sem, vira um alerta em faixa que toca e some pelo tempo |
 | `confirmarVisto` | `false` | Só no `tipo` `audio`. O botão "Visto" tem `confirma: true`: o retorno do clique leva `visto` e `vistoEm`. Para outro texto de botão, use `botoes` com `"confirma": true` |
 
@@ -499,6 +504,7 @@ Objeto `telemetria` na raiz do JSON. Enquanto o app está **aberto em primeiro p
 | `frequenciaSegundos` | 60 | Intervalo entre envios; mínimo 10, máximo 86400 |
 | `token` | token da lista | `Authorization: Bearer`. Se ausente, usa o token configurado no app, desde que a URL seja do mesmo servidor da lista |
 | `localizacao` | `true` | `false` não pede nem envia localização |
+| `excluir` | nenhum | Lista de blocos do payload que **não** vão no envio, para reduzir o tamanho: `hardware`, `seguranca`, `uso`, `usuarios`, `usuarioAtual`, `localizacao`, `rede`, `bateria`, `app`, `lista`, `dicas`, `politicas`, `relogio`, `configuracoes`, `atualizacao`, `segundoPlano`, `notificacoes`, `autenticacao`, `colaborador`, `comandos`, `permissoes`. `timestamp` e `dispositivo` sempre vão. Cuidado com `uso`: o que ele acumula é descartado depois de cada envio. Ex.: `"excluir": ["permissoes", "hardware"]` |
 
 Conteúdo do `payload` (resumido). Todo POST tem o formato `{ "tipo": "telemetria", "payload": { ... } }`; a **referência completa**, com o envelope, as variações e comandos de teste, está em "Payloads: o que o app envia e recebe". O seu servidor recebe assim:
 
@@ -963,7 +969,8 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
   "ocultarAvisoLista": false,
   "toquesSecreto": 7,
   "colunas": 0,
-  "itensPorPagina": 0
+  "itensPorPagina": 0,
+  "indicadorPaginas": true
 }
 ```
 
@@ -979,6 +986,7 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
 | `toquesSecreto` | `7` | Quantos toques rápidos (cada um a menos de 1,5 s do anterior; de 3 a 20) no título ou na logo abrem as configurações |
 | `colunas` | `0` | Colunas do grid do hub (1 a 8). `0` ou ausente = automático, conforme a largura da tela |
 | `itensPorPagina` | `0` | Divide o hub em **páginas**: quantos cartões por página (1 a 200), na ordem de grupo, `ordem` e nome. O usuário troca de página **deslizando para os lados**, e bolinhas embaixo mostram a atual. `0` ou ausente = tudo numa tela só. Se algum item tem `pagina`, vale ela e este número é ignorado |
+| `indicadorPaginas` | `true` | Mostra as bolinhas que indicam a página do hub (só quando há páginas) |
 
 **Segredo para entrar nas configurações:** com a engrenagem oculta, toque **7 vezes seguidas** no título (ou na logo) do cabeçalho. Funciona também com a engrenagem visível. Ele só abre o mesmo acesso da engrenagem: **se a lista tem senha de administração, ela continua sendo pedida**. O segredo esconde o caminho, não protege nada sozinho; a proteção é a senha.
 

@@ -86,7 +86,7 @@ class BotaoNotificacao(
 )
 
 /** Áudio que toca junto com o pop-up ou o alerta: [url] (http/https), [volume] 0 a 100 (do volume de notificação do aparelho), [repeticoes] (0 = repete até fechar). */
-class AudioNotificacao(val url: String, val volume: Int, val repeticoes: Int)
+class AudioNotificacao(val url: String, val volume: Int, val repeticoes: Int, val canal: String = "notificacao")
 
 class CampoTexto(val rotulo: String, val obrigatorio: Boolean, val dica: String?, val multilinha: Boolean)
 
@@ -195,6 +195,7 @@ object NotificacoesParser {
 
     /** "audio": "https://.../aviso.mp3" ou {"url", "volume" (0-100, padrão 100), "repetir" (true = até fechar; número = vezes; padrão 1)}. */
     internal fun parseAudio(v: Any?): AudioNotificacao? {
+        val canal = when ((v as? JSONObject)?.str("canal")?.lowercase()) { "alarme" -> "alarme"; "midia" -> "midia"; else -> "notificacao" }
         val (url, vol, rep) = when (v) {
             is String -> Triple(v, 100, 1)
             is JSONObject -> Triple(
@@ -203,7 +204,7 @@ object NotificacoesParser {
             )
             else -> return null
         }
-        return http(url.trim().takeIf { it.isNotEmpty() })?.let { AudioNotificacao(it, vol, rep) }
+        return http(url.trim().takeIf { it.isNotEmpty() })?.let { AudioNotificacao(it, vol, rep, canal) }
     }
 
     private fun parsePopup(o: JSONObject, audioForcado: AudioNotificacao? = null, visto: Boolean = false): PopupNotificacao? {
@@ -232,8 +233,8 @@ object NotificacoesParser {
                 )
             }
         }.orEmpty().ifEmpty {
-            if (visto) listOf(BotaoNotificacao("Visto", "primario", "nada", null, null, true, null, false, confirma = true))
-            else listOf(BotaoNotificacao("OK", "primario", "nada", null, null, true, null, campo?.obrigatorio == true))
+            if (visto) listOf(BotaoNotificacao(o.str("textoBotao")?.take(40) ?: "Visto", "primario", "nada", null, null, true, null, false, confirma = true))
+            else listOf(BotaoNotificacao(o.str("textoBotao")?.take(40) ?: "OK", "primario", "nada", null, null, true, null, campo?.obrigatorio == true))
         }
         return PopupNotificacao(
             id = idDe(o, titulo, mensagem), titulo = titulo, mensagem = mensagem,
@@ -284,7 +285,13 @@ class AudioNotificacaoPlayer(private val ctx: Context) {
         try {
             p.setAudioAttributes(
                 android.media.AudioAttributes.Builder()
-                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                    .setUsage(
+                        when (a.canal) {
+                            "alarme" -> android.media.AudioAttributes.USAGE_ALARM
+                            "midia" -> android.media.AudioAttributes.USAGE_MEDIA
+                            else -> android.media.AudioAttributes.USAGE_NOTIFICATION
+                        },
+                    )
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build(),
             )
             p.setDataSource(ctx, android.net.Uri.parse(a.url), cabecalhos)
