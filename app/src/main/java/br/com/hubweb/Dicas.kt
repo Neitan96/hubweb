@@ -120,7 +120,7 @@ class TipsRepo(private val ctx: Context, private val prefs: Prefs, private val r
      * `gatilho` é `"abrir"`, `"hub"` ou `"config"` (a lista acabou de chegar: só baixa se o endereço mudou ou se ainda
      * não há nada baixado dele). Endereço novo baixa já; senão vale o intervalo mínimo, guardado no aparelho.
      */
-    fun refresh(force: Boolean = false, gatilho: String = "abrir") {
+    fun refresh(force: Boolean = false, gatilho: String = "abrir", config: Boolean = false) {
         val cfg = repo.dicas
         if (cfg == null) { // o bloco "dicas" saiu da lista: desliga e apaga o cache
             if (file.exists()) file.delete()
@@ -138,6 +138,7 @@ class TipsRepo(private val ctx: Context, private val prefs: Prefs, private val r
         val urlNova = cfg.url != prefs.dicasUrlTentada
         val semCache = !file.exists() || cfg.url != prefs.dicasUrlBaixada
         fun recente(ms: Long) = last != 0L && (now - last) in 0 until ms // relógio atrasado = não é recente
+        if (regra.somenteConfiguracoes && !config && !urlNova && !semCache) return // só pelas Configurações do app
         when {
             force -> if (recente(5_000)) return
             urlNova -> {} // endereço novo: baixa já

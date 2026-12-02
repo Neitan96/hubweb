@@ -2,14 +2,18 @@
  * Detecção do usuário logado (HubWeb). Injetado só em páginas permitidas do item; __CFG__ é o bloco "usuario" do JSON.
  * Nunca lê campos de senha: só observa que algo foi digitado neles (evento "input"), sem tocar no valor.
  * Reporta ao app por HubWebUser.report(login, fonte, href); login vazio = "ninguém logado".
+ * Roda também dentro de iframes (sistemas embutidos em outra página), a menos que o bloco tenha "iframes": false.
  */
 (function (cfg) {
   'use strict';
   // Cada detecção do item tem o seu índice (__idx) e a sua trava; várias convivem na mesma página.
   var GUARD = '__hwUser' + cfg.__idx, PEND = '__hwPending' + cfg.__idx;
-  if (window[GUARD] || window.top !== window) return;
+  var EM_QUADRO = window.top !== window; // dentro de um iframe
+  if (window[GUARD] || (EM_QUADRO && cfg.iframes === false)) return;
   var B = window.HubWebUser;
   if (!B) return;
+  // O app só aceita páginas permitidas do item; aqui evita instalar os ganchos em iframes de outros endereços.
+  try { if (B.permitido && !B.permitido(location.href)) return; } catch (e) {}
   window[GUARD] = true;
 
   var last = null, empties = 0, pwTyped = false;
@@ -68,6 +72,9 @@
   /** `novo` = uma ação de login confirmada (formulário, requisição): vale mesmo que seja o mesmo usuário de antes. */
   function report(user, fonte, novo) {
     user = str(user).slice(0, 200);
+    // Um iframe que não vê ninguém não prova que ninguém está logado (o usuário pode estar em outro quadro): só a página
+    // principal e a regra "logout" registram saída.
+    if (user === '' && EM_QUADRO) return;
     if (user === '') {
       empties++;
       if (empties < 2) return;          // "ninguém logado" só vale depois de 2 leituras seguidas
@@ -165,17 +172,39 @@
     return reUrl.test(hostPath(url));
   }
 
-  function httpOk(status, text) {
-    var rule = cfg.sucesso || {};
+  /**
+   * Regra de sucesso de uma chamada HTTP ("sucesso" do bloco), conferida sobre a resposta, não só o código de retorno:
+   *  - status: código(s) aceitos (padrão: qualquer 2xx);
+   *  - campo (+ valor): o campo JSON precisa existir e não ser vazio/false; com "valor" (um ou vários), precisa ser igual a um deles;
+   *  - erro: o campo JSON NÃO pode existir (nem ser vazio/false/0), ex.: "erro" ou "errors";
+   *  - contem / naoContem: texto(s) que o corpo precisa / não pode ter;
+   *  - regex: expressão que o corpo precisa casar.
+   */
+  function validaResposta(rule, status, text) {
+    rule = rule || {};
+    text = text == null ? '' : String(text);
     var ok = rule.status ? [].concat(rule.status).indexOf(status) >= 0 : (status >= 200 && status < 300);
     if (!ok) return false;
+    var o = (rule.campo || rule.erro) ? parse(text) : null;
     if (rule.campo) {
-      var o = parse(text);
       var v = o ? dig(o, rule.campo) : null;
-      return v != null && v !== '' && v !== false;
+      if (rule.valor !== undefined) {
+        if (v == null || [].concat(rule.valor).map(String).indexOf(String(v)) < 0) return false;
+      } else if (v == null || v === '' || v === false) return false;
+    }
+    if (rule.erro) {
+      var e = o ? dig(o, rule.erro) : null;
+      if (e != null && e !== '' && e !== false && e !== 0) return false;
+    }
+    if (rule.contem != null && ![].concat(rule.contem).every(function (t) { return text.indexOf(String(t)) >= 0; })) return false;
+    if (rule.naoContem != null && [].concat(rule.naoContem).some(function (t) { return text.indexOf(String(t)) >= 0; })) return false;
+    if (rule.regex) {
+      try { if (!new RegExp(rule.regex).test(text)) return false; } catch (x) { return false; }
     }
     return true;
   }
+
+  function httpOk(status, text) { return validaResposta(cfg.sucesso, status, text); }
 
   /** Só o campo configurado é lido do corpo enviado (usuário); o resto, inclusive a senha, é descartado. */
   function userFromBody(body) {
@@ -200,7 +229,7 @@
     if (TIPO === 'requisicao') {
       if (candidate && httpOk(status, text)) report(candidate, 'requisicao', true);
     } else { // resposta: o usuário vem da própria resposta (corpo ou cabeçalho)
-      if (status < 200 || status >= 300) return;
+      if (!httpOk(status, text)) return; // só vale se a resposta confere com "sucesso" (padrão: 2xx)
       var raw = cfg.cabecalho ? header : text;
       // "repetir": true = essa chamada é a de login: cada resposta é um novo login, mesmo do mesmo usuário.
       report(applyRegex(extract(raw)), 'resposta', cfg.repetir === true);
@@ -287,13 +316,8 @@
         return Promise.resolve(!!(rule.seletor && document.querySelector(rule.seletor)));
       case 'endpoint':
         return fetch(rule.url, { credentials: 'include' })
-          .then(function (r) { return r.ok ? r.text() : ''; })
-          .then(function (t) {
-            if (!t) return false;
-            if (!rule.campo) return true;
-            var o = parse(t), v = o ? dig(o, rule.campo) : null;
-            return v != null && v !== '';
-          }).catch(function () { return false; });
+          .then(function (r) { return r.text().then(function (t) { return !!t && validaResposta(rule, r.status, t); }); })
+          .catch(function () { return false; });
     }
     return Promise.resolve(false);
   }

@@ -7,6 +7,13 @@ fun sha256Hex(s: String): String =
     MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
+/** HMAC-SHA256 em hexadecimal (assinatura da lista). */
+fun hmacHex(chave: String, dados: ByteArray): String {
+    val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+    mac.init(javax.crypto.spec.SecretKeySpec(chave.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+    return mac.doFinal(dados).joinToString("") { "%02x".format(it) }
+}
+
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("hubweb", Context.MODE_PRIVATE)
 
@@ -18,6 +25,7 @@ class Prefs(ctx: Context) {
             val ed = sp.edit().putBoolean("empresaSemeada", true)
             if (sp.getString("configUrl", "").isNullOrEmpty()) ed.putString("configUrl", BuildConfig.EMPRESA_URL)
             if (sp.getString("token", "").isNullOrEmpty()) ed.putString("token", BuildConfig.EMPRESA_TOKEN)
+            if (sp.getString("chaveLista", "").isNullOrEmpty()) ed.putString("chaveLista", BuildConfig.EMPRESA_CHAVE)
             ed.apply()
         }
     }
@@ -25,11 +33,32 @@ class Prefs(ctx: Context) {
     /** URL da lista: a do MDM (configuração gerenciada), quando houver; senão a das Configurações (digitada, ou trocada pela lista). */
     var configUrl: String
         get() = managedUrl.ifEmpty { sp.getString("configUrl", "") ?: "" }
-        set(v) = sp.edit().putString("configUrl", v.trim()).apply()
+        set(v) {
+            sp.edit().putString("configUrl", v.trim()).apply()
+            if (v.isNotBlank()) removido = false
+        }
 
     var token: String
         get() = managedToken.ifEmpty { sp.getString("token", "") ?: "" }
         set(v) = sp.edit().putString("token", v.trim()).apply()
+
+    /**
+     * Chave secreta da assinatura da lista. Com ela, só vale a lista cujo cabeçalho `X-HubWeb-Assinatura` traz o
+     * HMAC-SHA256 (hex) do corpo; lista sem assinatura ou adulterada é recusada. Vazia = não confere.
+     */
+    var chaveLista: String
+        get() = sp.getString("chaveLista", "") ?: ""
+        set(v) = sp.edit().putString("chaveLista", v.trim()).apply()
+
+    /** Quantas buscas seguidas da lista trouxeram `remover` (o app só se reseta na segunda). */
+    var removerVistas: Int
+        get() = sp.getInt("removerVistas", 0)
+        set(v) = sp.edit().putInt("removerVistas", v).apply()
+
+    /** Ids dos comandos remotos já executados (um por linha, os mais recentes no fim). */
+    var comandosFeitos: String
+        get() = sp.getString("comandosFeitos", "") ?: ""
+        set(v) = sp.edit().putString("comandosFeitos", v).apply()
 
     /** O que o MDM definiu (ManagedConfig); vazio = não definido. Quando há valor, ele manda e a tela o trava. */
     var managedUrl: String
@@ -176,24 +205,116 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("permsAsked", false)
         set(v) = sp.edit().putBoolean("permsAsked", v).apply()
 
+    /** Nome do aparelho digitado nas Configurações; vazio = usa o do Android. A lista (`nomeDispositivo`) tem prioridade. */
+    var nomeLocal: String
+        get() = sp.getString("nomeLocal", "") ?: ""
+        set(v) = sp.edit().putString("nomeLocal", v.trim().take(60)).apply()
+
+    /** Diferença aprendida entre o relógio do servidor e o do aparelho (ms; servidor menos aparelho). Ver [Relogio]. */
+    var relogioDiferenca: Long
+        get() = sp.getLong("relogioDiferenca", 0)
+        set(v) = sp.edit().putLong("relogioDiferenca", v).apply()
+
+    /** Escolhas das Configurações para quando não dá para conferir a rede ou a localização: bloquear os sistemas? (padrão: não) */
+    var redeIlegivelBloqueia: Boolean
+        get() = sp.getBoolean("redeIlegivelBloqueia", false)
+        set(v) = sp.edit().putBoolean("redeIlegivelBloqueia", v).apply()
+
+    var semLocalizacaoBloqueia: Boolean
+        get() = sp.getBoolean("semLocalizacaoBloqueia", false)
+        set(v) = sp.edit().putBoolean("semLocalizacaoBloqueia", v).apply()
+
+    /** Proteção das Configurações (`seguranca.configuracoes` da lista): tentativas de senha, bloqueio, senha obrigatória. */
+    var senhaMaxTentativas: Int
+        get() = sp.getInt("senhaMaxTentativas", 5)
+        set(v) = sp.edit().putInt("senhaMaxTentativas", v).apply()
+
+    var senhaBloqueioMin: Int
+        get() = sp.getInt("senhaBloqueioMin", 5)
+        set(v) = sp.edit().putInt("senhaBloqueioMin", v).apply()
+
+    var exigirSenha: Boolean
+        get() = sp.getBoolean("exigirSenha", false)
+        set(v) = sp.edit().putBoolean("exigirSenha", v).apply()
+
+    /** Notificações (pop-up e alerta) configuradas nas Configurações do app; o bloco `notificacoes` da lista tem prioridade. */
+    var notifUrl: String
+        get() = sp.getString("notifUrl", "") ?: ""
+        set(v) = sp.edit().putString("notifUrl", v.trim()).apply()
+
+    var notifToken: String
+        get() = sp.getString("notifToken", "") ?: ""
+        set(v) = sp.edit().putString("notifToken", v.trim()).apply()
+
+    var notifFrequencia: Int
+        get() = sp.getInt("notifFrequencia", 60)
+        set(v) = sp.edit().putInt("notifFrequencia", v.coerceIn(NotificacoesConfig.MINIMO_SEGUNDOS, 86_400)).apply()
+
+    var notifAtivo: Boolean
+        get() = sp.getBoolean("notifAtivo", true)
+        set(v) = sp.edit().putBoolean("notifAtivo", v).apply()
+
+    /** Ids das notificações já encerradas (as mais novas por último; guarda as 200 últimas), para não repetir o pop-up. */
+    var notifVistos: List<String>
+        get() = (sp.getString("notifVistos", "") ?: "").split('\n').filter { it.isNotEmpty() }
+        set(v) = sp.edit().putString("notifVistos", v.takeLast(200).joinToString("\n")).apply()
+
+    /** Últimos alertas recebidos (JSON), para continuarem valendo sem rede e depois de reabrir o app. */
+    var notifAlertasJson: String
+        get() = sp.getString("notifAlertasJson", "") ?: ""
+        set(v) = sp.edit().putString("notifAlertasJson", v).apply()
+
+    /** `nomeDispositivo` da última lista recebida; vazio = a lista não define. */
+    var nomeLista: String
+        get() = sp.getString("nomeLista", "") ?: ""
+        set(v) = sp.edit().putString("nomeLista", v.trim().take(60)).apply()
+
+    /** Última vez (relógio do aparelho, ms) em que a lista foi baixada com sucesso; base do `desativarSemListaHoras`. */
+    var listaOkEm: Long
+        get() = sp.getLong("listaOkEm", 0)
+        set(v) = sp.edit().putLong("listaOkEm", v).apply()
+
+    /** O aparelho foi removido pela lista (`remover`): não abre as configurações sozinho; some ao informar uma URL de novo. */
+    var removido: Boolean
+        get() = sp.getBoolean("removido", false)
+        set(v) = sp.edit().putBoolean("removido", v).apply()
+
+    /**
+     * Reset completo (`remover` da lista): apaga URL, token, senha, escolhas e tudo o que o app guardou. Ficam só o serial
+     * do aparelho e a marca de que a URL da empresa já foi semeada (senão o build da empresa a gravaria de novo).
+     */
+    fun resetar() {
+        val serial = sp.getString("serialApp", "").orEmpty()
+        sp.edit().clear()
+            .putBoolean("empresaSemeada", true)
+            .putBoolean("removido", true)
+            .putBoolean("permsAsked", true)
+            .apply { if (serial.isNotEmpty()) putString("serialApp", serial) }
+            .commit()
+    }
+
     val hasPassword: Boolean get() = passSha256.isNotEmpty()
 
-    /** Retorna null se a senha confere; senão a mensagem de erro. 5 erros bloqueiam por 5 min. */
+    /** Retorna null se a senha confere; senão a mensagem de erro. Erros demais bloqueiam por um tempo (padrão 5 em 5 min). */
     fun verifyPassword(pw: String): String? {
         if (!hasPassword) return null
-        val now = System.currentTimeMillis()
+        val now = Relogio.agora() // hora do servidor: mudar a data do aparelho não livra do bloqueio
         val lock = sp.getLong("lockUntil", 0)
+        val max = senhaMaxTentativas
+        val bloqueio = senhaBloqueioMin
         if (now < lock) return "Muitas tentativas. Aguarde ${(lock - now) / 60_000 + 1} min."
         if (MessageDigest.isEqual(sha256Hex(pw).toByteArray(), passSha256.toByteArray())) {
             sp.edit().putInt("failCount", 0).apply()
             return null
         }
         val fails = sp.getInt("failCount", 0) + 1
-        if (fails >= 5) {
-            sp.edit().putInt("failCount", 0).putLong("lockUntil", now + 5 * 60_000).apply()
-            return "Senha incorreta. Bloqueado por 5 min."
+        if (fails >= max) {
+            sp.edit().putInt("failCount", 0).putLong("lockUntil", now + bloqueio * 60_000L).apply()
+            AppLog.alerta("configuracoes_bloqueadas", "$max senhas erradas: bloqueado por $bloqueio min")
+            return "Senha incorreta. Bloqueado por $bloqueio min."
         }
         sp.edit().putInt("failCount", fails).apply()
-        return "Senha incorreta ($fails/5)."
+        AppLog.alerta("senha_incorreta", "tentativa $fails/$max nas Configurações")
+        return "Senha incorreta ($fails/$max)."
     }
 }

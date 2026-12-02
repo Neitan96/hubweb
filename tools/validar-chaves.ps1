@@ -16,23 +16,36 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 
 # Chaves que o app lê, por bloco. "legado" = aceitas só por compatibilidade (não precisam estar no exemplo).
 $esperado = @{
-  'raiz'              = @('motorPadrao','webviewMinimo','abrirAoEntrar','novaConfigUrl','novoToken','timeoutInatividadeMinutos','sistemasAbertos','apps','fundoUrl','rodape','senhaSha256','senha','modoKiosk','aparencia','dicas','atualizacao','telemetria','eventos','calculadora')
-  'apps[]'            = @('nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
+  'raiz'              = @('seguranca','notificacoes','alertas','comandos','removerSerial','nomeDispositivo','desativado','mensagemDesativado','remover','desativarSemListaHoras','motorPadrao','webviewMinimo','abrirAoEntrar','novaConfigUrl','novoToken','timeoutInatividadeMinutos','sistemasAbertos','apps','fundoUrl','rodape','senhaSha256','senha','modoKiosk','aparencia','dicas','atualizacao','telemetria','eventos','calculadora')
+  'horarios'          = @('de','ate','dias','horaInicio','horaFim')
+  'apps[]'            = @('nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','horarios','permitirLimparCache','bloquearCaptura','pin','pinSha256','pinValidadeMinutos','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
   'sistemasAbertos[]' = @('ramMinimaMb','quantidade')
   'abrirAoEntrar'     = @('sistema','url','quando')
   'barra'             = @('visivel','voltar','atualizar','inicio')
-  'aparencia'         = @('nome','logoUrl','logoAltura','ocultarAtualizar','ocultarConfiguracoes','ocultarUltimaAtualizacao','toquesSecreto','colunas')
+  'aparencia'         = @('nome','logoUrl','logoAltura','ocultarAtualizar','ocultarConfiguracoes','ocultarUltimaAtualizacao','ocultarAvisoLista','toquesSecreto','colunas')
   'dicas'             = @('url','token')
   'atualizacao'       = @('lista','dicas','app')
-  'atualizacao.lista' = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo')
-  'atualizacao.dicas' = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo')
-  'atualizacao.app'   = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo')
+  'atualizacao.lista' = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo','segundoPlanoHoras','somenteConfiguracoes','botaoNoHub')
+  'atualizacao.dicas' = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo','somenteConfiguracoes')
+  'atualizacao.app'   = @('intervaloMinimoSegundos','quando','espalharSegundos','ativo','somenteConfiguracoes','rollout','versaoMaxima','versaoMinima')
+  'rollout'           = @('percentual','apartirDe','somente')
+  'alertas'           = @('bateriaPercentual','armazenamentoMb')
+  'notificacoes'      = @('url','token','frequenciaSegundos','ativo')
+  'seguranca'         = @('redes','cerca','adulterado','configuracoes','relogio','bloquearCapturaTela')
+  'seguranca.redes'   = @('permitidas','acao','tolerarSegundos','dadosMoveis','ethernet','semRede','semLeitura')
+  'redes.permitidas[]' = @('ssid','bssid')
+  'seguranca.cerca'   = @('locais','acao','tolerarSegundos','semLocalizacao','idadeMaximaMinutos')
+  'cerca.locais[]'    = @('nome','latitude','longitude','raioMetros')
+  'seguranca.adulterado' = @('acao','verificar','assinaturaSha256')
+  'seguranca.configuracoes' = @('tentativasMaximas','bloqueioMinutos','trancarAposMinutos','exigirSenha')
+  'seguranca.relogio' = @('alertarDesvioMinutos')
+  'comandos[]'        = @('id','tipo','sistema','url','alvo')
   'telemetria'        = @('url','frequenciaSegundos','token','localizacao')
   'eventos'           = @('url','token','ativo','erros')
   'calculadora'       = @('habilitada','obrigatoria','inicial','travada','posicao')
   'posicao'           = @('x','y')
-  'usuario'           = @('tipo','envio','limparNoTimeout','crachaObrigatorio','regex','url','metodo','campo','claim','seletor','atributo','nome','armazenamento','expressao','cabecalho','intervaloSegundos','repetir','sucesso','logout')
-  'usuario.sucesso'   = @('tipo','regex','seletor','url','campo','status','espera')
+  'usuario'           = @('tipo','envio','limparNoTimeout','crachaObrigatorio','regex','url','metodo','campo','claim','seletor','atributo','nome','armazenamento','expressao','cabecalho','intervaloSegundos','repetir','iframes','sucesso','logout')
+  'usuario.sucesso'   = @('tipo','regex','seletor','url','campo','valor','erro','contem','naoContem','status','espera')
   'usuario.logout'    = @('tipo','regex','seletor')
   # exemplo-dicas.json
   'dicas.raiz'        = @('configuracoes','dicas')
@@ -56,7 +69,11 @@ function Visita($o, [string]$bloco) {
     switch ("$bloco|$n") {
       'raiz|aparencia'    { Visita $filho 'aparencia' }
       'raiz|dicas'        { Visita $filho 'dicas' }
-      'raiz|atualizacao'  { Visita $filho 'atualizacao'; Visita $filho.lista 'atualizacao.lista'; Visita $filho.dicas 'atualizacao.dicas'; Visita $filho.app 'atualizacao.app' }
+      'raiz|atualizacao'  { Visita $filho 'atualizacao'; Visita $filho.lista 'atualizacao.lista'; Visita $filho.dicas 'atualizacao.dicas'; Visita $filho.app 'atualizacao.app'; if ($filho.app.rollout) { Visita $filho.app.rollout 'rollout' } }
+      'raiz|alertas'      { Visita $filho 'alertas' }
+      'raiz|notificacoes' { Visita $filho 'notificacoes' }
+      'raiz|seguranca'    { Visita $filho 'seguranca'; Visita $filho.redes 'seguranca.redes'; foreach ($i in @($filho.redes.permitidas)) { Visita $i 'redes.permitidas[]' }; Visita $filho.cerca 'seguranca.cerca'; foreach ($i in @($filho.cerca.locais)) { Visita $i 'cerca.locais[]' }; Visita $filho.adulterado 'seguranca.adulterado'; Visita $filho.configuracoes 'seguranca.configuracoes'; Visita $filho.relogio 'seguranca.relogio' }
+      'raiz|comandos'     { foreach ($i in @($filho)) { Visita $i 'comandos[]' } }
       'raiz|telemetria'   { Visita $filho 'telemetria' }
       'raiz|eventos'      { Visita $filho 'eventos' }
       'raiz|calculadora'  { Visita $filho 'calculadora' }
@@ -64,6 +81,7 @@ function Visita($o, [string]$bloco) {
       'raiz|sistemasAbertos' { foreach ($i in @($filho)) { Visita $i 'sistemasAbertos[]' } }
       'raiz|apps'         { foreach ($i in @($filho)) { Visita $i 'apps[]' } }
       'calculadora|posicao' { Visita $filho 'posicao' }
+      'apps[]|horarios'   { foreach ($i in @($filho)) { Visita $i 'horarios' } }
       'apps[]|barra'      { Visita $filho 'barra' }
       'apps[]|flutuantePosicao' { Visita $filho 'posicao' }
       'apps[]|usuario'    { foreach ($u in @($filho)) { Visita $u 'usuario'; if ($u.sucesso) { Visita $u.sucesso 'usuario.sucesso' }; if ($u.logout) { Visita $u.logout 'usuario.logout' } } }

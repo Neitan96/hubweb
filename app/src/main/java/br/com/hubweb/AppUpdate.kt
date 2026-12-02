@@ -89,13 +89,34 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
 
     val regra: RegraAtualizacao get() = repo.atualizacao.app
     val ativo: Boolean get() = regra.ativo
-    val disponivel: Boolean get() = ativo && nova?.let { maior(it.versao, versaoInstalada) } == true
+    /** Pode verificar e instalar sozinho (aviso no hub, device owner)? Com `somenteConfiguracoes`, só pelas Configurações. */
+    val automatico: Boolean get() = !regra.somenteConfiguracoes
+    /** Este aparelho já entra na liberação em etapas (`atualizacao.app.rollout`)? Sem o bloco, todos entram. */
+    val liberado: Boolean
+        get() = regra.rollout?.inclui(
+            DeviceInfo.serial(app), DeviceInfo.androidId(app), DeviceInfo.name(app), Relogio.agora(), DeviceInfo.nomeApp(app),
+        ) ?: true
+    /** Abaixo da `versaoMinima`: o aparelho está bloqueado e a atualização vale mesmo fora da etapa, do teto e do "só pelas Configurações". */
+    val urgente: Boolean get() = repo.versaoAbaixoDoMinimo
+    /** Teto `atualizacao.app.versaoMaxima`; se a `versaoMinima` passa dele, a mínima vale (senão o aparelho ficaria bloqueado sem versão para instalar). */
+    private val tetoEfetivo: String?
+        get() {
+            val teto = regra.versaoMaxima ?: return null
+            val minima = regra.versaoMinima
+            return if (minima != null && maior(minima, teto)) minima else teto
+        }
+
+    /** A versão está dentro do teto (sem teto, qualquer uma)? */
+    private fun dentroDoTeto(v: String) = tetoEfetivo?.let { !maior(v, it) } ?: true
+    val disponivel: Boolean
+        get() = (ativo || urgente) && (liberado || urgente) && nova?.let { maior(it.versao, versaoInstalada) && dentroDoTeto(it.versao) } == true
     val deviceOwner: Boolean
         get() = app.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(app.packageName)
 
     /** Resumo para as configurações. */
     fun resumo(): String = when {
         !ativo -> "Atualização do app: desativada pela lista (atualizacao.app.ativo)."
+        regra.somenteConfiguracoes && !disponivel -> "Atualização do app: só pelas Configurações (use \"Verificar\")."
         disponivel -> "Atualização do app: nova versão ${nova?.versao} disponível."
         verificando -> "Atualização do app: verificando…"
         prefs.appVerificadoEm > 0 -> "Atualização do app: em dia (verificado em " +
@@ -110,14 +131,15 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
      */
     fun verificar(force: Boolean = false, gatilho: String = "abrir") {
         val r = regra
-        if (!ativo || verificando || baixando || agendado) {
-            if (!ativo) nova = null
+        if ((!ativo && !urgente) || verificando || baixando || agendado) {
+            if (!ativo && !urgente) nova = null
             return
         }
         val agora = System.currentTimeMillis()
         val ultima = prefs.appTentativaEm
         fun recente(ms: Long) = ultima != 0L && (agora - ultima) in 0 until ms
         if (force) { if (recente(5_000)) return }
+        else if (r.somenteConfiguracoes && !urgente) return
         else if (gatilho !in r.quando || recente(r.intervaloSegundos * 1000L)) return
         prefs.appTentativaEm = agora
         val atraso = if (force || r.espalharSegundos <= 0) 0L else Random.nextLong(r.espalharSegundos * 1000L + 1)
@@ -145,7 +167,10 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
 
     /** Lê o último Release (não rascunho, não pré-lançamento) e acha o APK e o SHA-256. null = sem release utilizável. */
     private fun consultarGitHub(): NovaVersao? {
-        val conn = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+        val teto = tetoEfetivo
+        // Com teto, olha os releases recentes e fica com a maior versão que não passa dele; sem teto, só o último.
+        val endereco = if (teto == null) "https://api.github.com/repos/$REPO/releases/latest" else "https://api.github.com/repos/$REPO/releases?per_page=50"
+        val conn = URL(endereco).openConnection() as HttpURLConnection
         val texto = try {
             conn.connectTimeout = 10_000
             conn.readTimeout = 15_000
@@ -161,7 +186,17 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
         } finally {
             conn.disconnect()
         }
-        val rel = JSONObject(texto)
+        if (teto == null) return paraNova(JSONObject(texto))
+        val lista = org.json.JSONArray(texto)
+        return (0 until lista.length()).mapNotNull { lista.optJSONObject(it) }
+            .filter { !it.optBoolean("draft") && !it.optBoolean("prerelease") }
+            .mapNotNull { paraNova(it) }
+            .filter { !maior(it.versao, teto) }
+            .fold(null as NovaVersao?) { melhor, v -> if (melhor == null || maior(v.versao, melhor.versao)) v else melhor }
+    }
+
+    /** Um Release do GitHub como versão nova (APK e SHA-256); null se não tem APK utilizável. */
+    private fun paraNova(rel: JSONObject): NovaVersao? {
         val versao = rel.optString("tag_name").trim().removePrefix("v").removePrefix("V")
         if (versao.isEmpty()) return null
         val corpo = rel.optString("body")
@@ -342,6 +377,7 @@ class UpdateReceiver : BroadcastReceiver() {
 class ReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        runCatching { SegundoPlano.buscarJa(ctx) } // a lista nova chega mesmo que o Android não deixe o app reabrir
         try {
             ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
                 ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { ctx.startActivity(it) }

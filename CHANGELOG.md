@@ -1,0 +1,123 @@
+# Changelog
+
+Todas as alterações do HubWeb. A versão mais recente fica no topo. Toda alteração nova entra aqui, em **Não publicado**,
+e passa para a versão correspondente quando ela é compilada.
+
+Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem `versionName` (a tag do GitHub é `v<versão>`).
+
+## [Não publicado]
+
+## [1.0.24] - 2026-12-01
+### Corrigido
+- Erro de compilação em `versaoMaxima` (expressão regular com escape inválido `"\d"` no Kotlin).
+- Gecko: a navegação agora respeita `urlPermitida` (e `permitirHttp`) como o WebView; antes abria qualquer endereço. Links que abririam janela nova abrem na mesma tela, se permitidos.
+- `orientacao`: "retrato" e "paisagem" agora travam a tela de verdade (antes o retrato girava de cabeça para baixo). Também vale no Gecko, que ignorava o campo.
+
+### Adicionado
+- Segurança (bloco `seguranca` da lista): lista de **Wi-Fi permitidos** (nome e BSSID; fora delas os sistemas são bloqueados, mas a telemetria, os eventos e as notificações continuam), com escolha nas Configurações para quando o Android não deixa ler o nome da rede; **cerca geográfica** (círculos); **detecção de aparelho adulterado** (root, emulador, depuração USB, opções de desenvolvedor, proxy, VPN, assinatura do APK); **proteção das Configurações** (tentativas, bloqueio, fechar por inatividade, exigir senha); **impedir captura de tela** (app todo ou por sistema, `bloquearCaptura`); estado na telemetria (`politicas`).
+- `atualizacao.app.versaoMinima`: versão abaixo dela fica bloqueada até atualizar (a atualização é oferecida mesmo fora da etapa ou com `somenteConfiguracoes`).
+- **Hora do servidor**: as programações (horários dos sistemas, prazos, janelas dos alertas/pop-ups, rollout, bloqueio da senha) usam a hora do servidor (cabeçalho `Date`), corrigida pelo relógio do aparelho e protegida contra mudança da data. Alerta `relogio_desajustado` quando a diferença passa de `seguranca.relogio.alertarDesvioMinutos`.
+- Notificações do servidor (pop-up e alerta): URL, token e frequência (mínimo 15 s) nas Configurações do app ou no bloco `notificacoes` da lista. O app consulta por POST (com os dados do aparelho) e mostra o que vier. Pop-up por cima de qualquer tela, com botões (nada, abrir um sistema do HubWeb), campo de texto opcional, retorno configurável por botão, fechamento só por botão e fechamento automático por tempo. Alerta em faixa no app, com início/fim, intervalo, duração, som, cores, posição, sobrepor ou reduzir a tela do app e opção de fechar.
+- `atualizacao.lista.botaoNoHub`: mostra ou esconde a seta de atualizar do hub, independente de `somenteConfiguracoes` (sem o campo, a seta some só com `somenteConfiguracoes`). A seta busca na hora, mesmo com `somenteConfiguracoes`.
+- `atualizacao.<regra>.somenteConfiguracoes` (lista, dicas e app): a regra só atualiza pelas Configurações do app, sem busca automática nem em segundo plano; some o botão de atualizar do hub e o aviso/instalação automática do app.
+- Busca da lista em segundo plano (WorkManager), com o app fechado: a cada `atualizacao.lista.segundoPlanoHoras` (padrão 6 h; 0 desliga), ao ligar o aparelho e depois de atualizar o app. Só baixa e guarda a lista; comandos e remoção só rodam com o app aberto. Nova permissão `RECEIVE_BOOT_COMPLETED`.
+- Testes automatizados: `tools/testes/usuario.test.js` (script de detecção de usuário, Node) e testes unitários em Kotlin (`ConfigParseTest`, `HorarioTest`, `UtilitariosTest`; JUnit + Robolectric). Rodam no GitHub Actions a cada push/PR.
+- Histórico do aparelho em arquivo (`historico.log`): eventos de usuário, erros, alertas, comandos e erros da lista; aparece no Diagnóstico.
+- Eventos de erro mais detalhados: `erro.detalhes` (dados técnicos por categoria), `erro.contexto` (app, WebView, tela, sistema, rede, bateria, memória, última lista...) e `erro.repeticoes`; alertas e crash também levam o contexto.
+- `atualizacao.app.versaoMaxima`: o app só atualiza até a versão indicada (escolhe o maior Release que não passa do teto).
+- `permitirLimparCache` por sistema: o usuário segura o cartão no hub por 3 s para apagar o cache e os dados dele (WebView e Gecko).
+- Comandos remotos (`comandos`): reiniciarApp, limparDados, atualizarApp, abrirSistema e voltarAoHub, uma vez por `id` e com resposta pelo evento `comando`.
+- Fila de eventos offline: eventos que não saem por falta de rede ficam guardados (até 200) e são reenviados depois.
+- `alertas`: eventos `alerta` de bateria baixa e pouco armazenamento.
+- `atualizacao.app.rollout`: liberação da versão nova em etapas (percentual, `apartirDe`, `somente`).
+- Assinatura da lista: chave nas Configurações (ou `chave=` na build da empresa) e cabeçalho `X-HubWeb-Assinatura` (HMAC-SHA256).
+- `remover` só vale na segunda busca seguida e aceita `removerSerial`.
+- PIN por sistema (`pinSha256`/`pin`, `pinValidadeMinutos`).
+- Tela de diagnóstico nas Configurações, com teste do leitor de código.
+- Gecko: página de erro própria (com "Tentar de novo"), botão de leitor de código pela câmera e de usuário por crachá (tela e popup).
+- `aparencia.ocultarAvisoLista`: esconde o aviso de que o app não conseguiu obter a lista.
+- `horarios` por sistema: janelas de datas (`de`/`ate`), dias da semana (`dias`) e horas (`horaInicio`/`horaFim`, inclusive atravessando a meia-noite) em que o sistema funciona; fora delas some do hub e dos flutuantes, e o app volta ao hub se ele estiver aberto.
+- Nome do dispositivo no app: campo nas Configurações e `nomeDispositivo` na lista (vale mais, e pode ser diferente por aparelho no POST). Vai em outra chave, `dispositivo.nomeApp` (telemetria, POST da lista/dicas/notificações e eventos) e na variável `{nomeApp}`; o nome do Android continua em `dispositivo.nome` e `{nome}`. `removerSerial`, `alvo` dos comandos e `rollout.somente` aceitam os dois nomes.
+- `orientacao`: `retrato-sensor` e `paisagem-sensor` (mantêm o eixo e giram 180°).
+- Controle de aparelhos fora de uso, pela lista: `desativado` (some com a logo, o fundo, os sistemas, os botões flutuantes e a calculadora; `mensagemDesativado` opcional), `remover` (reseta o app: apaga URL, token, senha, cache, cookies e dados dos sistemas; mantém só o serial) e `desativarSemListaHoras` (se ficar esse prazo sem baixar a lista, o app se desativa e volta ao normal quando a lista chegar).
+- Telemetria: `app.lista.desativado` com o motivo do bloqueio.
+- Detecção de usuário em sistemas embutidos (iframes): o script entra no início de cada documento, inclusive nos quadros (WebView via `androidx.webkit`; Gecko com `all_frames`). Quadro sem usuário não gera logout; `"iframes": false` desliga.
+- Validação da resposta no `sucesso` de `requisicao`, `resposta` e `endpoint`: além do código HTTP, `campo` + `valor`, `erro`, `contem`, `naoContem` e `regex` sobre o corpo. Antes, `resposta` só olhava o código 2xx.
+
+## [1.0.23] - 2026-11-23
+### Adicionado
+- Gecko: upload de arquivos (seletor do sistema), download (grava em Downloads), câmera/microfone com pedido de permissão e janelas de aviso, confirmação e texto.
+- Gecko: o leitor de código digita acentos e símbolos raros por um canal da extensão interna (plano B da digitação por teclas).
+- Eventos de erro (`eventos.erros`): falha de rede, HTTP, certificado, URL bloqueada, upload/download bloqueado, crash do motor e do app, enviados como `evento: "erro"` (com limite de repetição).
+- `motor: "auto"` e `webviewMinimo`: usa o Gecko só em aparelhos com WebView mais antigo que o mínimo (padrão 80).
+- Serial próprio do app (`{serial}` e `dispositivo.serial`); no Android 9 ou menos, com permissão de armazenamento, sobrevive a reinstalar.
+- Versão do WebView na telemetria (`dispositivo.webview`).
+
+## [1.0.22] - 2026-11-22
+### Corrigido
+- Leitor de código de barras do coletor (Ctrl+V) também no Gecko.
+
+## [1.0.21] - 2026-11-22
+### Corrigido
+- Leitor de código de barras do coletor (Daishin): o WebView ignorava o Ctrl+V; o app agora cola o código do leitor no campo.
+
+## [1.0.19] - 2026-11-22
+### Adicionado
+- Detecção de usuário nos sistemas abertos no Gecko (extensão interna).
+
+## [1.0.18] - 2026-11-22
+### Alterado
+- `targetSdk`/`compileSdk` 36 (exigência da Play Store) e AGP 8.9.3.
+
+## [1.0.17] - 2026-11-22
+### Alterado
+- O popup (botão flutuante) também usa o Gecko quando o motor do sistema é `gecko`.
+
+## [1.0.16] - 2026-11-22
+### Adicionado
+- GeckoView (Firefox) como motor opcional por app (`motor` / `motorPadrao`), em todas as builds; `-PsemGecko` gera build sem ele.
+- Barra unificada com `barra.posicao`.
+
+## [1.0.14] - 2026-11-22
+### Adicionado
+- Valor alternativo `{a|b|texto}` na URL e no rodapé; `urmobo_resposta_ms`; espera do Urmobo na primeira telemetria.
+
+## [1.0.13] - 2026-11-22
+### Adicionado
+- Integração com o Urmobo MDM (`urmobo_*` na telemetria e na lista; variáveis na `urlInicial`); botões de telemetria nas Configurações.
+
+## [1.0.11] - 2026-11-22
+### Adicionado
+- `recarregarAoMudar`: recarrega a `urlInicial` quando as variáveis estáveis mudam.
+
+## [1.0.10] - 2026-11-22
+### Corrigido
+- Fechamento ao abrir (regex das variáveis da `urlInicial`).
+
+## [1.0.9] - 2026-11-22
+### Alterado
+- A build da empresa grava URL e token nas Configurações na primeira abertura.
+
+## [1.0.8] - 2026-11-22
+### Adicionado
+- `urlInicial` com mais variáveis e `abrirAoEntrar`.
+
+## [1.0.7] - 2026-11-21
+### Adicionado
+- POST com dados do aparelho, telemetria ampliada e build da empresa (`-Pempresa`).
+
+## [1.0.6] - 2026-11-21
+### Adicionado
+- Troca de URL e token pela lista (`novaConfigUrl`, `novoToken`).
+
+## [1.0.5] - 2026-11-21
+### Adicionado
+- Limites pela lista e configuração gerenciada (MDM).
+
+## [1.0.4] - 2026-11-21
+### Adicionado
+- Atualização do app pelo GitHub Releases.
+
+## [1.0.3] - 2026-11-21
+### Adicionado
+- Primeira versão publicada: launcher/kiosk de URLs para Android, com build e release automáticos (GitHub Actions).

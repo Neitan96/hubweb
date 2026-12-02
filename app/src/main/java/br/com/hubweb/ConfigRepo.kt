@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -72,6 +73,8 @@ class Aparencia(
     val ocultarAtualizar: Boolean = false,
     val ocultarConfiguracoes: Boolean = false,
     val ocultarUltimaAtualizacao: Boolean = false,
+    /** Esconde o aviso de que a lista não pôde ser obtida ("Sem acesso à lista", "Falha ao carregar"). */
+    val ocultarAvisoLista: Boolean = false,
     val toquesSecreto: Int = 7,
     /** Colunas do grid do hub (1 a 8); 0 = automático, conforme a largura da tela. */
     val colunas: Int = 0,
@@ -90,7 +93,43 @@ class RegraAtualizacao(
     val espalharSegundos: Int = 0,
     /** false desliga a verificação automática (lista e dicas: o botão ainda busca; app: nenhuma verificação). */
     val ativo: Boolean = true,
+    /** Liberação em etapas da versão nova do app (só vale em `atualizacao.app`); null = todos já. */
+    val rollout: Rollout? = null,
+    /** Só na regra da lista: de quantas em quantas horas buscar a lista com o app fechado (0 = não busca; padrão 6). */
+    val segundoPlanoHoras: Int = 6,
+    /**
+     * true = esta regra só atualiza pelas Configurações do app (botão "Atualizar agora" / Salvar): nenhuma busca automática,
+     * nem em segundo plano, e o botão de atualizar do hub some. Sem lista em cache a primeira busca acontece mesmo assim.
+     */
+    val somenteConfiguracoes: Boolean = false,
+    /**
+     * Seta de atualizar no hub (só vale em `atualizacao.lista`): true mostra, false esconde; null = segue [somenteConfiguracoes]
+     * (esconde quando a lista só atualiza pelas Configurações). `aparencia.ocultarAtualizar` esconde de qualquer jeito.
+     * A seta sempre busca na hora, mesmo com `somenteConfiguracoes`.
+     */
+    val botaoNoHub: Boolean? = null,
+    /** Só atualiza até esta versão (inclusive), ex.: "1.0.30"; null = sempre a mais nova (só vale em `atualizacao.app`). */
+    val versaoMaxima: String? = null,
+    /** Versão mínima permitida: abaixo dela o aparelho bloqueia os sistemas até atualizar (só vale em `atualizacao.app`). */
+    val versaoMinima: String? = null,
 )
+
+/**
+ * Quem recebe a versão nova do app: [somente] (nomes, ids ou seriais; sempre recebem), os [percentual] % dos aparelhos
+ * (sorteio fixo pelo serial) e só depois de [apartirDe] (ms; null = já).
+ */
+/** A regra deixa a busca em segundo plano (app fechado) ligada? */
+val RegraAtualizacao.segundoPlanoEfetivo: Int get() = if (!ativo || somenteConfiguracoes) 0 else segundoPlanoHoras
+
+class Rollout(val percentual: Int = 100, val apartirDe: Long? = null, val somente: Set<String> = emptySet()) {
+    fun inclui(serial: String, id: String, nome: String, agora: Long, nomeApp: String? = null): Boolean {
+        if (apartirDe != null && agora < apartirDe) return false
+        if (somente.isNotEmpty() && somente.any { it.equals(serial, true) || it.equals(id, true) || it.equals(nome, true) || (nomeApp != null && it.equals(nomeApp, true)) }) return true
+        if (percentual >= 100) return true
+        val balde = (serial.fold(7L) { a, c -> a * 31 + c.code }.mod(100L)).toInt()
+        return balde < percentual
+    }
+}
 
 /** Bloco "atualizacao" da lista: uma regra para a lista, outra para as dicas e outra para a verificação do app. */
 class Atualizacao(
@@ -107,6 +146,16 @@ val REGRA_APP_PADRAO = RegraAtualizacao(intervaloSegundos = 21_600, quando = set
  * `urlInicial`; [quando] é `"iniciar"` (só ao abrir o app) ou `"sempre"` (toda vez que o app volta ao primeiro plano).
  */
 class AbrirAoEntrar(val sistema: String, val url: String?, val quando: String)
+
+/** Limites que geram o evento `alerta` (bateria baixa, pouco armazenamento); 0 = não avisa. */
+class AlertasConfig(val bateriaPercentual: Int = 0, val armazenamentoMb: Long = 0)
+
+/**
+ * Comando remoto da lista (`comandos`): executado uma vez por [id] neste aparelho. [tipo]: reiniciarApp, limparDados,
+ * atualizarApp, abrirSistema (com [sistema] e [url] opcional) ou voltarAoHub. [alvo] (opcional) restringe a um aparelho
+ * (nome, id ou serial).
+ */
+class Comando(val id: String, val tipo: String, val sistema: String?, val url: String?, val alvo: String?)
 
 /** Uma faixa de `sistemasAbertos`: a partir de [ramMinimaMb] de RAM, mantém [quantidade] sistemas abertos. */
 class FaixaRam(val ramMinimaMb: Long, val quantidade: Int)
@@ -138,6 +187,24 @@ class Config(
     val versaoLista: Int? = null,
     /** Sistema a abrir sozinho ao entrar no app; null = não abre (fica no launcher). */
     val abrirAoEntrar: AbrirAoEntrar? = null,
+    /** Desativa o aparelho: some a logo e todos os sistemas, e nada abre (a lista continua sendo consultada). */
+    val desativado: Boolean = false,
+    /** Texto mostrado no lugar dos sistemas quando o aparelho está desativado. */
+    val mensagemDesativado: String? = null,
+    /** Remoção completa: o app apaga URL, token e tudo o que guardou, e volta ao estado de recém-instalado. */
+    val remover: Boolean = false,
+    /** Horas sem conseguir baixar a lista até o app se desativar sozinho; null/0 = não desativa. */
+    val desativarSemListaHoras: Int? = null,
+    /** Nome do aparelho definido pela lista (vale mais que o digitado nas Configurações); null = não define. */
+    val nomeDispositivo: String? = null,
+    val alertas: AlertasConfig? = null,
+    val comandos: List<Comando> = emptyList(),
+    /** Só o aparelho com este nome, id ou serial obedece ao `remover`; null = todos. */
+    val removerSerial: String? = null,
+    /** Consulta periódica de notificações (pop-up e alerta); null = a lista não define (vale o que está nas Configurações). */
+    val notificacoes: NotificacoesConfig? = null,
+    /** Bloco `seguranca` (rede permitida, cerca, aparelho adulterado, Configurações, captura de tela); null = a lista não define. */
+    val seguranca: SegurancaConfig? = null,
 )
 
 /**
@@ -154,8 +221,64 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     private var agendado = false // há uma busca esperando o atraso aleatório (espalharSegundos)
     private var bgLoading = false
 
-    var items by mutableStateOf<List<AppItem>>(emptyList()); private set
-    var floating by mutableStateOf<List<AppItem>>(emptyList()); private set
+    private var listaItens by mutableStateOf<List<AppItem>>(emptyList())
+    private var listaFloating by mutableStateOf<List<AppItem>>(emptyList())
+    private var listaLogo by mutableStateOf<ImageBitmap?>(null)
+
+    /** Aparelho desativado pela lista (`desativado`) ou por ficar tempo demais sem ela (`desativarSemListaHoras`). */
+    private var desativadoLista by mutableStateOf(false)
+    private var mensagemLista by mutableStateOf<String?>(null)
+    private var semListaHoras by mutableStateOf<Int?>(null)
+    private var relogio by mutableLongStateOf(Relogio.agora())
+    /** Motivo de bloqueio por segurança (rede, área, aparelho adulterado), definido pela [Guarda]; null = liberado. */
+    private var bloqueioSeguranca by mutableStateOf<String?>(null)
+    private val versaoInstalada: String =
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "0"
+
+    var alertas by mutableStateOf<AlertasConfig?>(null); private set
+    var notificacoes by mutableStateOf<NotificacoesConfig?>(null); private set
+    var seguranca by mutableStateOf<SegurancaConfig?>(null); private set
+    var comandos: List<Comando> = emptyList(); private set
+
+    /** Chamado na thread principal quando a lista manda remover o aparelho (`remover`). */
+    var onRemover: (() -> Unit)? = null
+
+    /** "desativado", "semLista" ou null (em uso). Recalcula com [atualizarRelogio]. */
+    val motivoBloqueio: String?
+        get() {
+            if (desativadoLista) return "desativado"
+            if (versaoAbaixoDoMinimo) return "versao"
+            if (bloqueioSeguranca != null) return "seguranca"
+            val h = semListaHoras ?: return null
+            val ref = prefs.listaOkEm.takeIf { it > 0 } ?: file.lastModified().takeIf { it > 0 } ?: return null
+            return if (relogio >= ref && relogio - ref > h * 3_600_000L) "semLista" else null
+        }
+    val bloqueado: Boolean get() = motivoBloqueio != null
+    val mensagemBloqueio: String
+        get() = when (motivoBloqueio) {
+            "desativado" -> mensagemLista ?: "Aparelho desativado."
+            "versao" -> "A versão $versaoInstalada do HubWeb não é mais permitida (mínima: ${atualizacao.app.versaoMinima}). Atualize o app nas Configurações."
+            "seguranca" -> bloqueioSeguranca.orEmpty()
+            "semLista" -> "Este aparelho ficou ${semListaHoras} h sem acessar a lista e foi desativado. Conecte-o à rede para reativar."
+            else -> ""
+        }
+
+    /** A versão instalada é mais velha que `atualizacao.app.versaoMinima`: os sistemas ficam bloqueados até atualizar. */
+    val versaoAbaixoDoMinimo: Boolean
+        get() = atualizacao.app.versaoMinima?.let { AppUpdater.maior(it, versaoInstalada) } == true
+
+    /** A [Guarda] informa (a cada 15 s) o bloqueio por segurança em vigor, ou null. */
+    fun definirBloqueioSeguranca(mensagem: String?) { if (bloqueioSeguranca != mensagem) bloqueioSeguranca = mensagem }
+
+    /** O aparelho foi removido pela lista e ainda não recebeu uma URL nova. */
+    val removido: Boolean get() = prefs.removido
+
+    /** Chamar de tempos em tempos (o launcher faz a cada 15 s): reavalia o prazo de `desativarSemListaHoras`. */
+    fun atualizarRelogio() { relogio = Relogio.agora() }
+
+    /** Sistemas e botões flutuantes da lista; vazios com o aparelho desativado. */
+    val items: List<AppItem> get() = if (bloqueado) emptyList() else listaItens.filter { it.disponivel(relogio) }
+    val floating: List<AppItem> get() = if (bloqueado) emptyList() else listaFloating.filter { it.disponivel(relogio) }
     var rodape by mutableStateOf<String?>(null); private set
     var telemetria by mutableStateOf<TelemetriaConfig?>(null); private set
     var eventos by mutableStateOf<EventosConfig?>(null); private set
@@ -164,7 +287,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     var loading by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
     var background by mutableStateOf<ImageBitmap?>(null); private set
-    var logo by mutableStateOf<ImageBitmap?>(null); private set
+    val logo: ImageBitmap? get() = if (bloqueado) null else listaLogo
     var aparencia by mutableStateOf(Aparencia()); private set
     var dicas by mutableStateOf<DicasConfig?>(null); private set
     var atualizacao by mutableStateOf(Atualizacao()); private set
@@ -200,6 +323,20 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         else faixas.filter { it.ramMinimaMb <= ramMb }.maxByOrNull { it.ramMinimaMb }?.quantidade ?: 1
         versaoLista = cfg.versaoLista
         abrirAoEntrar = cfg.abrirAoEntrar
+        desativadoLista = cfg.desativado
+        alertas = cfg.alertas
+        notificacoes = cfg.notificacoes
+        seguranca = cfg.seguranca
+        cfg.seguranca?.configuracoes.let { c ->
+            prefs.senhaMaxTentativas = c?.tentativasMaximas ?: 5
+            prefs.senhaBloqueioMin = c?.bloqueioMinutos ?: 5
+            prefs.exigirSenha = c?.exigirSenha == true
+        }
+        comandos = cfg.comandos
+        prefs.nomeLista = cfg.nomeDispositivo.orEmpty()
+        mensagemLista = cfg.mensagemDesativado
+        semListaHoras = cfg.desativarSemListaHoras?.takeIf { it > 0 }
+        relogio = Relogio.agora()
         prefs.timeoutMin = timeout
         prefs.maxAlive = abertos
         timeoutMin = timeout
@@ -210,8 +347,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         if (!file.exists()) return
         try {
             val cfg = parseConfig(file.readText())
-            items = cfg.items
-            floating = cfg.items.filter { it.flutuante }
+            listaItens = cfg.items
+            listaFloating = cfg.items.filter { it.flutuante }
             rodape = cfg.rodape
             telemetria = cfg.telemetria
             eventos = cfg.eventos
@@ -237,13 +374,15 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
      * permitir esse gatilho (`atualizacao.lista.quando`) e se já passou o intervalo mínimo desde a última tentativa
      * (guardada no aparelho, então fechar e abrir o app não zera). Sem lista em cache, busca em qualquer gatilho.
      */
-    fun refresh(force: Boolean = false, gatilho: String = "abrir") {
+    fun refresh(force: Boolean = false, gatilho: String = "abrir", config: Boolean = false) {
         val url = prefs.configUrl
         if (url.isBlank() || loading || agendado) return
         val now = System.currentTimeMillis()
         val last = prefs.listaTentativaEm
         val regra = atualizacao.lista
         val semCache = !file.exists()
+        // "somenteConfiguracoes": só o que vem das Configurações do app busca (config = true); a 1ª lista sempre busca.
+        if (regra.somenteConfiguracoes && !config && !semCache) return
         fun recente(ms: Long) = last != 0L && (now - last) in 0 until ms // relógio atrasado = não é recente
         if (force) {
             if (recente(5_000)) return
@@ -268,6 +407,17 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 // A lista pode mandar trocar a URL e/ou o token: só vale se a lista nova abrir com os valores novos.
                 val troca = tentarTroca(cfg, url, token)
                 if (troca != null) { text = troca.text; cfg = troca.cfg }
+                // Remoção completa: só na segunda busca seguida com `remover` (uma lista errada não apaga a frota de uma vez)
+                // e, se a lista trouxer `removerSerial`, só no aparelho citado.
+                val alvo = cfg.removerSerial
+                val meu = alvo == null || alvo.equals(DeviceInfo.serial(ctx), true) ||
+                    alvo.equals(DeviceInfo.androidId(ctx), true) || DeviceInfo.ehMeuNome(alvo, ctx)
+                val vezes = if (cfg.remover && meu) prefs.removerVistas + 1 else 0
+                prefs.removerVistas = vezes
+                if (vezes >= 2) { // a lista com `remover` não é guardada
+                    main.post { loading = false; error = null; onRemover?.invoke() }
+                    return@thread
+                }
                 val tmp = File(file.parentFile, "apps.json.tmp")
                 tmp.writeText(text)
                 if (!tmp.renameTo(file)) {
@@ -280,8 +430,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                         prefs.token = troca.token
                     }
                     val cfg = novaCfg
-                    items = cfg.items
-                    floating = cfg.items.filter { it.flutuante }
+                    listaItens = cfg.items
+                    listaFloating = cfg.items.filter { it.flutuante }
                     rodape = cfg.rodape
                     telemetria = cfg.telemetria
                     eventos = cfg.eventos
@@ -291,6 +441,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     atualizacao = cfg.atualizacao ?: Atualizacao()
                     aplicarLimites(cfg)
                     lastUpdate = System.currentTimeMillis()
+                    prefs.listaOkEm = Relogio.agora() // hora do servidor (ver Relogio)
                     error = null
                     loading = false
                     // Sem senha no JSON, mantém a última: uma lista incompleta não destrava as configurações.
@@ -303,6 +454,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     onApplied?.invoke()
                 }
             } catch (e: Exception) {
+                AppLog.historico("lista → erro: ${e.message ?: e.javaClass.simpleName}")
                 main.post {
                     error = e.message ?: e.javaClass.simpleName
                     loading = false
@@ -343,13 +495,23 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             if (token.isNotBlank() && url.startsWith("https://", ignoreCase = true)) {
                 conn.setRequestProperty("Authorization", "Bearer $token")
             }
+            val t0 = System.currentTimeMillis()
             conn.outputStream.use { it.write(DeviceInfo.corpoPost(ctx)) }
             val code = conn.responseCode
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            Relogio.atualizar(conn.getHeaderFieldDate("Date", 0L), t0, System.currentTimeMillis()) // hora do servidor
             if (conn.contentLengthLong > MAX_BYTES) throw IllegalStateException("JSON muito grande")
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            if (text.length > MAX_BYTES) throw IllegalStateException("JSON muito grande")
-            return text
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (bytes.size > MAX_BYTES) throw IllegalStateException("JSON muito grande")
+            // Com chave configurada, só vale a lista assinada (HMAC-SHA256 hex do corpo no cabeçalho X-HubWeb-Assinatura).
+            val chave = prefs.chaveLista
+            if (chave.isNotEmpty()) {
+                val ass = conn.getHeaderField("X-HubWeb-Assinatura")?.trim()?.lowercase().orEmpty()
+                if (!java.security.MessageDigest.isEqual(ass.toByteArray(), hmacHex(chave, bytes).toByteArray())) {
+                    throw IllegalStateException("assinatura da lista inválida ou ausente")
+                }
+            }
+            return String(bytes, Charsets.UTF_8)
         } finally {
             conn.disconnect()
         }
@@ -449,10 +611,10 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         if (url == null) {
             logoFile.delete()
             prefs.logoUrl = ""
-            logo = null
+            listaLogo = null
             return
         }
-        if (logo == null && logoFile.exists()) logo = decodeImage(logoFile, 512)
+        if (listaLogo == null && logoFile.exists()) listaLogo = decodeImage(logoFile, 512)
         if (url == prefs.logoUrl && logoFile.exists()) return
         if (logoLoading) return
         logoLoading = true
@@ -468,7 +630,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 val bmp = decodeImage(logoFile, 512)
                 main.post {
                     prefs.logoUrl = url
-                    logo = bmp
+                    listaLogo = bmp
                     logoLoading = false
                 }
             } catch (_: Exception) {
@@ -511,6 +673,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 val orient = when (o.str("orientacao")?.trim()?.lowercase()) {
                     "retrato", "portrait" -> "retrato"
                     "paisagem", "landscape" -> "paisagem"
+                    "retrato-sensor", "portrait-sensor" -> "retrato-sensor"
+                    "paisagem-sensor", "landscape-sensor" -> "paisagem-sensor"
                     else -> "auto"
                 }
                 out += AppItem(
@@ -559,9 +723,102 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                         else -> motorPadrao
                     },
                     webviewMinimo = webviewMinimo,
+                    horarios = parseHorarios(o.opt("horarios")),
+                    // "pinSha256" (hex, recomendado) ou "pin" (texto; o app só guarda o hash).
+                    pinSha256 = o.str("pinSha256")?.trim()?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
+                        ?: o.str("pin")?.takeIf { it.isNotEmpty() }?.let(::sha256Hex),
+                    pinValidadeMin = o.optInt("pinValidadeMinutos", 0).coerceIn(0, 1440),
+                    permitirLimparCache = o.bool("permitirLimparCache", false),
+                    bloquearCaptura = o.bool("bloquearCaptura", false),
                 )
             }
             return out.distinctBy { it.id }
+        }
+
+        private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub")
+
+        /** "comandos": [{"id": "c1", "tipo": "limparDados", "sistema": "...", "url": "...", "alvo": "COLETOR-07"}]. */
+        private fun parseComandos(v: Any?): List<Comando> {
+            val arr = v as? JSONArray ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.str("id")?.trim().orEmpty()
+                val tipo = TIPOS_COMANDO.firstOrNull { it.equals(o.str("tipo")?.trim(), true) }
+                if (id.isEmpty() || tipo == null) return@mapNotNull null
+                Comando(
+                    id.take(80), tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
+                    o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
+                    o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }.distinctBy { it.id }
+        }
+
+        private val DIAS = mapOf(
+            "dom" to 1, "domingo" to 1, "seg" to 2, "segunda" to 2, "ter" to 3, "terca" to 3, "terça" to 3,
+            "qua" to 4, "quarta" to 4, "qui" to 5, "quinta" to 5, "sex" to 6, "sexta" to 6, "sab" to 7, "sabado" to 7, "sábado" to 7,
+        )
+
+        /** "dias": lista ou texto ("seg,ter" ou "seg-sex"); aceita 1 a 7 (1 = segunda). Entradas inválidas são ignoradas. */
+        private fun parseDias(v: Any?): Set<Int> {
+            val itens: List<String> = when (v) {
+                is JSONArray -> (0 until v.length()).map { v.opt(it).toString() }
+                is String -> v.split(Regex("[,;\\s]+"))
+                else -> emptyList()
+            }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            val out = HashSet<Int>()
+            for (t in itens) {
+                if ('-' in t) { // faixa: seg-sex (pode dar a volta: sex-seg)
+                    val (a, b) = t.split('-', limit = 2).map { DIAS[it.trim()] }.let { it[0] to it[1] }
+                    if (a != null && b != null) {
+                        var d: Int = a
+                        while (true) { out += d; if (d == b) break; d = if (d == 7) 1 else d + 1 }
+                    }
+                    continue
+                }
+                val n = t.toIntOrNull()
+                if (n != null) { if (n in 1..7) out += if (n == 7) 1 else n + 1 } // número: 1 = segunda ... 7 = domingo
+                else DIAS[t]?.let { out += it }
+            }
+            return out
+        }
+
+        private fun parseHora(v: String?): Int? {
+            val m = Regex("^(\\d{1,2}):(\\d{2})$").find(v?.trim().orEmpty()) ?: return null
+            val h = m.groupValues[1].toInt(); val mi = m.groupValues[2].toInt()
+            return if (h in 0..24 && mi in 0..59) minOf(h * 60 + mi, 24 * 60) else null
+        }
+
+        /** "2026-12-31" ou "2026-12-31 18:30" (hora local). Sem hora: [fimDoDia] decide entre 23:59:59 e 00:00. */
+        internal fun parseData(v: String?, fimDoDia: Boolean): Long? {
+            val t = v?.trim()?.replace('T', ' ').orEmpty()
+            if (t.isEmpty()) return null
+            return runCatching {
+                if (t.length > 10) java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).parse(t)!!.time
+                else java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(t)!!.time + if (fimDoDia) 86_399_999L else 0L
+            }.getOrNull()
+        }
+
+        /**
+         * "horarios" de um item: um objeto ou um array de objetos (qualquer janela que valha libera o sistema):
+         * {"de": "2026-12-01", "ate": "2026-12-31 18:00", "dias": ["seg","ter"], "horaInicio": "08:00", "horaFim": "18:00"}.
+         * Janela sem nenhum limite válido é ignorada; se nenhuma sobrar, o sistema fica sempre disponível.
+         */
+        private fun parseHorarios(v: Any?): List<Horario> {
+            val blocos: List<JSONObject> = when (v) {
+                is JSONArray -> (0 until v.length()).mapNotNull { v.optJSONObject(it) }
+                is JSONObject -> listOf(v)
+                else -> emptyList()
+            }
+            return blocos.mapNotNull { b ->
+                val h = Horario(
+                    de = parseData(b.str("de"), false),
+                    ate = parseData(b.str("ate"), true),
+                    dias = parseDias(b.opt("dias")),
+                    inicioMin = parseHora(b.str("horaInicio")),
+                    fimMin = parseHora(b.str("horaFim")),
+                )
+                h.takeIf { it.de != null || it.ate != null || it.dias.isNotEmpty() || it.inicioMin != null || it.fimMin != null }
+            }
         }
 
         /**
@@ -631,6 +888,24 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 quando = quando,
                 espalharSegundos = o.optInt("espalharSegundos", padrao.espalharSegundos).coerceIn(0, 600),
                 ativo = if (o.isNull("ativo")) true else o.optBoolean("ativo", true),
+                somenteConfiguracoes = if (o.isNull("somenteConfiguracoes")) padrao.somenteConfiguracoes else o.optBoolean("somenteConfiguracoes", false),
+                botaoNoHub = if (o.isNull("botaoNoHub")) padrao.botaoNoHub else o.optBoolean("botaoNoHub", true),
+                segundoPlanoHoras = o.optInt("segundoPlanoHoras", padrao.segundoPlanoHoras).coerceIn(0, 168),
+                versaoMaxima = o.str("versaoMaxima")?.trim()?.removePrefix("v")?.removePrefix("V")
+                    ?.takeIf { Regex("\\d+(\\.\\d+)*").matches(it) },
+                versaoMinima = o.str("versaoMinima")?.trim()?.removePrefix("v")?.removePrefix("V")
+                    ?.takeIf { Regex("\\d+(\\.\\d+)*").matches(it) },
+                rollout = o.optJSONObject("rollout")?.let { r ->
+                    Rollout(
+                        percentual = r.optInt("percentual", 100).coerceIn(0, 100),
+                        apartirDe = parseData(r.str("apartirDe"), false),
+                        somente = when (val v = r.opt("somente")) {
+                            is JSONArray -> (0 until v.length()).map { v.optString(it).trim() }.filter { it.isNotEmpty() }.toSet()
+                            is String -> v.split(Regex("[,;\\s]+")).filter { it.isNotEmpty() }.toSet()
+                            else -> emptySet()
+                        },
+                    )
+                },
             )
         }
 
@@ -684,7 +959,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 calcLegado != null -> CalculadoraConfig(inicial = calcLegado)
                 else -> null
             }
-            // "aparencia": nome, logoUrl, logoAltura, ocultarAtualizar, ocultarConfiguracoes, ocultarUltimaAtualizacao, toquesSecreto, colunas.
+            // "aparencia": nome, logoUrl, logoAltura, ocultarAtualizar, ocultarConfiguracoes, ocultarUltimaAtualizacao, ocultarAvisoLista, toquesSecreto, colunas.
             val aparencia = root?.optJSONObject("aparencia")?.let { a ->
                 Aparencia(
                     nome = a.str("nome")?.trim()?.takeIf { it.isNotEmpty() },
@@ -694,6 +969,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     ocultarAtualizar = a.bool("ocultarAtualizar", false),
                     ocultarConfiguracoes = a.bool("ocultarConfiguracoes", false),
                     ocultarUltimaAtualizacao = a.bool("ocultarUltimaAtualizacao", false),
+                    ocultarAvisoLista = a.bool("ocultarAvisoLista", false),
                     toquesSecreto = a.optInt("toquesSecreto", 7).coerceIn(3, 20),
                     colunas = a.optInt("colunas", 0).let { if (it <= 0) 0 else it.coerceIn(1, 8) },
                 )
@@ -741,8 +1017,30 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             // "novaConfigUrl" / "novoToken": trocam a URL e o token que o aparelho usa para buscar esta lista.
             val novaUrl = root?.str("novaConfigUrl")?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             val novoToken = if (root != null && root.has("novoToken") && !root.isNull("novoToken")) root.optString("novoToken").trim() else null
+            // "desativado": true some com a logo e os sistemas; "mensagemDesativado": texto mostrado no lugar deles.
+            // "remover": true reseta o app (apaga URL, token e dados). "desativarSemListaHoras": prazo sem lista até se desativar.
+            val desativado = root?.bool("desativado", false) ?: false
+            val mensagemDesativado = root?.str("mensagemDesativado")?.trim()?.takeIf { it.isNotEmpty() }
+            val remover = root?.bool("remover", false) ?: false
+            val semLista = if (root != null && root.has("desativarSemListaHoras") && !root.isNull("desativarSemListaHoras"))
+                root.optInt("desativarSemListaHoras", 0).coerceIn(0, 24 * 365) else null
+            val alertas = root?.optJSONObject("alertas")?.let { a ->
+                AlertasConfig(a.optInt("bateriaPercentual", 0).coerceIn(0, 100), a.optLong("armazenamentoMb", 0).coerceAtLeast(0))
+            }?.takeIf { it.bateriaPercentual > 0 || it.armazenamentoMb > 0 }
+            val comandos = parseComandos(root?.opt("comandos"))
+            val removerSerial = root?.str("removerSerial")?.trim()?.takeIf { it.isNotEmpty() }
+            val nomeDispositivo = root?.str("nomeDispositivo")?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
+            val notificacoes = root?.optJSONObject("notificacoes")?.let { n ->
+                NotificacoesConfig(
+                    url = n.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
+                    token = n.str("token")?.trim()?.takeIf { it.isNotEmpty() },
+                    frequenciaSegundos = n.optInt("frequenciaSegundos", 60).coerceIn(NotificacoesConfig.MINIMO_SEGUNDOS, 86_400),
+                    ativo = n.bool("ativo", true),
+                )
+            }
             return Config(items, fundo, hash, kiosk, rodape, telemetria, eventos, calculadora, aparencia, dicas, atualizacao, timeoutInatividade, sistemasAbertos, novaUrl, novoToken,
-                root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar)
+                root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar, desativado, mensagemDesativado, remover, semLista, nomeDispositivo, alertas, comandos, removerSerial, notificacoes,
+                SegurancaConfig.parse(root?.optJSONObject("seguranca")))
         }
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k)

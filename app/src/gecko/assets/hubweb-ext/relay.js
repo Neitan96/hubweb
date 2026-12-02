@@ -5,7 +5,6 @@
  */
 (function () {
   'use strict';
-  if (window.top !== window) return;
   var APP = 'hubweb';
 
   function enviar(msg) {
@@ -34,9 +33,10 @@
     var porta = browser.runtime.connectNative(APP);
     porta.onMessage.addListener(function (m) {
       if (!m || m.t !== 'digitar' || typeof m.texto !== 'string') return;
+      // Cada quadro (iframe) tem o seu relay e recebe a mensagem: só age o que tem o campo de texto focado.
       var e = document.activeElement;
       while (e && e.contentDocument && e.contentDocument.activeElement) e = e.contentDocument.activeElement;
-      if (!e) return;
+      if (!e || !(e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.isContentEditable)) return;
       var ok = false;
       try { ok = document.execCommand('insertText', false, m.texto); } catch (x) {}
       if (ok) return;

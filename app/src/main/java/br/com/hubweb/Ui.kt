@@ -10,6 +10,9 @@ import android.widget.FrameLayout
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -124,6 +128,7 @@ fun LauncherScreen(
     floatingOn: Boolean,
     onFloating: () -> Unit,
     onOpen: (AppItem) -> Unit,
+    onLimparCache: (AppItem) -> Unit = {},
     onRefresh: () -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -144,7 +149,7 @@ fun LauncherScreen(
 
     Box(Modifier.fillMaxSize()) {
     // Fundo centralizado; só reduz se for maior que a tela, nunca amplia.
-    repo.background?.let {
+    repo.background?.takeIf { !repo.bloqueado }?.let {
         Image(it, null, Modifier.fillMaxSize(), alignment = Alignment.Center, contentScale = ContentScale.Inside)
     }
     Column(Modifier.fillMaxSize()) {
@@ -191,7 +196,7 @@ fun LauncherScreen(
                 if (repo.loading) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
-                    IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Atualizar lista") }
+                    if (repo.atualizacao.lista.let { it.botaoNoHub ?: !it.somenteConfiguracoes }) IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Atualizar lista") }
                 }
             }
             if (!ap.ocultarConfiguracoes) {
@@ -202,7 +207,9 @@ fun LauncherScreen(
         if (hubItems.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (ap.ocultarConfiguracoes) "Nenhum sistema na lista."
+                    if (repo.bloqueado) repo.mensagemBloqueio
+                    else if (repo.removido) "Aparelho removido.\nPara usar de novo, abra as configurações e informe a URL do JSON."
+                    else if (ap.ocultarConfiguracoes) "Nenhum sistema na lista."
                     else "Nenhum sistema na lista.\nAbra as configurações (engrenagem) e informe a URL do JSON.",
                     textAlign = TextAlign.Center,
                 )
@@ -221,7 +228,7 @@ fun LauncherScreen(
                             Text(r, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(top = 8.dp))
                         }
-                        is AppItem -> item { AppTile(r, ajusteNome) { onOpen(r) } }
+                        is AppItem -> item { AppTile(r, ajusteNome, onHold = if (r.permitirLimparCache) ({ onLimparCache(r) }) else null) { onOpen(r) } }
                     }
                 }
             }
@@ -256,6 +263,7 @@ private fun buildRows(items: List<AppItem>): List<Any> {
 /** Descrição curta de uma regra de atualização, para as configurações. */
 private fun regraTexto(r: RegraAtualizacao): String {
     if (!r.ativo) return "desativada"
+    if (r.somenteConfiguracoes) return "só pelas Configurações do app"
     if (r.quando.isEmpty()) return "só pelo botão"
     val quando = r.quando.sorted().joinToString(" e ") { if (it == "hub") "ao voltar ao hub" else "ao abrir o app" }
     val s = r.intervaloSegundos
@@ -269,6 +277,7 @@ private fun StatusLine(repo: ConfigRepo) {
     val time = { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(repo.lastUpdate)) }
     val (text, isError) = when {
         repo.loading -> "Atualizando lista…" to false
+        repo.error != null && repo.aparencia.ocultarAvisoLista -> return
         repo.error != null && repo.items.isNotEmpty() ->
             "Sem acesso à lista — usando cache de ${time()}" to true
         repo.error != null -> "Falha ao carregar a lista: ${repo.error}" to true
@@ -299,12 +308,32 @@ private class AjusteNome {
 }
 
 @Composable
-private fun AppTile(item: AppItem, ajuste: AjusteNome, onClick: () -> Unit) {
+private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
     val icon = remember(item.icone) { decodeIcon(item.icone) }
+    val atual by androidx.compose.runtime.rememberUpdatedState(onClick)
+    val segurado by androidx.compose.runtime.rememberUpdatedState(onHold)
+    // Com `permitirLimparCache`: toque curto abre; segurar 3 s apaga o cache do sistema (sem abrir).
+    val gesto = if (onHold == null) Modifier.clickable(onClick = onClick)
+    else Modifier.pointerInput(item.id) {
+        awaitEachGesture {
+            awaitFirstDown()
+            var cancelado = false
+            val soltou = withTimeoutOrNull(3_000L) {
+                val r = waitForUpOrCancellation()
+                if (r == null) cancelado = true
+                r
+            }
+            if (soltou != null) atual()
+            else if (!cancelado) {
+                segurado?.invoke()
+                waitForUpOrCancellation() // espera soltar, sem abrir o sistema
+            }
+        }
+    }
     Column(
         Modifier.clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
-            .clickable(onClick = onClick)
+            .then(gesto)
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -462,6 +491,8 @@ fun SettingsScreen(
     tracker: UserTracker,
     tips: TipsRepo,
     updater: AppUpdater,
+    notif: Notificacoes,
+    guarda: Guarda,
     onSaved: () -> Unit,
     onRefresh: () -> Unit,
     onClose: () -> Unit,
@@ -469,6 +500,15 @@ fun SettingsScreen(
 ) {
     var url by remember { mutableStateOf(prefs.configUrl) }
     var token by remember { mutableStateOf(prefs.token) }
+    var nome by remember { mutableStateOf(prefs.nomeLocal) }
+    var chave by remember { mutableStateOf(prefs.chaveLista) }
+    var nUrl by remember { mutableStateOf(prefs.notifUrl) }
+    var nToken by remember { mutableStateOf(prefs.notifToken) }
+    var nFreq by remember { mutableStateOf(prefs.notifFrequencia.toString()) }
+    var nAtivo by remember { mutableStateOf(prefs.notifAtivo) }
+    var redeIlegivel by remember { mutableStateOf(prefs.redeIlegivelBloqueia) }
+    var semLocalizacao by remember { mutableStateOf(prefs.semLocalizacaoBloqueia) }
+    var verDiagnostico by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     var isOwner by remember { mutableStateOf(ctx.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(ctx.packageName)) }
     var confirmRemoveOwner by remember { mutableStateOf(false) }
@@ -478,7 +518,8 @@ fun SettingsScreen(
     var kiosk by remember { mutableStateOf(prefs.kioskLocal) }
 
     val urlOk = url.isBlank() || url.startsWith("https://", true) || url.startsWith("http://", true)
-    val valid = urlOk
+    val nUrlOk = nUrl.isBlank() || nUrl.startsWith("https://", true) || nUrl.startsWith("http://", true)
+    val valid = urlOk && nUrlOk
 
     Column(
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -511,6 +552,102 @@ fun SettingsScreen(
             label = { Text("Token (opcional, enviado como Bearer só em HTTPS)") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
         )
+        OutlinedTextField(
+            chave, { chave = it }, Modifier.fillMaxWidth(),
+            label = { Text("Chave de assinatura da lista (opcional)") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+        )
+        if (chave.isNotEmpty()) {
+            Text(
+                "Com a chave, só vale a lista cujo cabeçalho X-HubWeb-Assinatura traz o HMAC-SHA256 (hex) do corpo.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        val nomeDaLista = prefs.nomeLista
+        OutlinedTextField(
+            if (nomeDaLista.isNotEmpty()) nomeDaLista else nome, { nome = it.take(60) }, Modifier.fillMaxWidth(),
+            enabled = nomeDaLista.isEmpty(),
+            label = {
+                Text(
+                    if (nomeDaLista.isNotEmpty()) "Nome do dispositivo (definido pela lista)"
+                    else "Nome do dispositivo no app (vazio = só o do Android: ${DeviceInfo.name(ctx)})",
+                )
+            },
+            singleLine = true,
+        )
+        // Notificações (pop-up e alerta): o app consulta esta URL de tempos em tempos e mostra o que ela devolver.
+        val nLista = repo.notificacoes
+        HorizontalDivider()
+        Text("Notificações", style = MaterialTheme.typography.titleSmall)
+        if (nLista != null && (nLista.url != null || !nLista.ativo)) {
+            Text(
+                if (nLista.ativo) "Definidas pela lista (bloco notificacoes): ${nLista.url?.substringAfter("://")?.substringBefore('/')}, a cada ${nLista.frequenciaSegundos} s."
+                else "Desligadas pela lista (notificacoes.ativo = false).",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Consultar notificações", Modifier.weight(1f))
+                Switch(checked = nAtivo, onCheckedChange = { nAtivo = it })
+            }
+            OutlinedTextField(
+                value = nUrl, onValueChange = { nUrl = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("URL das notificações (vazio = não consulta)") }, isError = !nUrlOk,
+            )
+            OutlinedTextField(
+                value = nToken, onValueChange = { nToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Token das notificações (opcional)") },
+            )
+            OutlinedTextField(
+                value = nFreq, onValueChange = { nFreq = it.filter(Char::isDigit).take(5) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Consultar a cada (segundos, mínimo ${NotificacoesConfig.MINIMO_SEGUNDOS})") },
+            )
+        }
+        Text(notif.status ?: if (notif.config() == null) "Notificações: desligadas." else "Notificações: aguardando a primeira consulta.", style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider()
+        // Segurança: o que a lista define (seguranca) e as escolhas locais para quando não dá para conferir.
+        val seg = repo.seguranca
+        Text("Segurança", style = MaterialTheme.typography.titleSmall)
+        Text(
+            if (seg?.redes == null) "Rede permitida: a lista não define." else "Rede atual: ${guarda.redeTexto}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (seg?.redes != null) {
+            val travado = seg.redes.semLeitura != null
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Bloquear se o nome da rede não puder ser lido")
+                    Text(
+                        if (travado) "Definido pela lista (seguranca.redes.semLeitura): ${seg.redes.semLeitura}."
+                        else "O Android só informa o nome do Wi-Fi com a permissão de localização e a localização ligada.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = if (travado) seg.redes.semLeitura == "bloquear" else redeIlegivel, onCheckedChange = { redeIlegivel = it }, enabled = !travado)
+            }
+        }
+        if (seg?.cerca != null) {
+            val travado = seg.cerca.semLocalizacao != null
+            Text(guarda.cercaTexto, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Bloquear se a localização não puder ser conferida")
+                    if (travado) Text("Definido pela lista (seguranca.cerca.semLocalizacao): ${seg.cerca.semLocalizacao}.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = if (travado) seg.cerca.semLocalizacao == "bloquear" else semLocalizacao, onCheckedChange = { semLocalizacao = it }, enabled = !travado)
+            }
+        }
+        if (seg?.adulterado != null) {
+            Text(
+                if (guarda.achados.isEmpty()) "Integridade do aparelho: nada suspeito." else "Integridade do aparelho: ${guarda.achados.joinToString(", ")}.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(Relogio.resumo(), style = MaterialTheme.typography.bodySmall)
+        if (repo.motivoBloqueio == "seguranca" || repo.motivoBloqueio == "versao") {
+            Text("Os sistemas estão bloqueados: ${repo.mensagemBloqueio}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        HorizontalDivider()
         val fmt = { ms: Long -> SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date(ms)) }
         Text(
             "Última atualização da lista (configurações): " +
@@ -528,6 +665,8 @@ fun SettingsScreen(
         OutlinedButton(onClick = onRefresh, enabled = !repo.loading && !tips.loading) {
             Text("Atualizar agora (lista e dicas)")
         }
+        OutlinedButton(onClick = { verDiagnostico = true }) { Text("Diagnóstico do aparelho") }
+        if (verDiagnostico) DiagnosticoDialog(repo, telemetry, updater) { verDiagnostico = false }
         repo.error?.let { Text("Último erro: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         val tel = repo.telemetria
         Text(
@@ -550,7 +689,7 @@ fun SettingsScreen(
         }
         if (updater.disponivel) {
             OutlinedButton(onClick = { updater.instalar() }, enabled = !updater.baixando) { Text("Atualizar o app agora") }
-        } else if (updater.ativo) {
+        } else if (updater.ativo || updater.urgente) {
             OutlinedButton(onClick = { updater.verificar(force = true) }, enabled = !updater.verificando && !updater.baixando) {
                 Text("Verificar atualização do app")
             }
@@ -622,6 +761,14 @@ fun SettingsScreen(
             onClick = {
                 if (!prefs.urlGerenciada) prefs.configUrl = url // o valor do MDM não vira cópia local
                 if (!prefs.tokenGerenciado) prefs.token = token
+                prefs.chaveLista = chave
+                prefs.notifUrl = nUrl
+                prefs.notifToken = nToken
+                prefs.notifAtivo = nAtivo
+                prefs.notifFrequencia = nFreq.toIntOrNull() ?: 60
+                prefs.redeIlegivelBloqueia = redeIlegivel
+                prefs.semLocalizacaoBloqueia = semLocalizacao
+                if (prefs.nomeLista.isEmpty()) prefs.nomeLocal = nome
                 prefs.kioskLocal = kiosk
                 onSaved()
             },

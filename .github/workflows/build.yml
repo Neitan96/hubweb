@@ -26,6 +26,18 @@ jobs:
         shell: pwsh
         run: ./tools/validar-chaves.ps1
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Testar a detecção de usuário (script das páginas)
+        run: node tools/testes/usuario.test.js
+
+      - name: Testes unitários (leitura da lista, horários, rollout...)
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+
       - name: Compilar (debug)
         run: |
           chmod +x gradlew

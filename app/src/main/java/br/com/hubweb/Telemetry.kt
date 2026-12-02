@@ -111,6 +111,7 @@ class Telemetry(
                 }
             }
             UrmoboInfo.aoResponder = null
+            reenviarFila()
             val cfg = repo.telemetria
             var delayMs = 30_000L
             if (cfg != null) {
@@ -267,13 +268,18 @@ class Telemetry(
      * Evento de login/logout/troca de usuário (detecções por evento): vai na hora para o endpoint
      * **"eventos"** da lista, que é diferente do da telemetria. Sem esse bloco no JSON, nada é enviado.
      */
-    fun sendEvent(evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null) {
+    fun sendEvent(evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null, extra: JSONObject? = null) {
         val ev = repo.eventos
-        if (ev != null && !ev.ativo) return
+        val resumo = "$evento · $sistema" + (if (login.isNotEmpty()) " · $login" else "") + (if (anterior != null) " (era $anterior)" else "") + " · $fonte"
+        val usuario = evento == "login" || evento == "logout" || evento == "troca" // erro, alerta e comando já entram no histórico
+        if (ev != null && !ev.ativo) { if (usuario) AppLog.historico("$resumo → não enviado (eventos desligados)"); return }
         val tel = repo.telemetria
         // Endpoint próprio ("eventos.url") ou, sem ele, o mesmo da telemetria; o envelope "tipo" diferencia.
-        val url = ev?.url ?: tel?.url ?: return
-        if (!url.startsWith("https://", ignoreCase = true)) return
+        val url = ev?.url ?: tel?.url
+        if (url == null || !url.startsWith("https://", ignoreCase = true)) {
+            if (usuario) AppLog.historico("$resumo → não enviado (sem endpoint https)")
+            return
+        }
         val body = try {
             envelope("evento", JSONObject().apply {
                 put("evento", evento)
@@ -284,13 +290,73 @@ class Telemetry(
                 put("fonte", fonte)
                 put("usuarioAnterior", anterior ?: JSONObject.NULL)
                 if (erro != null) put("erro", erro)
+                if (extra != null) put("notificacao", extra)
             })
         } catch (_: Exception) {
             return
         }
         // Token: o do endpoint próprio; se for o mesmo da telemetria, o dela; senão o da lista (mesmo servidor).
         val own = ev?.token ?: if (ev?.url == null) tel?.token else null
-        post(url, tokenFor(url, own), body) { }
+        val token = tokenFor(url, own)
+        post(url, token, body) { r ->
+            // Sem rede ou servidor fora do ar: guarda e reenvia depois. Erro 4xx (recusado) não adianta repetir.
+            if (usuario) AppLog.historico("$resumo → " + if (r == "OK") "enviado" else if (r.startsWith("HTTP 4")) "recusado ($r)" else "na fila ($r)")
+            if (r == "OK") reenviarFila() else if (!r.startsWith("HTTP 4")) enfileirar(url, token, body)
+        }
+    }
+
+    /**
+     * POST de um envelope `{tipo, payload}` a um endpoint qualquer (retorno de uma notificação). Sem rede, entra na mesma fila
+     * dos eventos e é reenviado depois. O token só viaja por HTTPS. `resumo` é a linha do histórico do aparelho.
+     */
+    fun enviarPayload(url: String, token: String?, tipo: String, payload: JSONObject, resumo: String) {
+        val tk = token?.takeIf { it.isNotBlank() && url.startsWith("https://", true) }
+        val body = envelope(tipo, payload)
+        post(url, tk, body) { r ->
+            AppLog.historico("$resumo → " + if (r == "OK") "enviado" else if (r.startsWith("HTTP 4")) "recusado ($r)" else "na fila ($r)")
+            if (r == "OK") reenviarFila() else if (!r.startsWith("HTTP 4")) enfileirar(url, tk, body)
+        }
+    }
+
+    // ------------------------------------------------------------ fila de eventos (sem rede)
+
+    private val fila = java.io.File(ctx.filesDir, "eventos.fila")
+    private var reenviando = false
+
+    private fun lerFila(): MutableList<String> =
+        runCatching { fila.readLines().filter { it.isNotBlank() }.toMutableList() }.getOrDefault(mutableListOf())
+
+    /** Guarda o evento que não saiu (no máximo 200; os mais antigos caem). Chamar na thread principal. */
+    private fun enfileirar(url: String, token: String?, body: String) {
+        synchronized(fila) {
+            val l = lerFila()
+            l += JSONObject().put("u", url).put("t", token.orEmpty()).put("b", body).toString()
+            while (l.size > 200) l.removeAt(0)
+            runCatching { fila.writeText(l.joinToString("\n")) }
+        }
+    }
+
+    /** Tenta enviar os eventos guardados, do mais antigo ao mais novo; para no primeiro que falhar por falta de rede. */
+    fun reenviarFila() {
+        if (reenviando || !fila.exists()) return
+        reenviando = true
+        thread(name = "hubweb-fila") {
+            try {
+                while (true) {
+                    val linha = synchronized(fila) { lerFila().firstOrNull() } ?: break
+                    val o = runCatching { JSONObject(linha) }.getOrNull()
+                    val r = if (o == null) "HTTP 400" else postBloqueante(o.optString("u"), o.optString("t").ifEmpty { null }, o.optString("b"))
+                    if (r != "OK" && !r.startsWith("HTTP 4")) break
+                    synchronized(fila) {
+                        val l = lerFila()
+                        if (l.isNotEmpty()) l.removeAt(0)
+                        runCatching { if (l.isEmpty()) fila.delete() else fila.writeText(l.joinToString("\n")) }
+                    }
+                }
+            } finally {
+                handler.post { reenviando = false }
+            }
+        }
     }
 
     /** Todo POST do app tem só duas chaves: `tipo` ("telemetria", "evento") e `payload` (o conteúdo). */
@@ -300,27 +366,30 @@ class Telemetry(
     /** POST JSON em outra thread; `onDone` recebe "OK", "HTTP nnn" ou "erro: ..." na thread principal. */
     private fun post(url: String, token: String?, body: String, onDone: (String) -> Unit) {
         thread(name = "hubweb-telemetria") {
-            val result = try {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                try {
-                    conn.requestMethod = "POST"
-                    conn.connectTimeout = 10_000
-                    conn.readTimeout = 15_000
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    if (!token.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
-                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                    val code = conn.responseCode
-                    (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() }
-                    if (code in 200..299) "OK" else "HTTP $code"
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (e: Exception) {
-                "erro: ${e.message ?: e.javaClass.simpleName}"
-            }
+            val result = postBloqueante(url, token, body)
             handler.post { onDone(result) }
         }
+    }
+
+    /** O POST em si (bloqueia a thread): devolve "OK", "HTTP nnn" ou "erro: ...". */
+    private fun postBloqueante(url: String, token: String?, body: String): String = try {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            if (!token.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() }
+            if (code in 200..299) "OK" else "HTTP $code"
+        } finally {
+            conn.disconnect()
+        }
+    } catch (e: Exception) {
+        "erro: ${e.message ?: e.javaClass.simpleName}"
     }
 
     private fun sameHost(a: String, b: String) =
@@ -378,6 +447,7 @@ class Telemetry(
 
     private fun deviceJson() = JSONObject().apply {
         put("nome", DeviceInfo.name(ctx))
+        put("nomeApp", DeviceInfo.nomeApp(ctx) ?: JSONObject.NULL)
         put("id", DeviceInfo.androidId(ctx))
         put("serial", DeviceInfo.serial(ctx))
         put("modelo", DeviceInfo.model())
@@ -391,7 +461,7 @@ class Telemetry(
     private fun appVersion(): String =
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty()
 
-    private fun network(): JSONObject {
+    fun network(): JSONObject {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
         val tipo = when {

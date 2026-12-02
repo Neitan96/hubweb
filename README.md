@@ -77,7 +77,7 @@ Campos de cada item de `apps`:
 | `permitirHttp` | não | `false` | Aceita `http://` (senão só `https://`) |
 | `ordem` | não | 0 | Ordenação dentro do grupo |
 | `grupo` | não | | Agrupa com cabeçalho no launcher |
-| `orientacao` | não | `auto` | `auto`, `retrato` ou `paisagem` |
+| `orientacao` | não | `auto` | `auto`, `retrato` ou `paisagem` (travam a tela, sem girar nem ficar de cabeça para baixo), `retrato-sensor` ou `paisagem-sensor` (mantêm o eixo, mas giram 180° conforme o aparelho). Vale também no Gecko |
 | `userAgent` | não | padrão do WebView | User-Agent customizado |
 | `zoom` | não | 100 | Zoom do texto em % (50–300) |
 | `permitirCamera` | não | `false` | Câmera para o site (leitura de código por câmera) |
@@ -106,7 +106,7 @@ Campos de cada item de `apps`:
 A **lista** e as **dicas** são buscadas com **POST**, e o corpo traz os dados do aparelho, com os mesmos nomes e valores da chave `dispositivo` da telemetria:
 
 ```json
-{ "dispositivo": { "nome": "COLETOR-07", "id": "9f3a...", "serial": "7C1E94B0A25D3F68", "modelo": "Zebra TC52", "android": "11", "app": "1.0.7", "webview": "126.0.6478.122" } }
+{ "dispositivo": { "nome": "COLETOR-07", "nomeApp": "Expedição 07", "id": "9f3a...", "serial": "7C1E94B0A25D3F68", "modelo": "Zebra TC52", "android": "11", "app": "1.0.7", "webview": "126.0.6478.122" } }
 ```
 
 - **`nome`**, **`id`** (identificador estável do aparelho), **`modelo`**, **`android`** (versão) e **`app`** (versão do HubWeb). Vai com `Content-Type: application/json` e o `Authorization: Bearer` de sempre.
@@ -155,6 +155,216 @@ O bloco opcional `abrirAoEntrar` abre um sistema sozinho, em vez de parar no hub
 - **Só age no hub:** não tira o usuário das Configurações nem de um sistema que ele já está usando. Depois que ele volta ao hub (Voltar ou timeout de inatividade), o sistema não abre de novo até a próxima entrada.
 - Na primeira abertura sem lista em cache, abre assim que a lista chega. Sistemas com crachá obrigatório pedem o crachá, como ao abrir pelo hub.
 
+## Limpar o cache de um sistema (pelo usuário)
+`"permitirLimparCache": true` em um item de `apps` deixa o usuário **segurar o cartão do sistema no hub por 3 segundos** para apagar o cache e os dados dele: cookies e armazenamento dos endereços do sistema (`urlInicial` e `urlPermitida` sem curinga no início), o cache do navegador e a sessão aberta na memória. Um aviso confirma e o sistema abre do zero na próxima vez; quem estava logado nele é deslogado (gera evento de logout, se a detecção for por evento) e o app envia o evento `alerta` com `fonte` `cache_limpo`. Toque curto continua abrindo o sistema. Só funciona com o aparelho no hub. No WebView o cache do navegador é um só para o app, então sai inteiro; cookies e dados saem só dos endereços do sistema. Padrão `false`.
+
+## Comandos remotos
+O bloco `comandos` da lista manda o aparelho fazer algo uma vez. Como a lista é buscada por POST, o servidor pode devolver comandos só para o aparelho que perguntou (pelo `id` ou `serial` do corpo), ou usar `alvo`.
+
+```json
+"comandos": [
+  { "id": "2026-12-05-limpar", "tipo": "limparDados" },
+  { "id": "abrir-webmail", "tipo": "abrirSistema", "sistema": "Webmail", "url": "https://mail.exemplo.com/caixa-de-entrada", "alvo": "COLETOR-07" }
+]
+```
+
+- **`id`**: cada id roda **uma vez** em cada aparelho (guardado no aparelho); troque o id para rodar de novo. Pode continuar na lista sem repetir.
+- **`tipo`**: `reiniciarApp` (recria a tela e solta os sistemas da memória), `limparDados` (cookies, armazenamento e cache dos sistemas, WebView e Gecko; desloga os usuários detectados), `atualizarApp` (verifica e instala a versão nova, no aparelho em que a instalação for possível), `abrirSistema` (abre `sistema`, em `url` se informada; só com o aparelho livre no hub) e `voltarAoHub`.
+- **`alvo`** (opcional): só o aparelho com esse nome (do Android ou do app), id ou serial obedece.
+- **Resposta:** cada comando executado volta como evento `comando` (`fonte` = o `id`; bloco `erro` com `categoria: "comando"`, `tipo` e `resultado`: `ok`, `verificando`, `aparelho em uso`, `sistema não encontrado ou fora do horário` ou `erro: ...`).
+
+## Alertas do aparelho
+```json
+"alertas": { "bateriaPercentual": 15, "armazenamentoMb": 500 }
+```
+Quando a bateria cai a `bateriaPercentual` ou menos fora do carregador, ou o armazenamento livre fica abaixo de `armazenamentoMb`, o app envia **uma vez** o evento `alerta` (`fonte` `bateria_baixa` ou `armazenamento_baixo`, `erro.detalhe` com o valor). Só repete depois que a condição se normalizar (bateria 5 pontos acima ou carregando; armazenamento 20% acima). `0` desliga cada um. Confere a cada 15 s com o app aberto.
+
+## Eventos sem rede (fila)
+Eventos de usuário, de erro, alertas e respostas de comandos que não saírem por falta de rede ou erro do servidor ficam **guardados no aparelho** (até 200; os mais antigos caem) e são reenviados, em ordem, quando o app volta a conseguir enviar (a cada telemetria e depois de qualquer envio bem-sucedido). O `timestamp` é o do momento do evento. Resposta 4xx (recusado) descarta o evento.
+
+## Assinatura da lista
+Para o aparelho só aceitar listas vindas do seu servidor, defina uma chave nas Configurações ("Chave de assinatura da lista") ou, no build da empresa, `chave=` em `empresa.properties`. Com chave, o servidor precisa mandar o cabeçalho **`X-HubWeb-Assinatura`** com o **HMAC-SHA256 em hexadecimal do corpo** da resposta, usando a chave. Lista sem assinatura ou adulterada é recusada (o erro aparece nas Configurações e o app segue com o cache). Vale para a lista, não para as dicas.
+
+```powershell
+# exemplo de assinatura (PowerShell): HMAC-SHA256 hex do arquivo apps.json com a chave
+$h = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes("segredo-compartilhado"))
+($h.ComputeHash([IO.File]::ReadAllBytes("apps.json")) | ForEach-Object { $_.ToString("x2") }) -join ""
+```
+
+## PIN por sistema
+Em um item de `apps`: `"pinSha256": "<sha256 hex>"` (ou `"pin": "1234"`, que o app guarda só como hash) faz o app pedir o PIN antes de abrir o sistema, pelo hub, pelo botão flutuante ou por `abrirAoEntrar`. `pinValidadeMinutos` (padrão `0`) diz por quanto tempo um PIN digitado vale; o timeout de inatividade cancela os PINs liberados. 5 erros bloqueiam os PINs por 5 minutos. Para aparelho compartilhado, combine com `timeoutInatividadeMinutos`.
+
+## Liberação da atualização em etapas
+```json
+"atualizacao": { "app": { "rollout": { "percentual": 25, "apartirDe": "2026-12-05 08:00", "somente": ["COLETOR-07"] } } }
+```
+O aparelho fora da etapa não vê nem baixa a versão nova. `percentual` é sorteado por aparelho, de forma fixa (pelo serial): quem entra com 25% continua dentro ao subir para 50%. `apartirDe` adia a liberação. `somente` lista aparelhos (nome do Android ou do app, id ou serial) que recebem sempre: o grupo de teste. Sem o bloco, todos recebem.
+
+## Histórico do aparelho
+O app guarda um histórico curto em arquivo (`historico.log`, as cerca de 400 últimas linhas) com os **logins, logouts e trocas** (e se saíram, ficaram na fila ou foram recusados), os **erros e alertas** (todos, inclusive os que o limite de repetição não enviou ao servidor), os **comandos remotos** executados com o resultado e os **erros ao buscar a lista**. Fica no aparelho e aparece no **Diagnóstico**, nas Configurações (as 40 últimas). Sobrevive a reiniciar o app; é apagado com `remover`.
+
+## Diagnóstico
+Nas Configurações, o botão **Diagnóstico do aparelho** mostra nome, modelo, serial, bateria, RAM e armazenamento, versões do app e do WebView, se o Gecko existe, a última lista e o erro, o estado (em uso ou bloqueado), a telemetria e o histórico do aparelho. Tem também um **teste do leitor de código**: o que o leitor digitar aparece no campo.
+
+## Segurança
+Bloco `seguranca` da lista (todas as partes são opcionais e independentes; o exemplo documentado está em `exemplo-apps.json`). Quando uma regra manda **bloquear**, o aparelho fica como `desativado`: some a logo e todos os sistemas, com uma mensagem, e os sistemas abertos são fechados. **A telemetria, os eventos, as notificações e a busca da lista continuam funcionando.** Cada violação gera o evento `alerta` com a categoria da regra, uma vez por ocorrência (e uma linha no Diagnóstico). A telemetria leva o estado no bloco `politicas` (`bloqueio`, `rede`, `cerca`, `adulterado`, `desvioRelogioSegundos`, `versaoMinimaAtendida`).
+
+**Rede Wi-Fi permitida (`seguranca.redes`)**
+
+```json
+"seguranca": { "redes": {
+  "permitidas": [ { "ssid": "EMPRESA-WIFI", "bssid": ["aa:bb:cc:*"] }, { "ssid": "COLETORES-*" } ],
+  "acao": "bloquear", "tolerarSegundos": 30, "dadosMoveis": false, "ethernet": true,
+  "semRede": "permitir", "semLeitura": "permitir"
+} }
+```
+- Só usa os sistemas conectado a uma rede da lista. O `ssid` diferencia maiúsculas e aceita `*`. Com `bssid` (endereço do roteador, aceita `*`), só os seus roteadores valem; sem ele, qualquer ponto de acesso com esse nome vale, e qualquer pessoa pode montar um com o mesmo nome.
+- `acao`: `bloquear` (padrão) ou `avisar` (só o evento `rede_nao_permitida`). `tolerarSegundos` (padrão 30) evita bloquear numa oscilação do sinal.
+- `dadosMoveis` (padrão `false`), `ethernet` (padrão `true`) e `semRede` (`permitir` por padrão: sem rede o aparelho segue com a lista em cache) decidem o que fazer fora do Wi-Fi.
+- **Limite do Android:** o nome (e o BSSID) da rede só são informados com a **permissão de localização concedida e a localização do aparelho ligada**. Sem isso o app não consegue conferir. O que fazer nesse caso é uma escolha: `semLeitura` na lista (`permitir` ou `bloquear`) ou, se o campo não existir, a chave **"Bloquear se o nome da rede não puder ser lido"** nas Configurações do app (padrão: permitir). As Configurações mostram a rede atual e se ela é permitida.
+- Um bloco sem nenhuma rede em `permitidas` fica inativo (um erro de digitação não trava a frota).
+
+**Cerca geográfica (`seguranca.cerca`)**: `locais` (círculos com `latitude`, `longitude` e `raioMetros`, padrão 200 m), `acao`, `tolerarSegundos` (padrão 60, por causa da imprecisão do GPS), `idadeMaximaMinutos` (posição mais velha não vale; padrão 15) e `semLocalizacao` (sem permissão, localização desligada ou sem posição: `permitir`/`bloquear`; sem o campo vale a chave das Configurações). A imprecisão da posição conta a favor do aparelho. Evento: `fora_da_area`.
+
+**Aparelho adulterado (`seguranca.adulterado`)**: `acao` (`avisar` por padrão, ou `bloquear`) e `verificar`: `root` (arquivo `su`, build de teste), `emulador`, `depuracaoUsb`, `opcoesDesenvolvedor`, `proxy`, `vpn` e `assinatura` (o certificado do APK difere de `assinaturaSha256`, ou seja, o app foi reempacotado). Sem `verificar`, valem `root`, `emulador`, `depuracaoUsb` e `assinatura`. É um **indício, não uma prova**: quem tem root consegue esconder os sinais. Evento: `aparelho_adulterado`, com os sinais achados.
+
+**Proteção das Configurações (`seguranca.configuracoes`)**: `tentativasMaximas` (padrão 5) e `bloqueioMinutos` (padrão 5) para as senhas erradas (cada erro gera `senha_incorreta` e o bloqueio gera `configuracoes_bloqueadas`); `trancarAposMinutos` fecha as Configurações sozinho depois de ficarem paradas (0 = não fecha; reabrir pede a senha); `exigirSenha: true` impede abrir as Configurações enquanto a lista não trouxer senha.
+
+**Impedir captura de tela**: `seguranca.bloquearCapturaTela: true` no app todo, ou `"bloquearCaptura": true` em um item de `apps` (só enquanto ele está aberto). Bloqueia captura, gravação e a miniatura nos recentes.
+
+**Versão mínima (`atualizacao.app.versaoMinima`)**: o aparelho com versão menor fica bloqueado até atualizar. Nesse caso o app oferece a atualização mesmo fora da etapa (`rollout`), com `ativo: false` ou com `somenteConfiguracoes`, e o aviso aparece no hub. Se a `versaoMinima` for maior que a `versaoMaxima`, vale a mínima. É o par do `versaoMaxima`: use para tirar de circulação uma versão com falha.
+
+**Hora do servidor**: as programações usam a hora do **servidor**, não a do aparelho (horários dos sistemas, `desativarSemListaHoras`, janelas dos alertas e pop-ups, `rollout.apartirDe`, bloqueio por senhas erradas). O app aprende a diferença pelo cabeçalho `Date` de cada resposta do servidor (lista e notificações) e a soma ao relógio do aparelho: servidor 10 min à frente = o app considera 10 min à frente. Dentro de uma execução a hora segue o relógio interno que o usuário não consegue mexer, então mudar a data do aparelho depois de sincronizar não adianta. O servidor precisa mandar o cabeçalho `Date` (todo servidor web manda). O evento `relogio_desajustado` sai quando a diferença passa de `seguranca.relogio.alertarDesvioMinutos` (padrão 5; 0 = sem alerta).
+
+## Notificações (pop-up e alerta)
+O servidor pode mandar mensagens para o aparelho. Nas **Configurações** do app há a seção **Notificações** (URL, token e de quantos em quantos segundos consultar, mínimo 15), ou o bloco `notificacoes` da lista (`url`, `token`, `frequenciaSegundos`, `ativo`; o da lista vale mais e trava os campos das Configurações). Com o app aberto, o app faz **POST** na URL a cada N segundos, com o mesmo corpo da busca da lista (`{"dispositivo": {nome, id, serial, modelo, ...}}`, mais `ultimaNotificacao` com o id do último pop-up encerrado) e o token em `Authorization: Bearer` (só em https). A resposta decide o que aparece:
+
+- vazia, `204` ou `{}`: nada;
+- um pop-up ou alerta: `{"titulo": "...", "mensagem": "..."}` (com `"tipo": "alerta"` para alerta; o padrão é pop-up);
+- uma lista deles, ou `{"popups": [...], "alertas": [...]}`.
+
+```json
+{
+  "popups": [
+    {
+      "id": "contagem-0412",
+      "titulo": "Confirme a contagem do estoque",
+      "mensagem": "Informe quantas caixas há na doca 3.",
+      "fecharSomenteComBotao": false,
+      "fecharEmSegundos": 120,
+      "campoTexto": { "rotulo": "Quantidade de caixas", "obrigatorio": true, "dica": "ex.: 42" },
+      "url": "https://api.exemplo.com/hubweb/notificacao",
+      "enviarAoFechar": true,
+      "registrarEvento": false,
+      "botoes": [
+        { "texto": "Agora não", "enviar": false },
+        { "texto": "Enviar", "estilo": "primario" },
+        { "texto": "Abrir o ERP", "acao": "abrirSistema", "sistema": "ERP", "urlSistema": "https://erp.exemplo.com/estoque", "exigirTexto": false }
+      ]
+    }
+  ],
+  "alertas": [
+    {
+      "id": "manutencao-1201",
+      "titulo": "Manutenção",
+      "mensagem": "O ERP fica fora do ar às 18h por 20 minutos.",
+      "inicio": "2026-12-01 14:00", "fim": "2026-12-01 18:00",
+      "intervaloSegundos": 600, "duracaoSegundos": 10,
+      "som": true, "corFundo": "#B45309", "corTexto": "#FFFFFF",
+      "posicao": "topo", "modo": "reduzir", "fechavel": true
+    }
+  ]
+}
+```
+
+**Pop-up** (janela por cima de qualquer tela do app: hub, sistema aberto, janela flutuante)
+
+| Campo | Padrão | Efeito |
+|---|---|---|
+| `id` | gerado do texto | Identifica a notificação. Ao ser encerrada, o app **não mostra o mesmo `id` de novo**; para repetir, o servidor manda outro `id`. Se o app fechar antes de alguém responder, o pop-up volta na próxima abertura |
+| `titulo`, `mensagem` | | Pelo menos um dos dois |
+| `fecharSomenteComBotao` | `false` | `true` tira o X e faz o toque fora e o Voltar **não** fecharem: só um botão (ou o tempo, se houver `fecharEmSegundos`) |
+| `fecharEmSegundos` | `0` | Fecha sozinho depois deste tempo (um contador aparece no pop-up). `0` = fica até alguém fechar. Vale mesmo com `fecharSomenteComBotao` |
+| `campoTexto` | sem campo | `{rotulo, obrigatorio, dica, multilinha}`: a pessoa digita um texto antes de clicar; ele vai no retorno (`texto`) |
+| `url` | | Endpoint que recebe o **retorno de cada clique** (veja abaixo). Sem ele (nem `enviarPara` no botão) nada é enviado |
+| `enviarAoFechar` | `true` | Avisa a `url` também quando o pop-up fecha sem botão (X, toque fora, Voltar ou tempo): `acao` = `fechado` ou `tempo` |
+| `registrarEvento` | `false` | Registra o clique também no endpoint de `eventos` da lista (evento `notificacao`) e no histórico do aparelho |
+| `inicio`, `fim` | sempre | Data/hora local (`2026-12-01` ou `2026-12-01 14:00`) em que o pop-up vale |
+| `botoes` | um botão "OK" | Veja abaixo |
+
+**Botões** (`botoes[]`; cada um configura o seu retorno)
+
+| Campo | Padrão | Efeito |
+|---|---|---|
+| `texto` | | Rótulo (obrigatório) |
+| `estilo` | `normal` | `primario` (preenchido), `normal` (contorno) ou `perigo` (vermelho) |
+| `acao` | `nada` | `nada` só fecha; `abrirSistema` abre o sistema `sistema` da lista do HubWeb (em `urlSistema`, se houver; pede o PIN do sistema, se ele tiver) |
+| `enviar` | `true` | Manda o retorno deste clique. `false` = esse botão só fecha, sem enviar nada |
+| `enviarPara` | `url` do pop-up | Endpoint só deste botão (troca o `url` do pop-up) |
+| `exigirTexto` | `true` se o `campoTexto` é obrigatório e o botão envia | `true`: o botão só vale com o campo preenchido |
+
+**Retorno do clique:** POST `{"tipo": "notificacao", "payload": {id, tipo, titulo, acao, botao: {indice, texto}, texto, timestamp, dispositivo}}` (`acao` = `botao`, `fechado` ou `tempo`). Sem rede, o retorno entra na mesma fila dos eventos e sai depois. O token das notificações só vai se o endpoint for do mesmo servidor da consulta.
+
+**Alerta** (faixa no próprio app, como uma notificação do celular; não bloqueia nada)
+
+| Campo | Padrão | Efeito |
+|---|---|---|
+| `id`, `titulo`, `mensagem` | | A mensagem é obrigatória |
+| `inicio`, `fim` | sempre | Janela em que o alerta pode aparecer (data/hora local) |
+| `intervaloSegundos` | `0` | Tempo entre uma exibição e a seguinte (mínimo 5). `0` = aparece **uma vez só** (e não volta depois de reabrir o app) |
+| `duracaoSegundos` | `8` | Tempo na tela. `0` = fica até o usuário fechar ou até o `fim` |
+| `som` | `false` | Toca o som de notificação do Android ao aparecer |
+| `corFundo`, `corTexto` | azul-escuro e branco | Cores (`#RRGGBB`) |
+| `posicao` | `topo` | `topo` ou `baixo` |
+| `modo` | `sobrepor` | `sobrepor`: a faixa fica por cima do app. `reduzir`: a tela do app diminui (para cima ou para baixo) e a faixa não cobre nada |
+| `fechavel` | `true` | `false` tira o X: o alerta só some pelo tempo (ou `fim`) |
+
+O servidor manda sempre o **conjunto de alertas valendo agora**: um alerta que deixa de vir na resposta sai da tela e da agenda. Os últimos alertas ficam guardados e continuam valendo sem rede. Cada exibição fica no Diagnóstico ("alerta exibido", "pop-up exibido"). Notificações só aparecem e são consultadas com o app aberto em primeiro plano.
+
+## Horário de funcionamento de cada sistema
+Cada item de `apps` pode ter `horarios`: janelas de datas, dias da semana e/ou horas em que o sistema funciona. **Fora delas o sistema some** do hub e dos botões flutuantes, e, se estiver aberto, o app volta ao hub. Sem `horarios`, o sistema fica sempre disponível.
+
+```json
+"horarios": [
+  { "dias": "seg-sex", "horaInicio": "08:00", "horaFim": "18:00" },
+  { "dias": ["sab"], "horaInicio": "08:00", "horaFim": "12:00", "de": "2026-12-01", "ate": "2026-12-31" }
+]
+```
+
+- Um objeto, ou uma lista de objetos: basta **uma** janela valer. Dentro de uma janela, todos os limites presentes valem juntos; todos são opcionais.
+- **`de`** / **`ate`**: período, `"2026-12-01"` ou `"2026-12-01 18:30"` (hora local). `ate` só com a data vale até o fim desse dia.
+- **`dias`**: lista (`["seg","ter"]`) ou texto (`"seg,ter"`, `"seg-sex"`; também `sex-seg`, que dá a volta na semana). Nomes: `dom`, `seg`, `ter`, `qua`, `qui`, `sex`, `sab`. Números de 1 (segunda) a 7 (domingo).
+- **`horaInicio`** / **`horaFim`**: `"HH:mm"`; o início vale, o fim não. Início maior que o fim atravessa a meia-noite (`"22:00"` a `"06:00"`; a madrugada conta como do dia em que começou).
+- Usa o **relógio e o fuso do aparelho**, conferido a cada 15 s. Aparelho com a hora errada abre ou fecha fora do horário.
+- Janela sem nenhum limite válido é ignorada; se nenhuma sobrar, o sistema fica sempre disponível.
+
+## Nome do dispositivo
+Para dar um nome ao aparelho dentro do HubWeb (aparece em `dispositivo.nomeApp` da telemetria e do POST, nos eventos e na variável `{nomeApp}`), há duas formas. O nome do Android continua sendo enviado em `dispositivo.nome` e em `{nome}`; sem nome do app, `nomeApp` vai `null` (e `{nomeApp}` vazio):
+
+```json
+"nomeDispositivo": "COLETOR-07"
+```
+
+- **Pela lista:** `nomeDispositivo` na raiz do JSON. Como a lista é buscada por POST, o servidor pode devolver um nome diferente para cada aparelho (pelo `id` ou `serial` do corpo). Vale mais que o das Configurações, e o campo fica travado lá. Sem o campo (ou vazio), o nome volta ao das Configurações.
+- **Nas Configurações:** campo "Nome do dispositivo no app" (até 60 caracteres). Vazio = só o nome do Android.
+- `removerSerial`, `alvo` dos comandos e `rollout.somente` aceitam tanto o nome do app quanto o do Android.
+- O nome vale só dentro do HubWeb: o app não altera o nome do aparelho no Android.
+
+## Desativar ou remover aparelhos
+Para aparelhos que não serão mais usados, três campos opcionais na raiz do JSON:
+
+```json
+"desativado": true,
+"mensagemDesativado": "Aparelho desativado. Entre em contato com a TI.",
+"remover": false,
+"desativarSemListaHoras": 72
+```
+
+- **`desativado`**: com `true`, o app some com a logo, o fundo, todos os sistemas, os botões flutuantes e a calculadora, e nada abre. Mostra `mensagemDesativado` (padrão "Aparelho desativado."). Sistemas abertos são fechados na hora. O app continua consultando a lista e a telemetria segue ativa; voltando para `false` (ou retirando o campo), tudo reaparece.
+- **`remover`**: com `true` em **duas buscas seguidas** da lista, o app se **reseta** (a primeira só marca; uma lista errada não apaga a frota de uma vez). `removerSerial` (nome do Android ou do app, id ou serial) restringe a um aparelho. O reset apaga apaga a URL, o token, a senha, as escolhas locais, o cache da lista, as imagens, os cookies e os dados dos sistemas (WebView e Gecko) e volta ao estado de recém-instalado, mostrando "Aparelho removido". Só o serial do aparelho é mantido, e o build da empresa não regrava a URL embutida. Não tem volta: a lista com `remover` não é guardada, e sem URL o aparelho não consulta mais nada (só volta a funcionar se alguém digitar uma URL nas Configurações). Se a URL vem do MDM, o reset acontece, mas o MDM grava a URL de novo: retire o app ou a configuração no MDM também.
+- **`desativarSemListaHoras`**: se o aparelho ficar esse número de horas sem conseguir baixar a lista, ele se desativa e esconde tudo, igual a `desativado`, com a mensagem "ficou N h sem acessar a lista". Assim que uma lista for baixada de novo, volta ao normal. Conta a partir do último download bem-sucedido; `0` ou sem o campo desliga o prazo. Vale o que estiver na última lista que o aparelho recebeu.
+- Em telemetria, `app.lista.desativado` mostra o motivo atual (`"desativado"`, `"semLista"` ou `null`).
+
 ## Trocar a URL ou o token da lista
 Dois campos opcionais na raiz do JSON mudam a configuração guardada nos aparelhos, sem mexer em cada um:
 
@@ -200,7 +410,7 @@ Dois limites vêm da lista, na raiz do JSON:
 ## Dados do aparelho na URL inicial
 A `urlInicial` (no hub e no botão flutuante) aceita variáveis que o app troca por valores do aparelho, já codificados para URL, na abertura e também em atualizar/início:
 
-`{nome}` · `{ip}` (IPv4 local; vazio se sem rede) · `{modelo}` · `{android}` · `{app}` (versão do HubWeb) · `{id}` (Android ID) · `{serial}` (serial próprio do HubWeb)
+`{nome}` (nome do aparelho no Android) · `{nomeApp}` (nome dado no app, veja "Nome do dispositivo"; vazio se não houver) · `{ip}` (IPv4 local; vazio se sem rede) · `{modelo}` · `{android}` · `{app}` (versão do HubWeb) · `{id}` (Android ID) · `{serial}` (serial próprio do HubWeb)
 
 **Variáveis extras** (só na `urlInicial`; o rodapé não as aceita). O que o app não souber vira vazio, e um nome desconhecido fica como escrito:
 
@@ -248,7 +458,7 @@ Conteúdo do `payload` (resumido). Todo POST tem o formato `{ "tipo": "telemetri
 
 ```json
 { "timestamp": "2026-11-20T21:30:00Z",
-  "dispositivo": { "nome": "TABLET-07", "id": "9f3a...", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.3" },
+  "dispositivo": { "nome": "TABLET-07", "nomeApp": "Expedição 07", "id": "9f3a...", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.3" },
   "rede": { "tipo": "wifi", "ip": "192.168.0.15", "sinalDbm": -58, "sinalNivel": 3, "velocidadeMbps": 144 },
   "bateria": { "nivel": 87, "carregando": true, "fonte": "usb", "temperaturaC": 31.5 },
   "localizacao": { "status": "ok", "lat": -23.55, "lon": -46.63, "precisaoM": 12.0, "idadeSegundos": 4, "provedor": "gps" },
@@ -308,10 +518,16 @@ Por padrão os eventos vão para o **mesmo endpoint da telemetria** (o campo `ti
 ```
 Sem `url`, vale o endpoint da telemetria. `"ativo": false` desliga os eventos; `"erros": false` desliga só os eventos de erro do app (veja "Eventos de erro"). Precisa ser `https`. O token é opcional; sem ele vale o da telemetria (se o destino for o mesmo) ou o da lista (se for o mesmo servidor).
 
-**Regra de sucesso** (`formulario` e `requisicao`), objeto `sucesso`:
+**Regra de sucesso** (`formulario`, `requisicao` e `resposta`), objeto `sucesso`:
 - `tipo`: `senhaSumiu` (padrão; só olha se o campo de senha sumiu da tela, sem ler o valor), `url` (`regex` da URL depois do login), `elemento` (`seletor` que aparece) ou `endpoint` (`url`, `campo`).
 - `espera`: segundos aguardando o sucesso antes de descartar a tentativa (padrão 10). Vale também se o login recarregar a página.
-- Em `requisicao`: `status` (lista de códigos aceitos; padrão 2xx) e `campo` (caminho que precisa existir na resposta).
+- **Validação da resposta** (`requisicao`, `resposta` e `sucesso.tipo = endpoint`): o app confere o **corpo**, não só o código de retorno. Todas as condições presentes precisam valer:
+  - `status`: código(s) HTTP aceitos (padrão: qualquer 2xx).
+  - `campo`: caminho JSON que precisa existir e não ser vazio nem `false`. Com `valor` (um ou uma lista), o campo precisa ser igual a um deles (ex.: `"campo": "success", "valor": true`, ou `"campo": "status", "valor": ["ok", "autenticado"]`).
+  - `erro`: caminho JSON que **não** pode existir (nem ser vazio, `false` ou `0`), para APIs que devolvem 200 com `{"erro": "..."}`.
+  - `contem` / `naoContem`: texto (ou lista) que o corpo precisa / não pode ter, para respostas que não são JSON.
+  - `regex`: expressão que o corpo precisa casar.
+- **Sistemas embutidos (iframes):** a detecção também roda dentro de iframes, desde que o endereço do quadro esteja em `urlPermitida`. Um quadro que não vê ninguém não conta como logout (só a página principal e a regra `logout`). Para desligar nos quadros, use `"iframes": false` no bloco `usuario`.
 
 ### Exemplo de cada tipo
 
@@ -469,7 +685,7 @@ Exemplo completo (Wi-Fi, GPS, usuário identificado por cookie e por formulário
   "tipo": "telemetria",
   "payload": {
     "timestamp": "2026-11-20T21:30:00Z",
-    "dispositivo": { "nome": "TABLET-07", "id": "9f3a1c2b7d4e5f60", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.2" },
+    "dispositivo": { "nome": "TABLET-07", "nomeApp": "Expedição 07", "id": "9f3a1c2b7d4e5f60", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.2" },
     "rede": { "tipo": "wifi", "ip": "192.168.0.15", "sinalDbm": -58, "sinalNivel": 3, "velocidadeMbps": 144 },
     "bateria": { "nivel": 87, "carregando": true, "fonte": "usb", "temperaturaC": 31.5, "saude": "boa", "tensaoMv": 4120, "ciclos": 212 },
     "localizacao": { "status": "ok", "lat": -23.5505, "lon": -46.6333, "precisaoM": 12.0, "idadeSegundos": 4, "provedor": "gps" },
@@ -501,6 +717,7 @@ Campos do `payload` (os nomes abaixo são relativos a ele):
 |---|---|---|
 | `timestamp` | texto | Data/hora UTC (ISO 8601, com `Z`), de quando o pacote foi montado |
 | `dispositivo.nome` | texto | Nome do aparelho no Android; se vazio, o do Bluetooth; por fim fabricante e modelo |
+| `dispositivo.nomeApp` | texto ou `null` | Nome dado ao aparelho no app: o da lista (`nomeDispositivo`) ou, senão, o digitado nas Configurações; `null` se não houver |
 | `dispositivo.id` | texto | Android ID: identificador estável deste aparelho para o app (muda em reset de fábrica ou se a chave de assinatura do app mudar) |
 | `dispositivo.modelo` / `.android` / `.app` | texto | Fabricante e modelo; versão do Android; versão do HubWeb |
 | `rede.tipo` | texto | `wifi`, `celular`, `ethernet`, `outra` ou `nenhuma` |
@@ -582,9 +799,29 @@ Falhas do app vão **na hora**, com `tipo: "evento"` e `evento: "erro"`, para o 
 { "tipo": "evento", "payload": {
   "evento": "erro", "timestamp": "2026-11-22T20:15:44Z", "dispositivo": { "...": "..." },
   "sistema": "Windmill", "usuario": null, "fonte": "rede", "usuarioAnterior": null,
-  "erro": { "categoria": "rede", "detalhe": "-2 net::ERR_NAME_NOT_RESOLVED", "url": "https://exemplo.com/app" }
+  "erro": {
+    "categoria": "rede", "detalhe": "-2 net::ERR_NAME_NOT_RESOLVED", "url": "https://exemplo.com/app",
+    "detalhes": { "codigo": -2, "descricao": "net::ERR_NAME_NOT_RESOLVED", "metodo": "GET", "host": "exemplo.com", "esquema": "https" },
+    "contexto": {
+      "app": "1.0.24", "webview": "126.0.6478.122", "android": "11 (API 30)", "modelo": "Zebra TC52", "serial": "7C1E94B0A25D3F68",
+      "tela": "browser", "sistemaAberto": "Windmill", "motor": "webview", "urlAtual": "https://exemplo.com/app", "usuario": "joao.silva",
+      "rede": { "tipo": "wifi", "ip": "192.168.0.15", "sinalDbm": -78 },
+      "abertoHaSegundos": 5400, "ultimoToqueHaSegundos": 12,
+      "lista": { "aplicadaEm": "2026-11-22T20:00:03Z", "erro": null, "versao": 7 },
+      "bateriaPercentual": 42, "carregando": false, "ramLivreMb": 812, "poucaMemoria": false, "armazenamentoLivreMb": 5120
+    },
+    "repeticoes": 3, "ocorrenciaNaSessao": 12
+  }
 } }
 ```
+
+O bloco `erro` traz três grupos de detalhe, além de `categoria`, `detalhe` (resumo) e `url`:
+
+- **`detalhes`**: os dados técnicos da falha, que mudam por categoria: `rede` (`codigo`, `descricao`, `metodo`, `host`, `esquema`), `http` (`status`, `motivo`, `metodo`, `tipoConteudo`, `host`), `certificado` (`erroPrimario`, `erro`, `host`, `emissor`, `titular`, `validoAte`), `url_bloqueada` (`metodo`, `quadroPrincipal`, `redirecionamento`, `gestoDoUsuario`, `esquema`, `origem`), `upload_bloqueado` (`tipos`, `multiplos`, `camera`), `download_bloqueado` (`tipoConteudo`, `permitirDownload`, `urlPermitida`, `arquivo`), `motor_crash` (`motor`, `tipo`: `crash` ou `kill`) e `crash` (`excecao`, `mensagem`, `thread`). No Gecko, `rede` e `url_bloqueada` trazem `motor: "gecko"` e a `categoria` do erro do Firefox.
+- **`contexto`**: onde e em que condição aconteceu: versões do app e do WebView, Android e modelo, serial, tela e sistema abertos, motor, endereço atual (sem query), usuário detectado no sistema, rede (tipo, IP, sinal), tempo de app aberto e sem toque, situação da última lista, bateria, memória e armazenamento livres.
+- **`repeticoes`** e **`ocorrenciaNaSessao`**: quantas vezes a mesma falha se repetiu e foi omitida desde o último envio, e o número do evento desde que o app abriu.
+
+Os eventos `alerta` trazem o mesmo `contexto`.
 
 | `categoria` | Quando |
 |---|---|
@@ -596,7 +833,7 @@ Falhas do app vão **na hora**, com `tipo: "evento"` e `evento: "erro"`, para o 
 | `motor_crash` | o Gecko caiu ou foi encerrado pelo Android |
 | `crash` | o HubWeb fechou por uma falha; vai na **abertura seguinte**, com `erro.pilha` e `erro.quando` (`sistema` vazio) |
 
-A `url` vai sem a query (`?...`). A mesma falha no mesmo sistema só se repete a cada 10 minutos, com teto de 40 eventos por hora. Sem rede o evento se perde (não há fila). `eventos.erros: false` desliga esta lista.
+A `url` vai sem a query (`?...`). A mesma falha no mesmo sistema só se repete a cada 10 minutos, com teto de 40 eventos por hora. Sem rede o evento vai para a fila do aparelho e sai depois (veja "Eventos sem rede"). O **histórico do aparelho** registra todas as ocorrências, inclusive as omitidas. `eventos.erros: false` desliga esta lista.
 
 Login (a primeira vez que a detecção vê alguém):
 ```json
@@ -605,7 +842,7 @@ Login (a primeira vez que a detecção vê alguém):
   "payload": {
     "evento": "login",
     "timestamp": "2026-11-20T21:00:00Z",
-    "dispositivo": { "nome": "TABLET-07", "id": "9f3a1c2b7d4e5f60", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.2" },
+    "dispositivo": { "nome": "TABLET-07", "nomeApp": "Expedição 07", "id": "9f3a1c2b7d4e5f60", "modelo": "Galaxy Tab A8", "android": "11", "app": "1.0.2" },
     "sistema": "Webmail",
     "usuario": "joao.silva",
     "fonte": "formulario",
@@ -665,6 +902,7 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
   "ocultarAtualizar": false,
   "ocultarConfiguracoes": false,
   "ocultarUltimaAtualizacao": false,
+  "ocultarAvisoLista": false,
   "toquesSecreto": 7,
   "colunas": 0
 }
@@ -675,9 +913,10 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
 | `nome` | `HubWeb` | Título do cabeçalho do hub. Só muda o texto dentro do app; o nome embaixo do ícone no launcher do Android não muda |
 | `logoUrl` | (sem logo) | Imagem (PNG/JPG/WebP, até 15 MB) mostrada no cabeçalho **no lugar do nome**, alinhada à esquerda. É baixada uma vez e guardada no aparelho; só baixa de novo se a URL mudar (igual ao `fundoUrl`). Sem o campo, a logo é removida e volta o nome. Se o download falhar, continua a anterior e tenta de novo na próxima atualização |
 | `logoAltura` | `32` | Altura da logo em dp (16 a 96); a largura acompanha a proporção da imagem |
-| `ocultarAtualizar` | `false` | Esconde o botão de recarregar a lista (e o indicador de carregamento do cabeçalho). Nas Configurações continua o botão **Atualizar agora**, que busca a lista e as dicas na hora, e as datas da última atualização de cada uma |
+| `ocultarAtualizar` | `false` | Esconde o botão de recarregar a lista (e o indicador de carregamento do cabeçalho). Para esconder só a seta e manter o resto, veja `atualizacao.lista.botaoNoHub`. Nas Configurações continua o botão **Atualizar agora**, que busca a lista e as dicas na hora, e as datas da última atualização de cada uma |
 | `ocultarConfiguracoes` | `false` | Esconde a engrenagem. Veja o segredo abaixo |
-| `ocultarUltimaAtualizacao` | `false` | Esconde a linha "Lista atualizada em ...". Os avisos de problema (sem acesso à lista, falha ao carregar) continuam aparecendo |
+| `ocultarUltimaAtualizacao` | `false` | Esconde a linha "Lista atualizada em ...". Os avisos de problema (sem acesso à lista, falha ao carregar) continuam aparecendo, a menos que `ocultarAvisoLista` esteja ligado |
+| `ocultarAvisoLista` | `false` | Esconde o aviso de que a lista não pôde ser obtida ("Sem acesso à lista — usando cache de ...", "Falha ao carregar a lista: ..."). O app segue usando o cache; o erro continua nas Configurações e na telemetria |
 | `toquesSecreto` | `7` | Quantos toques rápidos (cada um a menos de 1,5 s do anterior; de 3 a 20) no título ou na logo abrem as configurações |
 | `colunas` | `0` | Colunas do grid do hub (1 a 8). `0` ou ausente = automático, conforme a largura da tela |
 
@@ -706,6 +945,7 @@ O app procura versão nova sozinho no **GitHub Releases** do projeto (o reposit�
 "atualizacao": { "app": { "ativo": true, "intervaloMinimoSegundos": 21600, "quando": ["abrir", "hub"], "espalharSegundos": 300 } }
 ```
 
+- **`versaoMaxima`** (ex.: `"1.0.30"`): o app só atualiza **até essa versão**, inclusive. Com ela, o app olha os Releases recentes e oferece a maior versão que não passa do teto; versão mais nova no GitHub é ignorada. Assim a atualização só avança quando você sobe o número (ou tira o campo para liberar a mais nova). Quem já está acima do teto não volta atrás. Combina com `rollout`: o teto define até onde, o `rollout` define quem. Sem o campo, vale sempre a versão mais nova.
 - **`ativo`: `false` desliga a verificação por completo** (sem consulta ao GitHub, sem aviso e sem o botão nas Configurações). Padrão `true`.
 - Os demais campos são os da regra da lista (veja "Atualização da lista e das dicas"). Padrão: a cada **6 h**, ao abrir o app e ao voltar ao hub. O intervalo fica guardado no aparelho.
 - **Como acha a versão:** consulta o último Release (não rascunho, não pré-lançamento) e compara a tag (`v1.0.4`) com o `versionName` instalado. A consulta é anônima: o GitHub limita cerca de 60 por hora por endereço IP, então com muitos aparelhos na mesma rede mantenha o intervalo longo e use `espalharSegundos`.
@@ -735,6 +975,9 @@ Quanto mais aparelhos, mais importa **quando** cada um consulta o servidor. Tudo
 | `quando` | `["abrir"]` | O que dispara uma busca automática: `abrir` (o app foi aberto ou trazido para a frente) e/ou `hub` (o usuário voltou ao launcher, por exemplo ao sair de um sistema ou das configurações). `[]` = nenhuma busca automática, só o botão |
 | `espalharSegundos` | `0` | Cada busca automática espera um tempo **aleatório de 0 a N segundos** antes de sair. Serve para dezenas de aparelhos que abrem juntos (troca de turno) não baterem no servidor no mesmo instante |
 | `ativo` | `true` | `false` **desliga a busca automática** daquela regra. Na lista e nas dicas o botão de atualizar continua funcionando; em `app`, a verificação de versão nova é desligada por completo |
+| `somenteConfiguracoes` | `false` | `true` faz a regra **só atualizar pelas Configurações do app** (botão "Atualizar agora", "Verificar atualização do app" e "Salvar"): nenhuma busca automática, nem em segundo plano, e o botão de atualizar do hub some (a menos que `botaoNoHub` na regra da `lista` seja `true`). Na regra `app` some também o aviso de versão nova no hub e a instalação sozinha do device owner. Sem lista em cache, a primeira busca acontece mesmo assim. Serve para quem quer controlar a hora de atualizar, aparelho por aparelho |
+| `botaoNoHub` | `null` | Só na regra `lista`: mostra (`true`) ou esconde (`false`) a seta de atualizar do hub. Sem o campo, a seta aparece, exceto com `somenteConfiguracoes: true`. `aparencia.ocultarAtualizar` esconde de qualquer jeito. Ao tocar, a seta busca na hora, mesmo com `somenteConfiguracoes` |
+| `segundoPlanoHoras` | `6` | **Só na regra `lista`.** De quantas em quantas horas buscar a lista com o app **fechado** (0 a 168; `0` desliga). Veja "Busca em segundo plano" abaixo |
 
 **Como as regras se combinam**
 - Uma busca automática só sai se o gatilho está em `quando` **e** o intervalo mínimo já passou. Os dois valem sempre; ausentes no JSON, valem os padrões acima (abrir, 60 s).
@@ -742,6 +985,13 @@ Quanto mais aparelhos, mais importa **quando** cada um consulta o servidor. Tudo
 - **A regra vem do último JSON recebido** (fica em cache). Mudar `atualizacao` só vale depois que cada aparelho baixar a lista nova, o que pode levar até o intervalo antigo. Na primeira abertura, valem os padrões.
 - A lista alterada manualmente pelo botão atualiza também as dicas só se o endereço delas mudou.
 - Em Configurações aparece a regra em vigor: "Lista: ao abrir o app e ao voltar ao hub, no mínimo a cada 5 min, espalhada em até 30 s".
+
+**Busca em segundo plano (app fechado)**
+Além das buscas de dentro do app, o aparelho baixa a lista sozinho, com o app fechado, para que ela já esteja atualizada quando alguém abrir (e para que `desativado`/`remover` valham mesmo em aparelhos parados). Três gatilhos: a cada `segundoPlanoHoras` (o Android escolhe o momento, no mínimo a cada 15 min e só com rede), ao **ligar o aparelho** e logo depois de o **app ser atualizado**.
+- Só começa depois que o app foi **aberto uma vez** (antes disso o Android não entrega nada a um app que nunca abriu) e só em aparelho com URL da lista configurada.
+- Respeita `atualizacao.lista.ativo` (`false` desliga também a busca em segundo plano) e não repete se o app acabou de buscar (menos de 1 min).
+- Em segundo plano o app **só baixa e guarda** a lista (conferindo a assinatura). Comandos remotos e a tela de remoção só rodam quando o app é aberto; a lista com `remover` conta como uma das duas buscas seguidas exigidas, então um aparelho parado pode ser removido na primeira abertura seguinte.
+- Fabricantes com economia de bateria agressiva (Xiaomi, Huawei...) podem atrasar ou impedir a busca: libere o app da otimização de bateria nesses aparelhos. Cada busca vai para o Diagnóstico ("lista (segundo plano) → atualizada").
 
 **Dimensionando (a conta)**
 No pior caso, cada aparelho faz `3600 ÷ intervalo` buscas por hora de uso. Com 80 aparelhos: intervalo de 60 s ≈ 4 800 buscas por hora; 300 s ≈ 960; 900 s ≈ 320. A **telemetria** tem a sua própria frequência (`telemetria.frequenciaSegundos`, 60 s por padrão) e pesa mais: 80 aparelhos × 60 s ≈ 80 envios por minuto, **fora** deste bloco. Um ponto de partida razoável: lista a cada 5 a 15 min, dicas a cada 15 a 60 min, e `espalharSegundos` de 30 a 60.
@@ -806,7 +1056,8 @@ Texto fixo na parte inferior do launcher, definido pelo campo `rodape` (raiz do 
 
 | Variável | Valor |
 |---|---|
-| `{nome}` | Nome do aparelho (Configurações → Sobre o telefone → Nome do dispositivo; se vazio, nome do Bluetooth; por fim fabricante e modelo) |
+| `{nome}` | Nome do aparelho no Android (Configurações → Sobre o telefone → Nome do dispositivo; se vazio, nome do Bluetooth; por fim fabricante e modelo) |
+| `{nomeApp}` | Nome dado ao aparelho no app (`nomeDispositivo` da lista ou o das Configurações); vazio se não houver |
 | `{ip}` | IPv4 local (prefere o Wi-Fi); "sem rede" se não houver |
 | `{modelo}` | Fabricante e modelo |
 | `{android}` | Versão do Android |
@@ -888,6 +1139,17 @@ Um hub (anel central) ligado por seis conexões a seis nós, unidos por uma teia
 - **No app:** ícone adaptativo (`res/drawable/ic_launcher_background.xml` e `ic_launcher_foreground.xml`), com versão monocromática para o ícone temático do Android 13+ e um ícone simples para o Android 7.x (`res/mipmap-mdpi`).
 - **Fora do app:** `logo/hubweb-icone.svg` (só o ícone) e `logo/hubweb-logo-horizontal.svg` (ícone e nome). São vetores, então servem em qualquer tamanho; para uma imagem PNG (por exemplo 512×512 para uma loja de apps), exporte o SVG em um editor como o Inkscape ou o Figma.
 
+## Testes automatizados
+Há dois conjuntos, ambos rodados também no GitHub Actions (`build.yml`) a cada push e pull request:
+
+```
+node tools/testes/usuario.test.js          # script de detecção de usuário das páginas (12 testes; precisa do Node 18+)
+./gradlew testDebugUnitTest                # leitura da lista, horários, rollout, hashes e versões (Windows: gradlew.bat)
+```
+- `tools/testes/usuario.test.js` carrega o `hubweb_user.js` de verdade num ambiente simulado e confere a validação da resposta (`sucesso`: status, campo/valor, erro, contem/naoContem, regex), os filtros de URL/método, iframes e `permitido`.
+- `app/src/test/java/br/com/hubweb/` tem os testes em Kotlin (JUnit + Robolectric): `ConfigParseTest` (JSON da lista → configuração: desativado, remover, horários, PIN, comandos, orientação, versão máxima, rollout, segundo plano), `NotificacoesParserTest` (pop-ups e alertas que o servidor devolve), `SegurancaTest` (rede permitida, cerca, hora do servidor), `HorarioTest` (janelas, virada da meia-noite, dias) e `UtilitariosTest` (SHA-256, HMAC, comparação de versões, sorteio do rollout). O relatório fica em `app/build/reports/tests/testDebugUnitTest/index.html`.
+- Ao criar uma regra nova da lista, acrescente o teste dela junto.
+
 ## Build
 Requisitos: JDK 17 e o Android SDK (compileSdk 35). O Android Studio já traz os dois; ao abrir a pasta do projeto nele, o `local.properties` com o caminho do SDK é criado sozinho. Pela linha de comando, crie `local.properties` com `sdk.dir=<caminho do Android SDK>`.
 
@@ -900,7 +1162,7 @@ APK em `app/build/outputs/apk/debug/HubWeb <versão> debug.apk`.
 
 **Versão:** suba `versionCode` e `versionName` em `app/build.gradle.kts` a cada APK que for distribuir.
 
-**Release automático (GitHub Actions):** o workflow `.github/workflows/release.yml` compila, assina e publica o release quando você envia uma tag `vX.Y.Z` (ela precisa ser igual ao `versionName`). Cadastre antes, em *Settings → Secrets and variables → Actions*, os segredos `KEYSTORE_BASE64` (o `.jks` em base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`. Depois: suba a versão, faça o commit e rode `git tag v1.0.4 && git push origin v1.0.4`. O release sai com o `HubWeb-<versão>.apk` e o SHA-256 na descrição, que o app usa para achar e conferir a atualização (a lista não precisa ser alterada). O workflow `build.yml` valida os JSON de exemplo e compila o debug a cada push e pull request.
+**Release automático (GitHub Actions):** o workflow `.github/workflows/release.yml` compila, assina e publica o release quando você envia uma tag `vX.Y.Z` (ela precisa ser igual ao `versionName`). Cadastre antes, em *Settings → Secrets and variables → Actions*, os segredos `KEYSTORE_BASE64` (o `.jks` em base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`. Depois: suba a versão, faça o commit e rode `git tag v1.0.4 && git push origin v1.0.4`. O release sai com o `HubWeb-<versão>.apk` e o SHA-256 na descrição, que o app usa para achar e conferir a atualização (a lista não precisa ser alterada). O workflow `build.yml` valida os JSON de exemplo, roda os testes automatizados e compila o debug a cada push e pull request.
 
 Este README e os exemplos (`exemplo-apps.json`, `exemplo-dicas.json`) são copiados para dentro do app a cada build; edite sempre os da raiz do projeto.
 

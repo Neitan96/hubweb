@@ -12,6 +12,41 @@
   "novoToken": "token-novo",
   "novoToken_doc": "OPCIONAL. Troca o token Bearer da lista guardado no aparelho. Pode vir sozinho (mantém a URL) ou junto de novaConfigUrl; o app testa a lista com o token novo antes de adotar. \"\" apaga o token. Não vale para o token definido pelo MDM.",
 
+  "nomeDispositivo": "COLETOR-07",
+  "nomeDispositivo_doc": "OPCIONAL. Dá um nome ao aparelho dentro do HubWeb (até 60 caracteres): vai em dispositivo.nomeApp na telemetria, no POST e nos eventos, e na variável {nomeApp}. O nome do Android continua indo em dispositivo.nome e em {nome}. removerSerial, comandos[].alvo e rollout.somente aceitam os dois nomes. Como a lista é buscada por POST, o servidor pode devolver um nome por aparelho. Vale mais que o nome digitado nas Configurações (o campo fica travado lá). Sem o campo, vale o das Configurações; sem nenhum dos dois, nomeApp vai null. Não muda o nome do aparelho no Android.",
+  "alertas": {
+    "bateriaPercentual": 15,
+    "bateriaPercentual_doc": "Avisa (evento 'alerta', fonte 'bateria_baixa') quando a bateria cai a este valor ou menos fora do carregador. Só repete depois que a bateria subir 5 pontos ou o aparelho for carregado. 0 desliga.",
+    "armazenamentoMb": 500,
+    "armazenamentoMb_doc": "Avisa (evento 'alerta', fonte 'armazenamento_baixo') quando o armazenamento livre cai abaixo deste valor em MB. 0 desliga."
+  },
+  "alertas_doc": "OPCIONAL. Condições do aparelho que viram o evento 'alerta' para o servidor agir antes de o aparelho parar. Usam o mesmo destino dos eventos (bloco 'eventos' ou telemetria).",
+  "comandos": [
+    {
+      "id": "2026-12-05-limpar",
+      "id_doc": "Identificador do comando. Cada id roda UMA vez em cada aparelho; troque o id para rodar de novo. O resultado volta como evento 'comando'.",
+      "tipo": "limparDados",
+      "tipo_doc": "reiniciarApp (recria a tela e solta os sistemas da memória), limparDados (cookies, armazenamento e cache dos sistemas; desloga os usuários), atualizarApp (verifica e instala a versão nova), abrirSistema (abre o 'sistema' no hub, se o aparelho estiver livre) ou voltarAoHub.",
+      "sistema": "Webmail",
+      "sistema_doc": "Para abrirSistema: o 'nome' do item de apps.",
+      "url": "https://mail.exemplo.com/caixa-de-entrada",
+      "url_doc": "Para abrirSistema: página em que abre (precisa estar em urlPermitida); sem ela, a urlInicial.",
+      "alvo": "COLETOR-07",
+      "alvo_doc": "OPCIONAL. Só o aparelho com este nome (do Android ou do app), id ou serial obedece. Como a lista é buscada por POST, o servidor também pode mandar comandos só para quem pede."
+    }
+  ],
+  "comandos_doc": "OPCIONAL. Comandos remotos para o aparelho, executados quando a lista chega. Veja o README (Comandos remotos).",
+  "removerSerial": "7C1E94B0A25D3F68",
+  "removerSerial_doc": "OPCIONAL. Com 'remover', só o aparelho com este nome (do Android ou do app), id ou serial se reseta. Além disso, o app só se reseta na SEGUNDA busca seguida da lista com 'remover': true, para um JSON errado não apagar a frota de uma vez.",
+  "desativado": false,
+  "desativado_doc": "OPCIONAL. true desativa o aparelho: some a logo, o fundo, todos os sistemas, os botões flutuantes e a calculadora, e nada abre. O app continua consultando a lista; false (ou sem o campo) reativa. Use para aparelhos que não serão mais usados.",
+  "mensagemDesativado": "Aparelho desativado. Entre em contato com a TI.",
+  "mensagemDesativado_doc": "OPCIONAL. Texto mostrado no lugar dos sistemas quando o aparelho está desativado. Padrão: 'Aparelho desativado.'",
+  "remover": false,
+  "remover_doc": "OPCIONAL. CUIDADO, NÃO TEM VOLTA: true faz o app se resetar ao receber a lista (apaga URL, token, senha, escolhas, cache, cookies e dados dos sistemas; mantém só o serial) e voltar ao estado de recém-instalado. Sem URL, o aparelho não consulta mais a lista. Se a URL vem do MDM, retire-a do MDM também.",
+  "desativarSemListaHoras": 72,
+  "desativarSemListaHoras_doc": "OPCIONAL. Horas sem conseguir baixar a lista até o app se desativar sozinho (some a logo e todos os sistemas, como em 'desativado'). Volta ao normal quando uma lista for baixada de novo. Conta desde o último download bem-sucedido. 0 ou sem o campo desliga.",
+
   "motorPadrao": "webview",
   "motorPadrao_doc": "OPCIONAL. Motor de navegação de todos os apps que não definem 'motor': 'webview' (padrão, o do Android), 'gecko' (Firefox embutido; na build sem Gecko, compilada com -PsemGecko, abre no webview) ou 'auto' (usa o Gecko só nos aparelhos cujo WebView é mais antigo que 'webviewMinimo'). Cada app pode mudar o seu com o campo 'motor'.",
   "webviewMinimo": 80,
@@ -42,7 +77,7 @@
   "sistemasAbertos_doc": "Lista de faixas de RAM para a quantidade de sistemas mantidos abertos (cada um guarda a sessão e a página). Também aceita só um número (ex.: 2) para todos os aparelhos. Sem esta chave, vale 2.",
 
   "rodape": "{nome} · {ip}",
-  "rodape_doc": "Texto fixo no rodapé do hub. Aceita as variáveis {nome} (nome do aparelho), {ip} (IPv4 local), {modelo}, {android}, {app} (versão do HubWeb), {id} (Android ID), {serial} (serial próprio do HubWeb) e {atualizacao} (hora da última lista recebida); use \\n para quebrar linha (até 3 linhas). Atualiza a cada 10 s. Sem esta chave, ou com texto vazio, nada é mostrado.",
+  "rodape_doc": "Texto fixo no rodapé do hub. Aceita as variáveis {nome} (nome do aparelho no Android), {nomeApp} (nome dado no app, vazio se não houver), {ip} (IPv4 local), {modelo}, {android}, {app} (versão do HubWeb), {id} (Android ID), {serial} (serial próprio do HubWeb) e {atualizacao} (hora da última lista recebida); use \\n para quebrar linha (até 3 linhas). Atualiza a cada 10 s. Sem esta chave, ou com texto vazio, nada é mostrado.",
 
   "aparencia": {
     "_doc": "Personalização do cabeçalho do hub.",
@@ -53,9 +88,11 @@
     "logoAltura": 32,
     "logoAltura_doc": "Altura da logo em dp, de 16 a 96 (padrão 32). A largura acompanha a proporção da imagem.",
     "ocultarAtualizar": false,
-    "ocultarAtualizar_doc": "true esconde o botão de recarregar a lista no cabeçalho (padrão false).",
+    "ocultarAtualizar_doc": "true esconde o botão de recarregar a lista no cabeçalho (padrão false). Para esconder só a seta sem mexer no resto, veja atualizacao.lista.botaoNoHub.",
     "ocultarConfiguracoes": false,
     "ocultarConfiguracoes_doc": "true esconde a engrenagem (padrão false). Para entrar nas configurações, toque várias vezes seguidas no título ou na logo (veja toquesSecreto). Se a lista tem senha de administração, ela continua sendo pedida.",
+    "ocultarAvisoLista": false,
+    "ocultarAvisoLista_doc": "true esconde o aviso de que a lista não pôde ser obtida ('Sem acesso à lista — usando cache de ...' e 'Falha ao carregar a lista'). Padrão false. O app segue usando o cache; o erro continua nas Configurações e na telemetria (app.lista.erro).",
     "ocultarUltimaAtualizacao": false,
     "ocultarUltimaAtualizacao_doc": "true esconde a linha 'Lista atualizada em ...' (padrão false). Os avisos de problema (sem acesso à lista, falha ao carregar) continuam aparecendo.",
     "toquesSecreto": 7,
@@ -83,25 +120,143 @@
       "espalharSegundos": 30,
       "espalharSegundos_doc": "Cada busca automática espera um tempo aleatório de 0 a N segundos (máx. 600) antes de sair, para muitos aparelhos não consultarem o servidor no mesmo instante. Padrão 0 (sem espera). O botão não espera.",
       "ativo": true,
-      "ativo_doc": "false desliga a busca AUTOMÁTICA (padrão true). O botão de atualizar e o 'Atualizar agora' das configurações continuam buscando. Vale também para 'dicas' e 'app'."
+      "ativo_doc": "false desliga a busca AUTOMÁTICA (padrão true). O botão de atualizar e o 'Atualizar agora' das configurações continuam buscando. Vale também para 'dicas' e 'app'.",
+      "segundoPlanoHoras": 6,
+      "segundoPlanoHoras_doc": "Só na regra da 'lista': de quantas em quantas horas o app busca a lista com o app FECHADO (0 a 168; padrão 6; 0 = não busca). O Android escolhe o momento (mínimo 15 min, só com rede) e o aparelho também busca ao ligar e depois de o app ser atualizado. Só funciona depois de o app ter sido aberto uma vez. Em segundo plano o app só baixa e guarda a lista: comandos e a remoção completa só são executados quando o app é aberto.",
+      "somenteConfiguracoes": false,
+      "botaoNoHub": true,
+      "botaoNoHub_doc": "OPCIONAL, só na regra 'lista'. true mostra a seta de atualizar no hub; false esconde. Sem o campo, a seta aparece, exceto quando somenteConfiguracoes é true. aparencia.ocultarAtualizar esconde de qualquer jeito. A seta busca na hora, mesmo com somenteConfiguracoes.",
+      "somenteConfiguracoes_doc": "OPCIONAL (padrão false). true = esta regra só atualiza pelas Configurações do app (botão 'Atualizar agora' e 'Salvar'): nenhuma busca automática, nem em segundo plano, e o botão de atualizar do hub some. Na regra 'app', some também o aviso de versão nova no hub e a instalação automática do device owner: quem atualiza é o administrador, nas Configurações ('Verificar atualização do app'). Sem lista em cache, a primeira busca acontece mesmo assim. Vale para 'lista', 'dicas' e 'app'."
     },
     "lista_doc": "Regra de atualização da lista (este JSON).",
     "dicas": {
       "intervaloMinimoSegundos": 900,
       "quando": ["abrir"],
       "espalharSegundos": 60,
-      "ativo": true
+      "ativo": true,
+      "somenteConfiguracoes": false
     },
     "dicas_doc": "Regra de atualização das dicas; mesmos campos da regra da lista (veja acima).",
     "app": {
       "intervaloMinimoSegundos": 21600,
       "quando": ["abrir", "hub"],
       "espalharSegundos": 300,
-      "ativo": true
+      "ativo": true,
+      "somenteConfiguracoes": false,
+      "versaoMaxima": "1.0.30",
+      "versaoMinima": "1.0.20",
+      "versaoMinima_doc": "OPCIONAL. Versão MÍNIMA permitida do app: o aparelho com versão menor fica BLOQUEADO (some a logo e todos os sistemas, com a mensagem 'atualize o app') até atualizar. Para isso o app oferece a atualização mesmo fora da etapa (rollout), com 'ativo' false ou com 'somenteConfiguracoes'. Se a versaoMinima for maior que a versaoMaxima, vale a mínima. Use ao corrigir uma falha de segurança.",
+      "versaoMaxima_doc": "OPCIONAL. O app só atualiza ATÉ esta versão (inclusive): oferece a maior versão publicada que não passa dela e ignora as mais novas. Suba o número (ou retire o campo) quando quiser liberar a próxima. Quem já está acima não volta atrás. Sem o campo, vale sempre a mais nova.",
+      "rollout": {
+        "percentual": 25,
+        "percentual_doc": "Porcentagem dos aparelhos que já recebem a versão nova (0 a 100; padrão 100). O sorteio é fixo por aparelho (pelo serial): quem entra com 25% continua dentro ao subir para 50%.",
+        "apartirDe": "2026-12-05 08:00",
+        "apartirDe_doc": "OPCIONAL. Só libera a versão nova depois desta data/hora local (\"2026-12-05\" ou \"2026-12-05 08:00\").",
+        "somente": ["COLETOR-07"],
+        "somente_doc": "OPCIONAL. Aparelhos (nome do Android ou do app, id ou serial) que recebem sempre, mesmo fora da porcentagem: o grupo de teste."
+      },
+      "rollout_doc": "OPCIONAL. Liberação em etapas da versão nova do app: o aparelho fora da etapa não vê nem baixa a atualização. Sem este bloco, todos recebem."
     },
     "app_doc": "Verificação de versão nova do HubWeb, sem a Play Store: o app consulta o último Release do repositório do projeto no GitHub (o endereço fica dentro do app, não vem deste JSON). Mesmos campos da regra da lista; padrão: a cada 6 h (21600), ao abrir e ao voltar ao hub. 'ativo': false desliga a verificação por completo (sem aviso e sem botão nas configurações). Se houver versão nova, aparece um aviso no hub; aparelho comum pede a confirmação do usuário e a permissão 'Instalar apps desconhecidos'; device owner instala sozinho. Não use em versão publicada na Play Store."
   },
   "atualizacao_doc": "Bloco opcional. Sem ele, valem os padrões: buscar ao abrir o app, no mínimo a cada 60 s. A regra vem do último JSON recebido (em cache).",
+
+  "notificacoes": {
+    "_doc": "Notificações do servidor para o aparelho (pop-up e alerta). O app faz POST na URL de tempos em tempos, com os dados do aparelho (o mesmo corpo da busca da lista), e mostra o que o servidor devolver. Veja o formato da resposta no README (seção 'Notificações').",
+    "url": "https://api.exemplo.com/hubweb/notificacoes",
+    "url_doc": "Endereço consultado (http ou https). Sem ele, vale o que estiver nas Configurações do app (URL, token e frequência). Com ele, o bloco da lista vale mais e os campos das Configurações ficam travados.",
+    "token": null,
+    "token_doc": "Token opcional (Authorization: Bearer; só viaja por https). Sem ele, a consulta vai sem token.",
+    "frequenciaSegundos": 60,
+    "frequenciaSegundos_doc": "De quantos em quantos segundos consultar, de 15 a 86400 (padrão 60). Só consulta com o app aberto em primeiro plano.",
+    "ativo": true,
+    "ativo_doc": "false desliga as notificações neste aparelho, mesmo que as Configurações do app tenham uma URL (padrão true)."
+  },
+  "notificacoes_doc": "OPCIONAL. Resposta do servidor: vazia, 204 ou {} = nada a mostrar.",
+
+  "seguranca": {
+    "_doc": "Regras de segurança. Cada parte é opcional e independente. Quando uma regra manda BLOQUEAR, o aparelho se comporta como 'desativado' (some a logo e todos os sistemas, com uma mensagem), mas a telemetria, os eventos, as notificações e a busca da lista continuam funcionando.",
+    "redes": {
+      "_doc": "Rede permitida: o aparelho só usa os sistemas conectado a uma destas redes Wi-Fi. Sem nenhuma rede em 'permitidas' o bloco fica inativo.",
+      "permitidas": [
+        {
+          "ssid": "EMPRESA-WIFI",
+          "ssid_doc": "Nome da rede (diferencia maiúsculas; aceita * como curinga, ex.: 'EMPRESA-*').",
+          "bssid": ["aa:bb:cc:*"],
+          "bssid_doc": "OPCIONAL. Endereço(s) do roteador (aceita * no fim). O nome da rede qualquer um copia montando um ponto de acesso falso; com o BSSID só os seus roteadores valem. Sem o campo, vale qualquer roteador com esse nome."
+        }
+      ],
+      "permitidas_doc": "Lista de redes. Aceita também só o nome, como texto: [\"EMPRESA-WIFI\"].",
+      "acao": "bloquear",
+      "acao_doc": "'bloquear' (padrão) esconde os sistemas fora das redes permitidas; 'avisar' só manda o evento 'alerta' (categoria rede_nao_permitida).",
+      "tolerarSegundos": 30,
+      "tolerarSegundos_doc": "Só age depois de ficar fora da regra por este tempo, de 0 a 3600 (padrão 30). Evita bloquear numa oscilação do sinal ou na troca de ponto de acesso.",
+      "dadosMoveis": false,
+      "dadosMoveis_doc": "true libera o uso por dados móveis (padrão false: fora do Wi-Fi permitido, bloqueia).",
+      "ethernet": true,
+      "ethernet_doc": "true (padrão) libera o uso por cabo (Ethernet, sem nome de rede para conferir).",
+      "semRede": "permitir",
+      "semRede_doc": "O que fazer sem nenhuma rede: 'permitir' (padrão; o aparelho segue com a lista em cache) ou 'bloquear'.",
+      "semLeitura": "permitir",
+      "semLeitura_doc": "O Android só informa o nome (e o BSSID) do Wi-Fi com a permissão de localização concedida e a localização do aparelho ligada. Sem isso: 'permitir' ou 'bloquear'. Se este campo faltar, vale a escolha feita nas Configurações do app (padrão: permitir); se existir, a lista decide e a chave das Configurações fica travada."
+    },
+    "redes_doc": "Veja acima. Evento ao sair da regra: 'alerta' com categoria rede_nao_permitida.",
+    "cerca": {
+      "_doc": "Cerca geográfica: o aparelho só usa os sistemas dentro de um dos círculos. Usa a localização do aparelho (permissão de localização). Sem nenhum local o bloco fica inativo.",
+      "locais": [
+        {
+          "nome": "Matriz",
+          "nome_doc": "Nome do local (só para você).",
+          "latitude": -23.55052,
+          "latitude_doc": "Latitude do centro do círculo (-90 a 90).",
+          "longitude": -46.633308,
+          "longitude_doc": "Longitude do centro do círculo (-180 a 180).",
+          "raioMetros": 300,
+          "raioMetros_doc": "Raio do círculo em metros, de 10 a 200000 (padrão 200). A imprecisão da posição conta a favor do aparelho."
+        }
+      ],
+      "locais_doc": "Um ou mais círculos permitidos.",
+      "acao": "bloquear",
+      "acao_doc": "'bloquear' (padrão) ou 'avisar' (só o evento 'alerta', categoria fora_da_area).",
+      "tolerarSegundos": 60,
+      "tolerarSegundos_doc": "Só age depois de ficar fora da área por este tempo (0 a 3600; padrão 60), por causa da imprecisão do GPS.",
+      "semLocalizacao": "permitir",
+      "semLocalizacao_doc": "Sem como conferir (sem permissão, localização desligada ou posição velha): 'permitir' ou 'bloquear'. Sem este campo vale a escolha das Configurações do app (padrão: permitir).",
+      "idadeMaximaMinutos": 15,
+      "idadeMaximaMinutos_doc": "Uma posição mais velha que isto (1 a 1440 min; padrão 15) não vale."
+    },
+    "cerca_doc": "Veja acima.",
+    "adulterado": {
+      "_doc": "Detecção de aparelho adulterado ou fora do padrão. É um indício, não uma prova: quem tem root pode esconder os sinais.",
+      "acao": "avisar",
+      "acao_doc": "'avisar' (padrão neste bloco) manda o evento 'alerta' (categoria aparelho_adulterado, com os sinais achados) e mostra na telemetria; 'bloquear' também esconde os sistemas.",
+      "verificar": ["root", "emulador", "depuracaoUsb", "opcoesDesenvolvedor", "proxy", "vpn", "assinatura"],
+      "verificar_doc": "Quais sinais conferir. root (arquivo su, build de teste), emulador, depuracaoUsb (ADB ligado), opcoesDesenvolvedor, proxy (proxy configurado no Android), vpn (alguma VPN ativa) e assinatura (o certificado do APK difere de assinaturaSha256: app reempacotado). Sem o campo valem root, emulador, depuracaoUsb e assinatura.",
+      "assinaturaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "assinaturaSha256_doc": "SHA-256 (64 hex, com ou sem ':') do certificado que assina o seu APK, para a conferência 'assinatura'. Sem ele essa conferência não faz nada. Para obter: keytool -list -v -keystore seu.jks (SHA256)."
+    },
+    "adulterado_doc": "Veja acima.",
+    "configuracoes": {
+      "_doc": "Proteção das Configurações do app (tela aberta pela engrenagem).",
+      "tentativasMaximas": 5,
+      "tentativasMaximas_doc": "Senhas erradas seguidas até bloquear as Configurações (1 a 50; padrão 5). Cada erro gera o evento 'alerta' (senha_incorreta) e o bloqueio gera configuracoes_bloqueadas.",
+      "bloqueioMinutos": 5,
+      "bloqueioMinutos_doc": "Tempo do bloqueio depois de errar demais (1 a 1440 min; padrão 5). Conta pela hora do servidor: mudar a data do aparelho não adianta.",
+      "trancarAposMinutos": 10,
+      "trancarAposMinutos_doc": "Fecha as Configurações sozinho depois deste tempo sem toque (0 a 1440; padrão 0 = não fecha); para abrir de novo, pede a senha.",
+      "exigirSenha": true,
+      "exigirSenha_doc": "true = se a lista não trouxer senha (senha ou senhaSha256), as Configurações NÃO abrem. Padrão false (sem senha, ficam abertas)."
+    },
+    "configuracoes_doc": "Veja acima.",
+    "relogio": {
+      "alertarDesvioMinutos": 5,
+      "alertarDesvioMinutos_doc": "Manda o evento 'alerta' (categoria relogio_desajustado) quando o relógio do aparelho difere do do servidor por mais que isto (0 a 1440 min; padrão 5; 0 = sem alerta). Independente do alerta, o app SEMPRE usa a hora do servidor para as programações (horários dos sistemas, desativarSemListaHoras, janelas dos alertas e pop-ups, rollout, bloqueio da senha): ele aprende a diferença com o cabeçalho Date de cada resposta do servidor e a soma ao relógio do aparelho."
+    },
+    "relogio_doc": "Veja acima.",
+    "bloquearCapturaTela": false,
+    "bloquearCapturaTela_doc": "true impede captura de tela e gravação em todo o app. Para só alguns sistemas, use 'bloquearCaptura' no item de apps."
+  },
+  "seguranca_doc": "OPCIONAL. Todas as partes são opcionais.",
 
   "telemetria": {
     "_doc": "Envio periódico de dados do aparelho (POST), só com o app aberto em primeiro plano.",
@@ -160,7 +315,7 @@
       "nome": "Webmail",
       "nome_doc": "Nome do sistema: aparece no cartão do hub, na barra e nos eventos de usuário (obrigatório).",
       "urlInicial": "https://mail.exemplo.com/?dispositivo={nome}&ip={ip}",
-      "urlInicial_doc": "Primeira página do sistema (obrigatória). Aceita as variáveis do aparelho {nome}, {ip}, {modelo}, {android}, {app}, {id} e {serial}, já codificadas para URL; elas valem só na primeira carga. Também aceita {usuario} (login atual neste sistema), {usuario:Nome do sistema} (o de outro sistema), {usuarioDesde}, {fabricante}, {bateria}, {carregando}, {ssid}, {redeTipo}, {sinalDbm}, {ramLivreMb}, {armazenamentoLivreMb}, {versaoLista}, {sistemaAnterior}, {hora}, {data}, {deviceOwner}, {kiosk}, {lat} e {lon}; o que o app não souber vira vazio. Tudo na URL aparece em logs de servidor: use HTTPS e só o que precisar.",
+      "urlInicial_doc": "Primeira página do sistema (obrigatória). Aceita as variáveis do aparelho {nome}, {nomeApp}, {ip}, {modelo}, {android}, {app}, {id} e {serial}, já codificadas para URL; elas valem só na primeira carga. Também aceita {usuario} (login atual neste sistema), {usuario:Nome do sistema} (o de outro sistema), {usuarioDesde}, {fabricante}, {bateria}, {carregando}, {ssid}, {redeTipo}, {sinalDbm}, {ramLivreMb}, {armazenamentoLivreMb}, {versaoLista}, {sistemaAnterior}, {hora}, {data}, {deviceOwner}, {kiosk}, {lat} e {lon}; o que o app não souber vira vazio. Tudo na URL aparece em logs de servidor: use HTTPS e só o que precisar.",
       "urlPermitida": ["mail.exemplo.com/*", "login.exemplo.com/*"],
       "urlPermitida_doc": "Endereços em que o sistema pode navegar: texto ou lista, no formato host/caminho com * (qualquer coisa) e ? (um caractere), sem a query. Qualquer navegação fora é bloqueada, e o aviso mostra o endereço bloqueado. Sem esta chave, vale o host da urlInicial.",
       "permitirCopiarColar": false,
@@ -171,8 +326,35 @@
       "ordem_doc": "Ordem no hub dentro do grupo (menor primeiro); empate desempata pelo nome.",
       "grupo": "Trabalho",
       "grupo_doc": "Agrupa os cartões do hub sob um cabeçalho com este nome. Itens sem grupo vêm primeiro.",
+      "bloquearCaptura": true,
+      "bloquearCaptura_doc": "OPCIONAL (padrão false). true impede captura de tela e gravação (e esconde a miniatura nos recentes) enquanto este sistema está aberto. Para o app todo, use seguranca.bloquearCapturaTela.",
+      "permitirLimparCache": true,
+      "permitirLimparCache_doc": "OPCIONAL (padrão false). true deixa o usuário segurar o cartão deste sistema no hub por 3 segundos para apagar o cache e os dados dele (cookies e armazenamento dos endereços do sistema, cache do navegador e a sessão na memória). Quem estava logado é deslogado. Toque curto continua abrindo o sistema.",
+      "pinSha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
+      "pinSha256_doc": "OPCIONAL. SHA-256 (hex) do PIN pedido ao abrir este sistema (o exemplo é o hash de 'password'). Alternativa: 'pin' com o texto (o app só guarda o hash). 5 erros bloqueiam os PINs por 5 minutos.",
+      "pin": "",
+      "pin_doc": "Alternativa ao pinSha256: o PIN em texto (o app só guarda o hash). Vazio = não usa. Prefira o pinSha256, para o PIN não ficar legível no JSON.",
+      "pinValidadeMinutos": 0,
+      "pinValidadeMinutos_doc": "Minutos em que um PIN digitado vale (0 = pede a cada abertura). O timeout de inatividade (timeoutInatividadeMinutos) cancela os PINs liberados.",
+      "horarios": [
+        {
+          "dias": "seg-sex",
+          "dias_doc": "Dias da semana: lista ([\"seg\",\"ter\"]) ou texto (\"seg,ter\", \"seg-sex\"). Nomes: dom, seg, ter, qua, qui, sex, sab; números 1 (segunda) a 7 (domingo). Vazio = todos.",
+          "horaInicio": "08:00",
+          "horaInicio_doc": "Hora a partir da qual funciona (\"HH:mm\", inclusive). Início maior que o fim atravessa a meia-noite.",
+          "horaFim": "18:00",
+          "horaFim_doc": "Hora em que deixa de funcionar (\"HH:mm\"; este minuto já não vale)."
+        },
+        {
+          "de": "2026-12-01",
+          "de_doc": "Início do período: \"2026-12-01\" ou \"2026-12-01 18:30\" (hora local).",
+          "ate": "2026-12-31",
+          "ate_doc": "Fim do período, inclusive. Só com a data, vale até o fim desse dia."
+        }
+      ],
+      "horarios_doc": "OPCIONAL. Janelas em que o sistema funciona; fora delas ele some do hub e dos botões flutuantes (e, se estiver aberto, o app volta ao hub). Um objeto ou uma lista: basta uma janela valer. Cada janela aceita (todos opcionais, valem juntos): 'de' e 'ate' (\"2026-12-01\" ou \"2026-12-01 18:30\", hora local; 'ate' só com data vale até o fim do dia), 'dias' (lista ou texto: \"seg-sex\", [\"sab\",\"dom\"]; números 1=segunda a 7=domingo), 'horaInicio' e 'horaFim' (\"HH:mm\"; o fim não vale; início maior que o fim atravessa a meia-noite). Usa o relógio e o fuso do aparelho. Sem 'horarios', sempre disponível.",
       "orientacao": "retrato",
-      "orientacao_doc": "'auto' (padrão), 'retrato' ou 'paisagem': trava a orientação da tela enquanto o sistema está aberto.",
+      "orientacao_doc": "'auto' (padrão), 'retrato' ou 'paisagem': trava a tela nessa orientação enquanto o sistema está aberto, sem girar nem ficar de cabeça para baixo. 'retrato-sensor' e 'paisagem-sensor' mantêm o eixo mas deixam girar 180° conforme o aparelho. Vale no WebView e no Gecko.",
       "barra": {
         "visivel": true,
         "visivel_doc": "true (padrão): a barra já abre visível quando o usuário entra no sistema; false: abre oculta e só um botãozinho no canto a mostra.",
@@ -476,12 +658,25 @@
         "url": "exemplo.com/api/login",
         "metodo": "POST",
         "campo": "username",
+        "iframes": true,
+        "iframes_doc": "OPCIONAL (padrão true). A detecção também roda dentro de iframes cujo endereço está em 'urlPermitida' (sistemas embutidos em outra página). false limita à página principal. Um iframe que não vê ninguém não gera logout.",
         "sucesso": {
           "status": [200],
           "status_doc": "Códigos HTTP aceitos como login bem-sucedido (padrão: qualquer 2xx).",
-          "campo": "token"
+          "campo": "token",
+          "campo_doc": "Caminho JSON da resposta que precisa existir e não ser vazio/false. Com 'valor', precisa ser igual a ele.",
+          "valor": ["ok", "autenticado"],
+          "valor_doc": "OPCIONAL. Valor(es) aceitos para 'campo' (ex.: true, 'ok'). Sem 'valor', basta o campo existir.",
+          "erro": "erro",
+          "erro_doc": "OPCIONAL. Caminho JSON que NÃO pode existir na resposta (nem vazio/false/0): para APIs que devolvem 200 com {\"erro\": \"...\"}.",
+          "contem": "bem-vindo",
+          "contem_doc": "OPCIONAL. Texto (ou lista) que o corpo da resposta precisa ter.",
+          "naoContem": "senha inválida",
+          "naoContem_doc": "OPCIONAL. Texto (ou lista) que o corpo da resposta NÃO pode ter.",
+          "regex": "\"logado\"\\s*:\\s*true",
+          "regex_doc": "OPCIONAL. Expressão que o corpo da resposta precisa casar."
         },
-        "sucesso_doc": "Em 'requisicao': 'status' é a lista de códigos HTTP aceitos (padrão qualquer 2xx) e 'campo' é um caminho que precisa existir na resposta."
+        "sucesso_doc": "Vale em 'requisicao', 'resposta' e 'tipo': 'endpoint': o app confere o corpo da resposta, não só o código. Todas as condições presentes precisam valer."
       },
       "usuario_doc": "Intercepta a chamada de login (fetch/XHR) e lê só o campo 'username' do corpo enviado; a senha é descartada. O login só vale se a resposta confirmar."
     },

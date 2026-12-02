@@ -31,9 +31,9 @@ import java.util.Locale
 
 object DeviceInfo {
     /** Variáveis aceitas no rodapé e na urlInicial ({atualizacao} só existe no rodapé). */
-    private val URL_VARS = listOf("{nome}", "{ip}", "{modelo}", "{android}", "{app}", "{id}", "{serial}")
+    private val URL_VARS = listOf("{nome}", "{nomeApp}", "{ip}", "{modelo}", "{android}", "{app}", "{id}", "{serial}")
 
-    /** Nome definido pelo usuário no Android; se vazio, nome do Bluetooth; por fim fabricante + modelo. */
+    /** Nome do aparelho no Android (nome do aparelho; se vazio, nome do Bluetooth; por fim fabricante + modelo). */
     fun name(ctx: Context): String {
         val cr = ctx.contentResolver
         return listOf(
@@ -41,6 +41,16 @@ object DeviceInfo {
             runCatching { Settings.Secure.getString(cr, "bluetooth_name") }.getOrNull(),
         ).firstOrNull { !it.isNullOrBlank() } ?: model()
     }
+
+    /** Nome dado ao aparelho no app: o da lista (`nomeDispositivo`) ou, senão, o digitado nas Configurações; null se não houver. */
+    fun nomeApp(ctx: Context): String? {
+        val sp = ctx.getSharedPreferences("hubweb", Context.MODE_PRIVATE)
+        return listOf(sp.getString("nomeLista", null), sp.getString("nomeLocal", null)).firstOrNull { !it.isNullOrBlank() }
+    }
+
+    /** O [nome] é o nome do Android ou o nome dado no app? (escolhe o aparelho em remover, comandos e rollout) */
+    fun ehMeuNome(nome: String, ctx: Context): Boolean =
+        nome.equals(name(ctx), true) || nomeApp(ctx)?.let { nome.equals(it, true) } == true
 
     fun model(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
@@ -105,6 +115,7 @@ object DeviceInfo {
 
     private fun value(key: String, ctx: Context, lastUpdate: Long, forUrl: Boolean): String = when (key) {
         "{nome}" -> name(ctx)
+        "{nomeApp}" -> nomeApp(ctx).orEmpty()
         "{ip}" -> ipv4() ?: if (forUrl) "" else "sem rede"
         "{modelo}" -> model()
         "{android}" -> Build.VERSION.RELEASE.orEmpty()
@@ -123,6 +134,7 @@ object DeviceInfo {
         "dispositivo",
         org.json.JSONObject()
             .put("nome", name(ctx))
+            .put("nomeApp", nomeApp(ctx) ?: org.json.JSONObject.NULL)
             .put("id", androidId(ctx))
             .put("serial", serial(ctx))
             .put("modelo", model())
@@ -135,6 +147,7 @@ object DeviceInfo {
     /** Valor de uma variável do aparelho (nome sem chaves); null se não for uma delas. {ip} sem rede vem vazio. */
     fun valorDe(nome: String, ctx: Context): String? = when (nome) {
         "nome" -> name(ctx)
+        "nomeApp" -> nomeApp(ctx).orEmpty()
         "ip" -> ipv4().orEmpty()
         "modelo" -> model()
         "android" -> Build.VERSION.RELEASE.orEmpty()

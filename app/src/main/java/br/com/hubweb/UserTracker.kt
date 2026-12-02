@@ -79,6 +79,11 @@ class UserTracker(private val prefs: Prefs) {
         }
     }
 
+    /** Apaga os usuários detectados no sistema (cache e cookies dele foram limpos): cada um vira logout. */
+    fun limparItem(item: AppItem, fonte: String) {
+        item.usuarios.forEachIndexed { idx, _ -> report(item, idx, "", fonte) }
+    }
+
     /** Timeout de inatividade: desliga os usuários por crachá que pedem isso (aparelho compartilhado). */
     fun onTimeout(items: List<AppItem>) {
         for (item in items) {
@@ -118,6 +123,10 @@ class UserBridge(
         val origem = fonte.orEmpty().ifEmpty { cfg.tipo }
         main.post { tracker.report(item, idx, login, origem, novo) }
     }
+
+    /** O script de um iframe pergunta se a página dele é permitida antes de se instalar. */
+    @JavascriptInterface
+    fun permitido(href: String?): Boolean = allowed(href)
 
     /** Valor de um cookie (inclusive HttpOnly, que a página não enxerga) do endereço informado. */
     @JavascriptInterface

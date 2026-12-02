@@ -17,6 +17,8 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import android.webkit.WebViewClient
 import android.net.http.SslError
 import android.graphics.Bitmap
@@ -56,6 +58,10 @@ class WebPool(
     private val userScript: String by lazy {
         activity.resources.openRawResource(R.raw.hubweb_user).bufferedReader().use { it.readText() }
     }
+
+    /** A ponte do app (HubWebUser) pode chegar um instante depois do início do documento: espera até 3 s por ela. */
+    private fun esperaPonte(js: String) =
+        "(function(){var n=0;(function t(){if(window.HubWebUser){$js\n}else if(++n<60)setTimeout(t,50);})();})();"
 
     /**
      * Abre (ou reaproveita) o sistema. [abrirEm] (opcional, de `abrirAoEntrar.url`) é a página em que ele abre no lugar da
@@ -127,6 +133,34 @@ class WebPool(
         entries.values.forEach { if (it === active) it.webView.onResume() else it.webView.onPause() }
     }
 
+    /**
+     * Apaga o cache HTTP e os dados do sistema (cookies e armazenamento dos hosts dele) e solta o WebView dele da memória;
+     * a próxima abertura começa do zero. O cache HTTP do WebView é um só para o app: sai inteiro.
+     */
+    fun limparSistema(item: AppItem) {
+        val vistos = listOfNotNull(entries[item.id], popups[item.id])
+        val wv = vistos.firstOrNull()?.webView ?: WebView(activity)
+        runCatching { wv.clearCache(true) }
+        val cm = CookieManager.getInstance()
+        for (host in item.hosts()) {
+            for (esquema in listOf("https", "http")) {
+                val base = "$esquema://$host"
+                runCatching {
+                    cm.getCookie(base)?.split(";")?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }?.forEach { nome ->
+                        cm.setCookie(base, "$nome=; Max-Age=0; Path=/")
+                        cm.setCookie(base, "$nome=; Max-Age=0; Path=/; Domain=$host")
+                        cm.setCookie(base, "$nome=; Max-Age=0; Path=/; Domain=.$host")
+                    }
+                }
+                runCatching { android.webkit.WebStorage.getInstance().deleteOrigin(base) }
+            }
+        }
+        runCatching { cm.flush() }
+        entries.remove(item.id)?.let(::destroy)
+        popups.remove(item.id)?.let(::destroy)
+        if (vistos.isEmpty()) runCatching { wv.destroy() }
+    }
+
     fun pauseAll() {
         setActive(null)
         setPopupActive(null)
@@ -173,15 +207,29 @@ class WebPool(
         // Identificação do usuário por script na página (todos os tipos, menos "cracha", que é feito pelo app).
         // Um script por detecção (um sistema pode ter várias); cada um carrega o seu bloco e o seu índice.
         val userJs: List<String> = item.usuarios.filter { it.tipo != "cracha" }
-            .map { userScript.replace("__CFG__", it.json) }
-        if (userJs.isNotEmpty()) wv.addJavascriptInterface(UserBridge(item, tracker, main), "HubWebUser")
+            .map { esperaPonte(userScript.replace("__CFG__", it.json)) }
+        if (userJs.isNotEmpty()) {
+            wv.addJavascriptInterface(UserBridge(item, tracker, main), "HubWebUser")
+            // No início de cada documento, inclusive de iframes (sistemas embutidos em outra página): os ganchos de
+            // fetch/XHR já valem para as primeiras chamadas. Sem suporte do WebView, o script entra ao carregar a
+            // página (só no quadro principal), como antes.
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                userJs.forEach { runCatching { WebViewCompat.addDocumentStartJavaScript(wv, it, setOf("*")) } }
+            }
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val ok = item.allows(request.url)
                 if (!ok) {
                     toast("Bloqueado: ${request.url.toString().substringBefore('?').take(120)}", long = true)
-                    AppLog.registrar("url_bloqueada", item.nome, "navegação fora de urlPermitida", request.url.toString())
+                    AppLog.registrar(
+                        "url_bloqueada", item.nome, "navegação fora de urlPermitida", request.url.toString(),
+                        org.json.JSONObject().put("metodo", request.method).put("quadroPrincipal", request.isForMainFrame)
+                            .put("redirecionamento", request.isRedirect).put("gestoDoUsuario", request.hasGesture())
+                            .put("esquema", request.url.scheme ?: org.json.JSONObject.NULL)
+                            .put("origem", AppLog.limpa(view.url) ?: org.json.JSONObject.NULL),
+                    )
                 }
                 return !ok // true = bloqueia
             }
@@ -200,7 +248,7 @@ class WebPool(
 
             private fun injectNoCopy(view: WebView) {
                 if (!item.permitirCopiarColar) view.evaluateJavascript(NO_COPY_JS, null)
-                // Só em páginas permitidas do item (o script também recusa rodar em iframes).
+                // Só em páginas permitidas do item (iframes recebem o script no início do documento, quando o WebView permite).
                 if (userJs.isNotEmpty() && item.allows(Uri.parse(view.url ?: return))) {
                     userJs.forEach { view.evaluateJavascript(it, null) }
                 }
@@ -210,20 +258,43 @@ class WebPool(
                 if (request.isForMainFrame) {
                     entry.error = error.description?.toString() ?: "Falha ao carregar"
                     entry.loading = false
-                    AppLog.registrar("rede", item.nome, "${error.errorCode} ${error.description}", request.url.toString())
+                    AppLog.registrar(
+                        "rede", item.nome, "${error.errorCode} ${error.description}", request.url.toString(),
+                        org.json.JSONObject().put("codigo", error.errorCode).put("descricao", error.description?.toString() ?: "")
+                            .put("metodo", request.method).put("host", request.url.host ?: org.json.JSONObject.NULL)
+                            .put("esquema", request.url.scheme ?: org.json.JSONObject.NULL),
+                    )
                 }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, resp: android.webkit.WebResourceResponse) {
                 if (request.isForMainFrame && resp.statusCode >= 400) {
-                    AppLog.registrar("http", item.nome, "HTTP ${resp.statusCode}", request.url.toString())
+                    AppLog.registrar(
+                        "http", item.nome, "HTTP ${resp.statusCode}", request.url.toString(),
+                        org.json.JSONObject().put("status", resp.statusCode).put("motivo", resp.reasonPhrase ?: "")
+                            .put("metodo", request.method).put("tipoConteudo", resp.mimeType ?: org.json.JSONObject.NULL)
+                            .put("host", request.url.host ?: org.json.JSONObject.NULL),
+                    )
                 }
             }
 
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel() // nunca ignora erro de certificado
                 if (error.url == view.url || error.url == view.originalUrl) entry.error = "Certificado inválido"
-                AppLog.registrar("certificado", item.nome, "erro SSL ${error.primaryError}", error.url)
+                val nomes = mapOf(
+                    SslError.SSL_NOTYETVALID to "ainda não válido", SslError.SSL_EXPIRED to "expirado",
+                    SslError.SSL_IDMISMATCH to "nome não confere", SslError.SSL_UNTRUSTED to "emissor não confiável",
+                    SslError.SSL_DATE_INVALID to "data inválida", SslError.SSL_INVALID to "inválido",
+                )
+                val cert = error.certificate
+                AppLog.registrar(
+                    "certificado", item.nome, "erro SSL ${error.primaryError} (${nomes[error.primaryError] ?: "?"})", error.url,
+                    org.json.JSONObject().put("erroPrimario", error.primaryError).put("erro", nomes[error.primaryError] ?: "desconhecido")
+                        .put("host", runCatching { Uri.parse(error.url).host }.getOrNull() ?: org.json.JSONObject.NULL)
+                        .put("emissor", runCatching { cert.issuedBy.cName }.getOrNull() ?: org.json.JSONObject.NULL)
+                        .put("titular", runCatching { cert.issuedTo.cName }.getOrNull() ?: org.json.JSONObject.NULL)
+                        .put("validoAte", runCatching { cert.validNotAfterDate?.toString() }.getOrNull() ?: org.json.JSONObject.NULL),
+                )
             }
         }
 
@@ -250,7 +321,11 @@ class WebPool(
                 if (!item.permitirUpload) {
                     callback.onReceiveValue(null)
                     toast("Upload bloqueado")
-                    AppLog.registrar("upload_bloqueado", item.nome, "permitirUpload desligado", view0(webView))
+                    AppLog.registrar(
+                        "upload_bloqueado", item.nome, "permitirUpload desligado", view0(webView),
+                        org.json.JSONObject().put("tipos", org.json.JSONArray(params.acceptTypes.toList()))
+                            .put("multiplos", params.mode == FileChooserParams.MODE_OPEN_MULTIPLE).put("camera", params.isCaptureEnabled),
+                    )
                     return true
                 }
                 return activity.pickFile(params, callback)
@@ -261,7 +336,12 @@ class WebPool(
             val uri = Uri.parse(url)
             if (!item.permitirDownload || !item.allows(uri)) {
                 toast("Download bloqueado")
-                AppLog.registrar("download_bloqueado", item.nome, "permitirDownload desligado ou URL fora de urlPermitida", url)
+                AppLog.registrar(
+                    "download_bloqueado", item.nome, "permitirDownload desligado ou URL fora de urlPermitida", url,
+                    org.json.JSONObject().put("tipoConteudo", mime ?: org.json.JSONObject.NULL)
+                        .put("permitirDownload", item.permitirDownload).put("urlPermitida", item.allows(uri))
+                        .put("arquivo", android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)),
+                )
                 return@DownloadListener
             }
             if (Build.VERSION.SDK_INT < 29 && !activity.hasStoragePermission()) {

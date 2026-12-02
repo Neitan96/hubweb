@@ -35,6 +35,39 @@ data class UsuarioConfig(
 }
 
 /**
+ * Uma janela em que o sistema funciona (`horarios` do item). Todos os limites são opcionais e valem juntos:
+ * [de]/[ate] (ms; período de datas), [dias] (Calendar.DAY_OF_WEEK: 1 = domingo ... 7 = sábado; vazio = todos) e
+ * [inicioMin]/[fimMin] (minutos desde 0h; início inclusive, fim exclusive; início maior que o fim atravessa a meia-noite).
+ */
+class Horario(
+    val de: Long?,
+    val ate: Long?,
+    val dias: Set<Int>,
+    val inicioMin: Int?,
+    val fimMin: Int?,
+) {
+    fun vale(agora: Long): Boolean {
+        if (de != null && agora < de) return false
+        if (ate != null && agora > ate) return false
+        val c = java.util.Calendar.getInstance().apply { timeInMillis = agora }
+        val dia = c.get(java.util.Calendar.DAY_OF_WEEK)
+        val ontem = if (dia == 1) 7 else dia - 1
+        val min = c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE)
+        val ini = inicioMin
+        val fim = fimMin
+        fun diaOk(d: Int) = dias.isEmpty() || d in dias
+        return when {
+            ini != null && fim != null && ini > fim -> // atravessa a meia-noite: a parte da madrugada é do dia anterior
+                (min >= ini && diaOk(dia)) || (min < fim && diaOk(ontem))
+            ini != null && fim != null -> min in ini until fim && diaOk(dia)
+            ini != null -> min >= ini && diaOk(dia)
+            fim != null -> min < fim && diaOk(dia)
+            else -> diaOk(dia)
+        }
+    }
+}
+
+/**
  * Onde um botão flutuante travado fica: um `canto` (inferior-direita, inferior-esquerda, superior-direita,
  * superior-esquerda, meio-direita, meio-esquerda) ou uma posição `x`/`y` em fração (0 a 1) da área livre da tela.
  */
@@ -95,8 +128,32 @@ data class AppItem(
     val motor: String = "webview",
     /** Com motor "auto": versão principal mínima do WebView; abaixo dela o sistema abre no Gecko. */
     val webviewMinimo: Int = Motor.MINIMO_PADRAO,
+    /** Janelas de funcionamento (datas, dias da semana, horas); vazio = sempre disponível. Fora delas o sistema some. */
+    val horarios: List<Horario> = emptyList(),
+    /** SHA-256 (hex) do PIN pedido ao abrir o sistema; null = sem PIN. */
+    val pinSha256: String? = null,
+    /** Minutos em que um PIN digitado vale (0 = pede a cada abertura). */
+    val pinValidadeMin: Int = 0,
+    /** O usuário pode apagar o cache e os dados deste sistema segurando o cartão dele no hub por 3 segundos. */
+    val permitirLimparCache: Boolean = false,
+    /** Impede captura de tela e gravação enquanto este sistema está aberto (FLAG_SECURE). */
+    val bloquearCaptura: Boolean = false,
 ) {
     val id: String get() = "$nome|$urlInicial"
+
+    /** Hosts do sistema (da urlInicial e das urlPermitida sem curinga no início), para limpar cookies e dados dele. */
+    fun hosts(): Set<String> {
+        val out = linkedSetOf<String>()
+        Uri.parse(urlInicial).host?.let { out += it }
+        for (g in urlPermitida) {
+            val h = g.trim().replace(SCHEME_PREFIX, "").substringBefore('/').substringBefore(':').removePrefix("*.")
+            if (h.isNotEmpty() && '*' !in h && '?' !in h) out += h
+        }
+        return out
+    }
+
+    /** O sistema pode ser usado agora? (sem `horarios`, sempre; com, se alguma janela vale.) */
+    fun disponivel(agora: Long): Boolean = horarios.isEmpty() || horarios.any { it.vale(agora) }
 
     private val matchers: List<Regex> by lazy { urlPermitida.map(::globToRegex) }
 

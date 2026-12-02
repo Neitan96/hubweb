@@ -80,10 +80,11 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 24
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.0.23"
+        versionCode = 25
+        versionName = "1.0.24"
         buildConfigField("String", "EMPRESA_URL", (empProps.getProperty("configUrl") ?: "").trim().paraBuildConfig())
         buildConfigField("String", "EMPRESA_TOKEN", (empProps.getProperty("token") ?: "").trim().paraBuildConfig())
+        buildConfigField("String", "EMPRESA_CHAVE", (empProps.getProperty("chave") ?: "").trim().paraBuildConfig())
     }
 
     // Nome do arquivo: "HubWeb <versão>.apk" (release); nos demais tipos acrescenta o nome do tipo.
@@ -128,6 +129,10 @@ android {
     if (gecko) sourceSets.getByName("main").assets.srcDirs("src/gecko/assets", layout.buildDirectory.dir("generated/gecko-ext/assets").get().asFile)
     if (gecko) packaging { jniLibs { useLegacyPackaging = true } }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -148,6 +153,13 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     // Leitor de códigos de barras e QR pela câmera (ZXing, Apache 2.0; funciona offline)
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Script no início de cada documento, inclusive iframes (detecção de usuário em sistemas embutidos)
+    implementation("androidx.webkit:webkit:1.12.1")
+    // Busca da lista com o app fechado (SegundoPlano.kt)
+    implementation("androidx.work:work-runtime:2.9.1")
     // Motor Firefox (some com -PsemGecko). Só arm64-v8a por enquanto (os coletores e celulares atuais); mantém o APK menor.
+    // Testes automatizados (app/src/test): lógica pura e leitura da lista
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.13")
     if (gecko) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:139.0.20250609112858")
 }

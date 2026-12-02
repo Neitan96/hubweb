@@ -4,3 +4,6 @@
 configUrl=https://seu-servidor/api/r/hubweb/apps
 token=
 sufixo=minha-empresa
+
+# Opcional: chave da assinatura da lista (o servidor manda X-HubWeb-Assinatura = HMAC-SHA256 hex do corpo)
+#chave=segredo-compartilhado

@@ -12,15 +12,27 @@ object MotorGecko {
     var activity: MainActivity? = null
 
     @Composable
-    fun Popup(item: AppItem, urlInicial: String, onClose: () -> Unit) {
+    fun Popup(
+        item: AppItem, urlInicial: String, onClose: () -> Unit,
+        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null,
+    ) {
     }
 
     @Composable
-    fun Tela(item: AppItem, urlInicial: String, onLauncher: () -> Unit) {
+    fun Tela(
+        item: AppItem, urlInicial: String, onLauncher: () -> Unit,
+        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null,
+    ) {
     }
 
     /** Volta uma página; false se não houver para onde voltar (aí o app fecha o sistema). */
     fun voltar(): Boolean = false
 
     fun digitar(texto: String): Boolean = false
+
+    fun digitarComSufixo(texto: String, sufixo: String): Boolean = false
+
+    fun limparDados() {}
+
+    fun limparSistema(item: AppItem) {}
 }

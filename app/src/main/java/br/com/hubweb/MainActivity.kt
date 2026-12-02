@@ -23,7 +23,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var pool: WebPool
     private lateinit var telemetry: Telemetry
     private lateinit var tracker: UserTracker
+    private lateinit var notif: Notificacoes
+    private lateinit var guarda: Guarda
     private lateinit var tips: TipsRepo
     private lateinit var updater: AppUpdater
     private var adiadoVersao by mutableStateOf("") // versão cujo aviso o usuário adiou ("Depois")
@@ -68,6 +74,12 @@ class MainActivity : ComponentActivity() {
     private var crachaItem by mutableStateOf<AppItem?>(null)
     private var crachaError by mutableStateOf<String?>(null)
     private var crachaIdx by mutableStateOf(0) // detecção "cracha" em uso (o item pode ter várias detecções)
+
+    // PIN por sistema (`pinSha256`): o sistema que espera o PIN (item, abrirEm, se é popup) e quando cada um foi liberado.
+    private var pinPendente by mutableStateOf<Triple<AppItem, String?, Boolean>?>(null)
+    private val pinOkEm = HashMap<String, Long>()
+    private var pinFalhas = 0
+    private var pinBloqueadoAte = 0L
 
     private val handler = Handler(Looper.getMainLooper())
     private var autoFeito = false // abrirAoEntrar já abriu o sistema nesta entrada no app
@@ -95,6 +107,9 @@ class MainActivity : ComponentActivity() {
     private fun scanFor(entry: Entry) = startScan { code ->
         try { KeyInjector.type(entry.webView, code, entry.item.leitorSufixo) } catch (_: Exception) {}
     }
+
+    /** Lê um código pela câmera e o digita no campo focado do sistema aberto no Gecko (mais o sufixo do item). */
+    private fun scanGecko(item: AppItem) = startScan { code -> runCatching { MotorGecko.digitarComSufixo(code, item.leitorSufixo) } }
 
     private fun startScan(onCode: (String) -> Unit) {
         scanCallback = onCode
@@ -155,13 +170,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         MotorGecko.activity = this
         prefs = Prefs(this)
+        Relogio.iniciar(prefs) // hora do servidor para as programações
         AppLog.instalarCrash(prefs)
         ManagedConfig.apply(this, prefs) // URL e token vindos do MDM, antes de decidir a tela inicial
         resetSessionIfRebooted()
         repo = ConfigRepo(this, prefs).also {
             it.loadCache()
+            SegundoPlano.agendar(this, it.atualizacao.lista.segundoPlanoEfetivo)
             // Lista nova pode ligar/desligar o kiosk na hora (só com a tela em primeiro plano).
+            it.onRemover = { removerTudo() }
             it.onApplied = {
+                SegundoPlano.agendar(this, repo.atualizacao.lista.segundoPlanoEfetivo)
+                notif.reiniciar() // o bloco "notificacoes" pode ter mudado
+                verificarBloqueio()
+                executarComandos()
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) applyKiosk()
                 applyFabDefaults() // itens flutuantes novos na lista
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) abrirAuto() // 1ª abertura: a lista acabou de chegar
@@ -185,8 +207,12 @@ class MainActivity : ComponentActivity() {
             )
         }
         telemetry.tracker = tracker
+        notif = Notificacoes(this, prefs, repo, telemetry, ::abrirSistemaDaNotificacao)
+        guarda = Guarda(this, prefs, repo)
         AppLog.telemetry = telemetry
         AppLog.repo = repo
+        AppLog.arquivo = java.io.File(filesDir, "historico.log")
+        AppLog.contexto = { sistema -> contextoDeErro(sistema) }
         AppLog.enviarCrashPendente(prefs)
         telemetry.estadoApp = {
             val nulo = org.json.JSONObject.NULL
@@ -204,7 +230,17 @@ class MainActivity : ComponentActivity() {
                     put("aplicadaEm", iso(repo.lastUpdate))
                     put("erro", repo.error ?: nulo)
                     put("versao", repo.versaoLista ?: nulo)
+                    put("desativado", repo.motivoBloqueio ?: nulo)
                     put("sistemas", repo.items.size)
+                })
+                // Políticas de segurança em vigor: o que bloqueia agora, a rede, o desvio do relógio e os sinais de adulteração.
+                put("politicas", org.json.JSONObject().apply {
+                    put("bloqueio", repo.motivoBloqueio ?: nulo)
+                    put("rede", guarda.redeTexto.ifEmpty { null } ?: nulo)
+                    put("cerca", guarda.cercaTexto.ifEmpty { null } ?: nulo)
+                    put("adulterado", org.json.JSONArray(guarda.achados))
+                    put("desvioRelogioSegundos", Relogio.desvioMs / 1000)
+                    put("versaoMinimaAtendida", !repo.versaoAbaixoDoMinimo)
                 })
                 put("dicas", org.json.JSONObject().apply {
                     put("aplicadaEm", iso(tips.lastUpdate))
@@ -222,7 +258,7 @@ class MainActivity : ComponentActivity() {
             requestAllPermissions()
         }
         // Primeiro uso (sem URL e sem senha da lista): abre direto nas configurações.
-        screen = if (prefs.configUrl.isBlank() && !prefs.hasPassword) Screen.SETTINGS else Screen.LAUNCHER
+        screen = if (prefs.configUrl.isBlank() && !prefs.hasPassword && !prefs.removido) Screen.SETTINGS else Screen.LAUNCHER
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -247,6 +283,8 @@ class MainActivity : ComponentActivity() {
                         tips.refresh(gatilho = "hub")
                     }
                 }
+                // Captura de tela e gravação: bloqueadas no app todo (seguranca.bloquearCapturaTela) ou só em certos sistemas.
+                LaunchedEffect(screen, current, geckoItem, popupEntry, geckoPopup, repo.seguranca) { aplicarCaptura() }
                 // Atualização do app: device owner instala sozinho (no hub, para não derrubar um sistema em uso);
                 // nos demais aparelhos o hub mostra o aviso.
                 val novo = updater.nova
@@ -254,7 +292,7 @@ class MainActivity : ComponentActivity() {
                     if (screen == Screen.LAUNCHER) updater.verificar(gatilho = "hub")
                 }
                 LaunchedEffect(screen, novo?.versao, updater.disponivel) {
-                    if (screen == Screen.LAUNCHER && novo != null && updater.disponivel && updater.deviceOwner &&
+                    if (screen == Screen.LAUNCHER && novo != null && updater.disponivel && updater.deviceOwner && (updater.automatico || updater.urgente) &&
                         autoVersao != novo.versao
                     ) {
                         autoVersao = novo.versao
@@ -263,10 +301,18 @@ class MainActivity : ComponentActivity() {
                 }
                 AppUpdateDialog(
                     updater,
-                    mostrar = screen == Screen.LAUNCHER && !updater.deviceOwner && novo?.versao != adiadoVersao,
+                    mostrar = screen == Screen.LAUNCHER && (updater.automatico || updater.urgente) && !updater.deviceOwner && novo?.versao != adiadoVersao,
                     onDepois = { adiadoVersao = novo?.versao ?: "" },
                 )
-                Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
+                val alertaAgora = notif.alerta
+                val reduzir = alertaAgora != null && alertaAgora.reduzir
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Surface(
+                    Modifier.fillMaxSize().padding(
+                        top = if (reduzir && alertaAgora!!.topo) notif.alturaReduzida else 0.dp,
+                        bottom = if (reduzir && !alertaAgora!!.topo) notif.alturaReduzida else 0.dp,
+                    ),
+                ) {
                     when (screen) {
                         Screen.LAUNCHER -> LauncherScreen(
                             repo = repo,
@@ -276,8 +322,13 @@ class MainActivity : ComponentActivity() {
                             floatingOn = calcShown() || repo.floating.any { it.obrigatorio || it.id in fabsOn },
                             onFloating = { showFabDialog = true },
                             onOpen = ::openApp,
-                            onRefresh = { repo.refresh(force = true) },
-                            onSettings = { screen = Screen.SETTINGS },
+                            onLimparCache = ::limparCacheSistema,
+                            onRefresh = { repo.refresh(force = true, config = true) },
+                            onSettings = {
+                                if (prefs.exigirSenha && !prefs.hasPassword) {
+                                    android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
+                                } else screen = Screen.SETTINGS
+                            },
                         )
                         Screen.BROWSER -> current?.let { e ->
                             BrowserScreen(
@@ -294,7 +345,13 @@ class MainActivity : ComponentActivity() {
                                 onUser = if (crachaIndex(e.item) >= 0) ({ askCracha(e.item) }) else null,
                             )
                         }
-                        Screen.GECKO -> geckoItem?.let { MotorGecko.Tela(it, it.startUrl(this@MainActivity), ::closeGecko) }
+                        Screen.GECKO -> geckoItem?.let {
+                            MotorGecko.Tela(
+                                it, it.startUrl(this@MainActivity), ::closeGecko,
+                                onScan = if (it.leitorCamera) ({ scanGecko(it) }) else null,
+                                onUser = if (crachaIndex(it) >= 0) ({ askCracha(it) }) else null,
+                            )
+                        }
                         Screen.SETTINGS -> SettingsScreen(
                             prefs = prefs,
                             repo = repo,
@@ -302,14 +359,17 @@ class MainActivity : ComponentActivity() {
                             tracker = tracker,
                             tips = tips,
                             updater = updater,
+                            notif = notif,
+                            guarda = guarda,
                             onSaved = {
                                 applyKiosk()
-                                repo.refresh(force = true)
+                                notif.reiniciar()
+                                repo.refresh(force = true, config = true)
                                 screen = Screen.LAUNCHER
                             },
                             onRefresh = {
-                                repo.refresh(force = true)
-                                tips.refresh(force = true)
+                                repo.refresh(force = true, config = true)
+                                tips.refresh(force = true, config = true)
                             },
                             onClose = { screen = Screen.LAUNCHER },
                             onExitApp = ::exitApp,
@@ -332,7 +392,26 @@ class MainActivity : ComponentActivity() {
                             key(item.id) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
                         }
                     }
-                    geckoPopup?.let { gi -> MotorGecko.Popup(gi, gi.startUrl(this@MainActivity), onClose = ::closePopup) }
+                    geckoPopup?.let { gi ->
+                        MotorGecko.Popup(
+                            gi, gi.startUrl(this@MainActivity), onClose = ::closePopup,
+                            onScan = if (gi.leitorCamera) ({ scanGecko(gi) }) else null,
+                            onUser = if (crachaIndex(gi) >= 0) ({ askCracha(gi) }) else null,
+                        )
+                    }
+                    // PIN do sistema que o usuário tentou abrir.
+                    pinPendente?.let { (item, abrirEm, popup) ->
+                        PasswordDialog(
+                            title = "PIN de ${item.nome}",
+                            verify = { pw -> verificarPin(item, pw) },
+                            onOk = {
+                                pinOkEm[item.id] = SystemClock.elapsedRealtime()
+                                pinPendente = null
+                                if (popup) openPopup(item, true) else openApp(item, abrirEm, true)
+                            },
+                            onDismiss = { pinPendente = null },
+                        )
+                    }
                     popupEntry?.let { pe ->
                         PopupBrowser(
                             pe,
@@ -369,6 +448,22 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+                // Alerta (faixa no próprio app): por cima do app, ou reduzindo a tela dele (modo "reduzir").
+                alertaAgora?.let { a ->
+                    key(a.id) {
+                        NotificacaoAlerta(
+                            a, onFechar = { notif.ocultarAlerta() }, onAltura = { notif.alturaReduzida = it },
+                            modifier = Modifier.align(if (a.topo) Alignment.TopCenter else Alignment.BottomCenter),
+                        )
+                    }
+                }
+                }
+                // Pop-up de notificação: janela por cima de qualquer tela.
+                notif.popup?.let { p ->
+                    key(p.id) {
+                        NotificacaoPopup(p, onBotao = { b, t -> notif.responder(b, t, "botao") }, onFechar = { notif.responder(null, "", it) })
+                    }
+                }
             }
         }
     }
@@ -376,8 +471,8 @@ class MainActivity : ComponentActivity() {
     private val receiverMdm = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
             if (ManagedConfig.apply(this@MainActivity, prefs)) {
-                repo.refresh(force = true)
-                tips.refresh(force = true)
+                repo.refresh(force = true, config = true)
+                tips.refresh(force = true, config = true)
             }
         }
     }
@@ -386,8 +481,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         if (repo.abrirAoEntrar?.quando == "sempre") autoFeito = false // voltou ao app: pode abrir de novo
         if (ManagedConfig.apply(this, prefs)) { // mudou enquanto o app estava parado
-            repo.refresh(force = true)
-            tips.refresh(force = true)
+            repo.refresh(force = true, config = true)
+            tips.refresh(force = true, config = true)
         }
         // Gatilho "abrir": o app foi aberto ou trazido para a frente. Cada busca só acontece se a lista permitir
         // esse gatilho e se o intervalo mínimo (atualizacao.lista / atualizacao.dicas) já passou.
@@ -405,6 +500,7 @@ class MainActivity : ComponentActivity() {
         UrmoboInfo.pedir(this) // nome/ID/serial do cadastro no Urmobo (se instalado); a resposta chega depois
         abrirAuto()
         telemetry.start()
+        notif.iniciar()
         handler.removeCallbacks(tick)
         handler.post(tick)
     }
@@ -413,6 +509,8 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(tick)
         AppStats.visivel(false)
         telemetry.stop()
+        notif.parar()
+        guarda.parar()
         pool.pauseAll()
         CookieManager.getInstance().flush()
         super.onPause()
@@ -467,10 +565,21 @@ class MainActivity : ComponentActivity() {
             val idleMs = SystemClock.elapsedRealtime() - lastInput
             if (min > 0 && idleMs > min * 60_000L) {
                 tracker.onTimeout(repo.items) // aparelho compartilhado: desliga os usuários por crachá
+                pinOkEm.clear() // e os PINs liberados voltam a ser pedidos
                 if (screen == Screen.BROWSER) closeBrowser()
                 else if (screen == Screen.GECKO) closeGecko()
                 else if (screen == Screen.SETTINGS) screen = Screen.LAUNCHER
             }
+            repo.atualizarRelogio() // prazo de desativarSemListaHoras
+            runCatching { guarda.verificar() } // rede permitida, cerca, aparelho adulterado, relógio
+            // Configurações abertas e paradas por mais de `trancarAposMinutos`: voltam ao launcher (e pedem a senha de novo).
+            val trancar = repo.seguranca?.configuracoes?.trancarAposMinutos ?: 0
+            if (trancar > 0 && screen == Screen.SETTINGS && idleMs > trancar * 60_000L) {
+                screen = Screen.LAUNCHER
+                AppLog.historico("configurações → fechadas por inatividade ($trancar min)")
+            }
+            runCatching { Alertas.verificar(this@MainActivity, repo.alertas) }
+            verificarBloqueio()
             runCatching { pool.verificarMudancas() } // urlInicial com variáveis que mudaram: volta à página inicial
             handler.postDelayed(this, 15_000)
         }
@@ -491,7 +600,199 @@ class MainActivity : ComponentActivity() {
     /** A calculadora aparece: a lista a habilita e ela é obrigatória ou o usuário a ligou. */
     private fun calcShown(): Boolean {
         val c = repo.calculadora
-        return c.habilitada && (c.obrigatoria || calcEnabled)
+        return !repo.bloqueado && c.habilitada && (c.obrigatoria || calcEnabled)
+    }
+
+    /** Aparelho desativado (pela lista ou por ficar sem ela): fecha o que estiver aberto e solta os sistemas da memória. */
+    private fun verificarBloqueio() {
+        verificarHorarios()
+        if (!repo.bloqueado) return
+        if (screen == Screen.BROWSER) closeBrowser()
+        if (screen == Screen.GECKO) closeGecko()
+        if (popupEntry != null || geckoPopup != null) closePopup()
+        showFabDialog = false
+        crachaItem = null
+        pool.destroyAll()
+    }
+
+    /** Segurar o cartão por 3 s (item com `permitirLimparCache`): apaga o cache e os dados do sistema, WebView ou Gecko. */
+    private fun limparCacheSistema(item: AppItem) {
+        if (!item.permitirLimparCache) return
+        if (screen != Screen.LAUNCHER) return
+        runCatching { pool.limparSistema(item) }
+        runCatching { MotorGecko.limparSistema(item) }
+        runCatching { tracker.limparItem(item, "limparCache") }
+        runCatching { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }
+        android.widget.Toast.makeText(this, "Cache de ${item.nome} apagado", android.widget.Toast.LENGTH_LONG).show()
+        AppLog.alerta("cache_limpo", "${item.nome} (pelo usuário)")
+    }
+
+    private fun precisaPin(item: AppItem): Boolean {
+        if (item.pinSha256 == null) return false
+        val ok = pinOkEm[item.id] ?: return true
+        return item.pinValidadeMin <= 0 || SystemClock.elapsedRealtime() - ok >= item.pinValidadeMin * 60_000L
+    }
+
+    /** null se o PIN confere; senão a mensagem de erro. 5 erros bloqueiam os PINs por 5 min. */
+    private fun verificarPin(item: AppItem, pw: String): String? {
+        val agora = System.currentTimeMillis()
+        if (agora < pinBloqueadoAte) return "Muitas tentativas. Aguarde ${(pinBloqueadoAte - agora) / 60_000 + 1} min."
+        if (java.security.MessageDigest.isEqual(sha256Hex(pw).toByteArray(), item.pinSha256.orEmpty().toByteArray())) {
+            pinFalhas = 0
+            return null
+        }
+        pinFalhas++
+        if (pinFalhas >= 5) {
+            pinFalhas = 0
+            pinBloqueadoAte = agora + 5 * 60_000L
+            return "PIN incorreto. Bloqueado por 5 min."
+        }
+        return "PIN incorreto ($pinFalhas/5)."
+    }
+
+    /**
+     * Comandos remotos da lista (`comandos`): cada `id` roda uma vez neste aparelho (a lista pode continuar com ele) e o
+     * resultado volta como evento `comando`. Comando com `alvo` só vale para o aparelho citado (nome, id ou serial).
+     */
+    private fun executarComandos() {
+        val feitos = prefs.comandosFeitos.lines().filter { it.isNotBlank() }.toMutableList()
+        var mudou = false
+        for (c in repo.comandos) {
+            if (c.id in feitos) continue
+            val alvo = c.alvo
+            if (alvo != null && !(alvo.equals(DeviceInfo.serial(this), true) || alvo.equals(DeviceInfo.androidId(this), true) ||
+                    DeviceInfo.ehMeuNome(alvo, this))) continue
+            feitos += c.id
+            mudou = true
+            val resultado = runCatching { executarComando(c) }.getOrElse { "erro: ${it.message ?: it.javaClass.simpleName}" }
+            AppLog.historico("comando ${c.id} · ${c.tipo}" + (if (c.sistema != null) " · ${c.sistema}" else "") + " → $resultado")
+            telemetry.sendEvent(
+                "comando", c.sistema.orEmpty(), "", c.id, null,
+                org.json.JSONObject().put("categoria", "comando").put("tipo", c.tipo).put("resultado", resultado),
+            )
+        }
+        if (mudou) prefs.comandosFeitos = feitos.takeLast(200).joinToString("\n")
+    }
+
+    /** FLAG_SECURE: sem captura de tela, gravação nem miniatura nos recentes, no app todo ou no sistema aberto. */
+    private fun aplicarCaptura() {
+        val aberto = when (screen) {
+            Screen.BROWSER -> current?.item
+            Screen.GECKO -> geckoItem
+            else -> null
+        }
+        val seguro = repo.seguranca?.bloquearCapturaTela == true || aberto?.bloquearCaptura == true ||
+            popupEntry?.item?.bloquearCaptura == true || geckoPopup?.bloquearCaptura == true
+        if (seguro) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** Botão "abrirSistema" de um pop-up: abre o sistema da lista (pede o PIN, se ele tiver). Devolve o motivo se não deu. */
+    private fun abrirSistemaDaNotificacao(nome: String, url: String?): String? {
+        val item = repo.items.firstOrNull { it.nome.equals(nome, ignoreCase = true) } ?: return "sistema não encontrado ou fora do horário"
+        openApp(item, url)
+        return null
+    }
+
+    private fun executarComando(c: Comando): String = when (c.tipo) {
+        "voltarAoHub" -> { fecharSistemas(); "ok" }
+        "abrirSistema" -> {
+            val item = repo.items.firstOrNull { it.nome.equals(c.sistema, ignoreCase = true) }
+            when {
+                item == null -> "sistema não encontrado ou fora do horário"
+                screen != Screen.LAUNCHER -> "aparelho em uso"
+                else -> { openApp(item, c.url, pinOk = true); "ok" }
+            }
+        }
+        "limparDados" -> { fecharSistemas(); limparDadosWeb(); tracker.states.clear(); prefs.usersJson = ""; "ok" }
+        "atualizarApp" -> {
+            updater.verificar(force = true)
+            handler.postDelayed({ if (updater.disponivel) updater.instalar() }, 15_000)
+            "verificando"
+        }
+        "reiniciarApp" -> { fecharSistemas(); pool.destroyAll(); handler.post { recreate() }; "ok" }
+        else -> "tipo desconhecido"
+    }
+
+    /** Bloco `erro.contexto` dos eventos de erro e alerta: onde, em que aparelho e em que condição a falha aconteceu. */
+    private fun contextoDeErro(sistema: String?): org.json.JSONObject {
+        val nulo = org.json.JSONObject.NULL
+        val item = repo.items.firstOrNull { it.nome == sistema }
+        return org.json.JSONObject().apply {
+            put("app", runCatching { updater.versaoInstalada }.getOrDefault("?"))
+            put("webview", Motor.versaoWebView(this@MainActivity).ifEmpty { null } ?: nulo)
+            put("android", "${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+            put("modelo", DeviceInfo.model())
+            put("serial", DeviceInfo.serial(this@MainActivity))
+            put("tela", screen.name.lowercase())
+            put("sistemaAberto", current?.item?.nome ?: geckoItem?.nome ?: nulo)
+            put("motor", item?.let { if (Motor.usaGecko(this@MainActivity, it)) "gecko" else "webview" } ?: nulo)
+            put("urlAtual", AppLog.limpa(current?.webView?.url) ?: nulo)
+            put("usuario", item?.let { i -> i.usuarios.indices.firstNotNullOfOrNull { tracker.get(i, it)?.login } } ?: nulo)
+            put("rede", runCatching { telemetry.network() }.getOrNull() ?: nulo)
+            put("abertoHaSegundos", (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()) / 1000)
+            put("ultimoToqueHaSegundos", (SystemClock.elapsedRealtime() - lastInput) / 1000)
+            put("lista", org.json.JSONObject().put("aplicadaEm", if (repo.lastUpdate > 0) DeviceStats.iso(repo.lastUpdate) else nulo)
+                .put("erro", repo.error ?: nulo).put("versao", repo.versaoLista ?: nulo))
+            runCatching {
+                val bat = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val n = bat?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val e = bat?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+                if (n >= 0) put("bateriaPercentual", n * 100 / e)
+                put("carregando", (bat?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+            }
+            runCatching {
+                val mi = android.app.ActivityManager.MemoryInfo()
+                getSystemService(ActivityManager::class.java).getMemoryInfo(mi)
+                put("ramLivreMb", mi.availMem / (1024 * 1024)); put("poucaMemoria", mi.lowMemory)
+                put("armazenamentoLivreMb", android.os.StatFs(filesDir.path).availableBytes / (1024 * 1024))
+            }
+        }
+    }
+
+    private fun fecharSistemas() {
+        runCatching { closePopup() }
+        runCatching { if (screen == Screen.BROWSER) closeBrowser() }
+        runCatching { if (screen == Screen.GECKO) closeGecko() }
+        crachaItem = null
+        pinPendente = null
+    }
+
+    /** Cookies, armazenamento e cache dos sistemas (WebView e Gecko), com os sistemas fechados. */
+    private fun limparDadosWeb() {
+        runCatching { pool.destroyAll() }
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            @Suppress("DEPRECATION")
+            android.webkit.WebViewDatabase.getInstance(this).apply { clearHttpAuthUsernamePassword(); clearFormData() }
+        }
+        runCatching { MotorGecko.limparDados() }
+    }
+
+    /** Sistema aberto cuja janela de `horarios` acabou: volta ao hub (o item some da lista enquanto estiver fora do horário). */
+    private fun verificarHorarios() {
+        val ids = repo.items.map { it.id }.toSet()
+        if (screen == Screen.BROWSER && current?.item?.id?.let { it !in ids } == true) closeBrowser()
+        if (screen == Screen.GECKO && geckoItem?.id?.let { it !in ids } == true) closeGecko()
+        if ((popupEntry?.item?.id ?: geckoPopup?.id)?.let { it !in ids } == true) closePopup()
+    }
+
+    /**
+     * `remover` da lista: volta o app ao estado de recém-instalado. Apaga URL, token, senha, escolhas, cache da lista,
+     * imagens, cookies e dados dos sistemas (WebView e Gecko). Mantém só o serial do aparelho. Em seguida recria a tela.
+     */
+    private fun removerTudo() {
+        runCatching { closePopup() }
+        runCatching { if (screen == Screen.BROWSER) closeBrowser() }
+        runCatching { if (screen == Screen.GECKO) closeGecko() }
+        runCatching { pool.destroyAll() }
+        prefs.resetar()
+        runCatching { filesDir.listFiles()?.forEach { if (it.name != "mozilla") it.deleteRecursively() } }
+        runCatching { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
+        limparDadosWeb()
+        recreate()
     }
 
     private fun changeCalc(on: Boolean) {
@@ -547,10 +848,12 @@ class MainActivity : ComponentActivity() {
         prefs.fabsOn = fabsOn
     }
 
-    private fun openPopup(item: AppItem) {
+    private fun openPopup(item: AppItem, pinOk: Boolean = false) {
+        if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
         // Motor GeckoView (protótipo): o popup também usa o Gecko; sem ele nesta build, abre no WebView.
         if (Motor.usaGecko(this, item)) {
             geckoPopup = item
+            if (needsCracha(item)) askCracha(item)
             return
         }
         val e = pool.popup(item)
@@ -602,12 +905,15 @@ class MainActivity : ComponentActivity() {
         pool.setPopupActive(null)
     }
 
-    private fun openApp(item: AppItem, abrirEm: String? = null) {
+    private fun openApp(item: AppItem, abrirEm: String? = null, pinOk: Boolean = false) {
+        if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, abrirEm, false); return }
         // Motor GeckoView (protótipo): só nas builds que o incluem; nas demais o item abre no WebView normal.
         if (Motor.usaGecko(this, item)) {
             geckoItem = item
             AppStats.abrirSistema(item.nome)
             screen = Screen.GECKO
+            aplicarOrientacao(item)
+            if (needsCracha(item)) askCracha(item)
             lastInput = SystemClock.elapsedRealtime()
             return
         }
@@ -615,17 +921,28 @@ class MainActivity : ComponentActivity() {
         current = e
         AppStats.abrirSistema(item.nome)
         screen = Screen.BROWSER
-        requestedOrientation = when (item.orientacao) {
-            "retrato" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            "paisagem" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
+        aplicarOrientacao(item)
         lastInput = SystemClock.elapsedRealtime()
         pool.setActive(e)
         if (needsCracha(item)) askCracha(item)
     }
 
+    /**
+     * Orientação do sistema aberto: "retrato" e "paisagem" travam a tela (não giram, nem de cabeça para baixo);
+     * "retrato-sensor" e "paisagem-sensor" mantêm o eixo mas deixam girar 180° conforme o aparelho; "auto" segue o sistema.
+     */
+    private fun aplicarOrientacao(item: AppItem) {
+        requestedOrientation = when (item.orientacao) {
+            "retrato" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            "paisagem" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            "retrato-sensor" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            "paisagem-sensor" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
     private fun closeGecko() {
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         geckoItem = null
         AppStats.fecharSistema()
         screen = Screen.LAUNCHER
