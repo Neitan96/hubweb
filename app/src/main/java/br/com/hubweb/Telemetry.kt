@@ -63,6 +63,9 @@ class Telemetry(
      */
     var estadoApp: (() -> JSONObject)? = null
 
+    /** Colaborador identificado agora (cracha, nome, login, desde); null = ninguém. Vai em todo evento e na telemetria. */
+    var colaborador: (() -> JSONObject?)? = null
+
     /** Medição da conexão com o servidor da telemetria (feita em segundo plano a cada envio; vai no envio seguinte). */
     private class Sonda(val latenciaMs: Long?, val falhas: Int, val total: Int, val em: Long)
     @Volatile private var sonda: Sonda? = null
@@ -268,7 +271,10 @@ class Telemetry(
      * Evento de login/logout/troca de usuário (detecções por evento): vai na hora para o endpoint
      * **"eventos"** da lista, que é diferente do da telemetria. Sem esse bloco no JSON, nada é enviado.
      */
-    fun sendEvent(evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null, extra: JSONObject? = null) {
+    fun sendEvent(
+        evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null, extra: JSONObject? = null,
+        dados: JSONObject? = null,
+    ) {
         val ev = repo.eventos
         val resumo = "$evento · $sistema" + (if (login.isNotEmpty()) " · $login" else "") + (if (anterior != null) " (era $anterior)" else "") + " · $fonte"
         val usuario = evento == "login" || evento == "logout" || evento == "troca" // erro, alerta e comando já entram no histórico
@@ -291,6 +297,9 @@ class Telemetry(
                 put("usuarioAnterior", anterior ?: JSONObject.NULL)
                 if (erro != null) put("erro", erro)
                 if (extra != null) put("notificacao", extra)
+                if (dados != null) put("dados", dados)
+                // Colaborador identificado agora (autenticação por crachá), ou null.
+                put("colaborador", runCatching { colaborador?.invoke() }.getOrNull() ?: JSONObject.NULL)
             })
         } catch (_: Exception) {
             return
@@ -409,6 +418,7 @@ class Telemetry(
             put("uso", usoJson(uso))
             // Estado do app: chaves "app", "lista" e "dicas" (veja MainActivity).
             runCatching { estadoApp?.invoke() }.getOrNull()?.let { e -> e.keys().forEach { k -> put(k, e.get(k)) } }
+            put("colaborador", runCatching { colaborador?.invoke() }.getOrNull() ?: JSONObject.NULL)
             // Quem está logado em cada sistema (sistema -> login), e o identificado mais recentemente.
             val t = tracker
             put("usuarios", JSONArray().apply {

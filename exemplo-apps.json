@@ -98,7 +98,9 @@
     "toquesSecreto": 7,
     "toquesSecreto_doc": "Quantos toques rápidos (cada um a menos de 1,5 s do anterior) no título ou na logo abrem as configurações. De 3 a 20; padrão 7. Funciona também com a engrenagem visível.",
     "colunas": 0,
-    "colunas_doc": "Quantas colunas o grid do hub tem, de 1 a 8. 0 (padrão) ou ausente = automático: o número de colunas depende da largura da tela. Com valor fixo, os cartões se ajustam à largura (muitas colunas em tela estreita deixam o nome do sistema cortado)."
+    "colunas_doc": "Quantas colunas o grid do hub tem, de 1 a 8. 0 (padrão) ou ausente = automático: o número de colunas depende da largura da tela. Com valor fixo, os cartões se ajustam à largura (muitas colunas em tela estreita deixam o nome do sistema cortado).",
+    "itensPorPagina": 0,
+    "itensPorPagina_doc": "OPCIONAL (padrão 0). Divide o hub em páginas, que o usuário troca deslizando para os lados (com bolinhas indicando a página). É o número de cartões por página (1 a 200), na ordem de grupo, ordem e nome; 0 ou ausente = tudo numa tela só. Se algum item tem 'pagina', vale ela e este número é ignorado."
   },
   "aparencia_doc": "Bloco opcional. Sem ele, o hub usa o nome HubWeb e todos os botões.",
 
@@ -164,16 +166,49 @@
   "notificacoes": {
     "_doc": "Notificações do servidor para o aparelho (pop-up e alerta). O app faz POST na URL de tempos em tempos, com os dados do aparelho (o mesmo corpo da busca da lista), e mostra o que o servidor devolver. Veja o formato da resposta no README (seção 'Notificações').",
     "url": "https://api.exemplo.com/hubweb/notificacoes",
-    "url_doc": "Endereço consultado (http ou https). Sem ele, vale o que estiver nas Configurações do app (URL, token e frequência). Com ele, o bloco da lista vale mais e os campos das Configurações ficam travados.",
+    "url_doc": "Endereço consultado (http ou https). Sem ele, o app não consulta (as notificações só são definidas pela lista; as Configurações do app só mostram o estado).",
     "token": null,
     "token_doc": "Token opcional (Authorization: Bearer; só viaja por https). Sem ele, a consulta vai sem token.",
     "frequenciaSegundos": 60,
     "frequenciaSegundos_doc": "De quantos em quantos segundos consultar, de 15 a 86400 (padrão 60). Só consulta com o app aberto em primeiro plano.",
     "ativo": true,
-    "ativo_doc": "false desliga as notificações neste aparelho, mesmo que as Configurações do app tenham uma URL (padrão true)."
+    "ativo_doc": "false desliga as notificações (padrão true)."
   },
   "notificacoes_doc": "OPCIONAL. Resposta do servidor: vazia, 204 ou {} = nada a mostrar.",
 
+  "autenticacao": {
+    "_doc": "OPCIONAL. Identificação do colaborador para usar o app ou certos sistemas: ele digita a matrícula, lê o crachá (câmera ou leitor do coletor) e o app mostra o nome dele no hub. O nome e o crachá vão na telemetria (colaborador), em todo evento e nas variáveis {colaborador} e {cracha}. A identificação fica só na memória: fechar o app, 'Sair', o prazo ou a inatividade a encerram.",
+    "app": true,
+    "app_doc": "true pede a identificação ao abrir o app: no lugar do hub aparece a tela de entrada (padrão false). As Configurações continuam com a senha de administração.",
+    "sistemas": ["ERP"],
+    "sistemas_doc": "Nomes dos sistemas que só abrem depois da identificação (também vale 'autenticar: true' no item). Com 'app: true' a identificação já vale para tudo.",
+    "url": "https://api.exemplo.com/hubweb/entrada",
+    "url_doc": "Endereço que confere o código (http ou https). O app faz POST com os dados do aparelho mais 'codigo' (e 'sistema', se for para abrir um) e espera {\"ok\": true, \"nome\": \"Maria\", \"login\": \"maria.silva\"} ou {\"ok\": false, \"mensagem\": \"Crachá não cadastrado\"}. HTTP 2xx sem 'ok' vale como aceito; 4xx é recusa; erro 5xx ou sem rede segue 'semRede'. Sem 'url', vale 'codigos'; sem os dois, qualquer código identifica.",
+    "token": null,
+    "token_doc": "Token opcional (Authorization: Bearer; só viaja por https).",
+    "codigos": [
+      {
+        "codigo": "1001",
+        "codigo_doc": "Matrícula ou código do crachá.",
+        "nome": "Maria Silva",
+        "nome_doc": "Nome mostrado no hub. Sem ele, mostra o código."
+      }
+    ],
+    "codigos_doc": "Lista local de códigos aceitos (para conferir sem servidor). Só vale sem 'url'. Evite deixar crachás de verdade em um JSON público.",
+    "semRede": "negar",
+    "semRede_doc": "Servidor da 'url' fora do ar ou sem rede: 'negar' (padrão, ninguém entra) ou 'permitir' (aceita o código e usa o próprio código como nome).",
+    "sessaoMinutos": 480,
+    "sessaoMinutos_doc": "A identificação vale por este tempo, de 0 a 1440 minutos; depois o app sai e fecha os sistemas. 0 (padrão) = sem prazo.",
+    "inatividadeMinutos": 10,
+    "inatividadeMinutos_doc": "Sai sozinho depois de tanto tempo sem toque na tela, de 0 a 1440 minutos. 0 (padrão) = não sai por inatividade.",
+    "tentativasMaximas": 5,
+    "tentativasMaximas_doc": "Códigos recusados em seguida até bloquear a entrada (1 a 50; padrão 5). Só conta recusa do servidor ou da lista, não falta de rede.",
+    "bloqueioMinutos": 5,
+    "bloqueioMinutos_doc": "Por quanto tempo a entrada fica bloqueada depois das tentativas (1 a 1440; padrão 5). Gera o alerta 'autenticacao_bloqueada'.",
+    "mensagem": "Passe o crachá ou digite a matrícula.",
+    "mensagem_doc": "Texto da tela de entrada (padrão: 'Identifique-se para usar o aplicativo.')."
+  },
+  "autenticacao_doc": "OPCIONAL. Veja o README (seção 'Autenticação do colaborador').",
   "seguranca": {
     "_doc": "Regras de segurança. Cada parte é opcional e independente. Quando uma regra manda BLOQUEAR, o aparelho se comporta como 'desativado' (some a logo e todos os sistemas, com uma mensagem), mas a telemetria, os eventos, as notificações e a busca da lista continuam funcionando.",
     "redes": {
@@ -326,6 +361,10 @@
       "ordem_doc": "Ordem no hub dentro do grupo (menor primeiro); empate desempata pelo nome.",
       "grupo": "Trabalho",
       "grupo_doc": "Agrupa os cartões do hub sob um cabeçalho com este nome. Itens sem grupo vêm primeiro.",
+      "pagina": 1,
+      "pagina_doc": "OPCIONAL (padrão 0 = automática). Número da página do hub (1, 2, 3...) em que o cartão aparece, quando o hub tem páginas. Se algum item tiver 'pagina', as páginas seguem esses números e o item sem 'pagina' vai para a 1. Veja aparencia.itensPorPagina.",
+      "autenticar": false,
+      "autenticar_doc": "OPCIONAL (padrão false). true faz o sistema só abrir depois de o colaborador se identificar (matrícula ou crachá), pelo bloco 'autenticacao' da raiz. Sem o bloco, não faz nada.",
       "bloquearCaptura": true,
       "bloquearCaptura_doc": "OPCIONAL (padrão false). true impede captura de tela e gravação (e esconde a miniatura nos recentes) enquanto este sistema está aberto. Para o app todo, use seguranca.bloquearCapturaTela.",
       "permitirLimparCache": true,
@@ -475,6 +514,11 @@
       "flutuanteObrigatorio": false,
       "flutuanteInicial": true,
       "flutuanteInicial_doc": "Com flutuante opcional: true faz o botão já vir ligado na primeira vez que o item aparece na lista (padrão false). Depois manda a escolha do usuário; mudar o JSON não religa nem desliga o que ele escolheu."
+    },
+    {
+      "nome": "Câmera",
+      "pacote": "com.android.camera2",
+      "pacote_doc": "OPCIONAL. Nome do pacote de um APP INSTALADO NO APARELHO (ex.: com.android.chrome). O cartão aparece no hub e abre esse app no lugar de uma URL (não precisa de urlInicial). Ícone: o do próprio app, ou o 'icone' em base64. Vale 'horarios', 'pin', 'autenticar' e o bloqueio do aparelho. Se o app não estiver instalado, mostra um aviso. No kiosk com device owner o pacote é liberado para abrir. O app abre fora do HubWeb: o uso dele não entra na telemetria, só o evento 'app_aberto'."
     },
 
     {

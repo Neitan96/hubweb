@@ -78,6 +78,8 @@ class Aparencia(
     val toquesSecreto: Int = 7,
     /** Colunas do grid do hub (1 a 8); 0 = automático, conforme a largura da tela. */
     val colunas: Int = 0,
+    /** Quantos cartões por página do hub; 0 = tudo numa tela só. Com páginas, o usuário troca deslizando para os lados. */
+    val itensPorPagina: Int = 0,
 )
 
 /**
@@ -205,6 +207,8 @@ class Config(
     val notificacoes: NotificacoesConfig? = null,
     /** Bloco `seguranca` (rede permitida, cerca, aparelho adulterado, Configurações, captura de tela); null = a lista não define. */
     val seguranca: SegurancaConfig? = null,
+    /** Bloco `autenticacao`: o colaborador se identifica (matrícula/crachá) para usar o app ou certos sistemas; null = não exige. */
+    val autenticacao: AutenticacaoConfig? = null,
 )
 
 /**
@@ -237,6 +241,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
 
     var alertas by mutableStateOf<AlertasConfig?>(null); private set
     var notificacoes by mutableStateOf<NotificacoesConfig?>(null); private set
+    var autenticacao by mutableStateOf<AutenticacaoConfig?>(null); private set
     var seguranca by mutableStateOf<SegurancaConfig?>(null); private set
     var comandos: List<Comando> = emptyList(); private set
 
@@ -326,6 +331,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         desativadoLista = cfg.desativado
         alertas = cfg.alertas
         notificacoes = cfg.notificacoes
+        autenticacao = cfg.autenticacao
         seguranca = cfg.seguranca
         cfg.seguranca?.configuracoes.let { c ->
             prefs.senhaMaxTentativas = c?.tentativasMaximas ?: 5
@@ -667,7 +673,9 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val nome = o.str("nome")?.trim().orEmpty()
-                val url = o.str("urlInicial")?.trim().orEmpty()
+                // "pacote": abre um app instalado no aparelho (sem URL). A urlInicial interna é só um marcador.
+                val pacote = o.str("pacote")?.trim()?.takeIf { PACOTE.matches(it) }
+                val url = if (pacote != null) "pacote://$pacote" else o.str("urlInicial")?.trim().orEmpty()
                 if (nome.isEmpty() || url.isEmpty()) continue
                 val host = Uri.parse(url).host ?: continue
                 val orient = when (o.str("orientacao")?.trim()?.lowercase()) {
@@ -680,7 +688,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 out += AppItem(
                     nome = nome,
                     urlInicial = url,
-                    urlPermitida = o.globs("urlPermitida").ifEmpty { listOf("$host/*") },
+                    urlPermitida = if (pacote != null) emptyList() else o.globs("urlPermitida").ifEmpty { listOf("$host/*") },
                     icone = o.str("icone")?.takeIf { it.isNotBlank() },
                     permitirCopiarColar = o.bool("permitirCopiarColar", false),
                     permitirHttp = o.bool("permitirHttp", false),
@@ -711,8 +719,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                         "", "nenhum", "none" -> ""
                         else -> "enter"
                     },
-                    hub = if (legado) false else o.bool("hub", true),
-                    flutuante = if (legado) true else o.bool("flutuante", false),
+                    hub = if (pacote != null) true else if (legado) false else o.bool("hub", true),
+                    flutuante = if (pacote != null) false else if (legado) true else o.bool("flutuante", false),
                     obrigatorio = o.bool("flutuanteObrigatorio", o.bool("obrigatorio", false)),
                     recarregarAoMudar = o.bool("recarregarAoMudar", true),
                     // O "motor" do app vale mais que o "motorPadrao" da raiz.
@@ -730,10 +738,16 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     pinValidadeMin = o.optInt("pinValidadeMinutos", 0).coerceIn(0, 1440),
                     permitirLimparCache = o.bool("permitirLimparCache", false),
                     bloquearCaptura = o.bool("bloquearCaptura", false),
+                    pagina = o.optInt("pagina", 0).coerceIn(0, 50),
+                    pacote = pacote,
+                    autenticar = o.bool("autenticar", false),
                 )
             }
             return out.distinctBy { it.id }
         }
+
+        /** Nome de pacote Android: partes separadas por ponto (ex.: com.android.chrome). */
+        private val PACOTE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
 
         private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub")
 
@@ -972,6 +986,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     ocultarAvisoLista = a.bool("ocultarAvisoLista", false),
                     toquesSecreto = a.optInt("toquesSecreto", 7).coerceIn(3, 20),
                     colunas = a.optInt("colunas", 0).let { if (it <= 0) 0 else it.coerceIn(1, 8) },
+                    itensPorPagina = a.optInt("itensPorPagina", 0).let { if (it <= 0) 0 else it.coerceIn(1, 200) },
                 )
             }
             // "dicas": {"url": "https://...", "token": "..."}: endpoint (GET) com as configurações e a lista de dicas.
@@ -1040,7 +1055,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             }
             return Config(items, fundo, hash, kiosk, rodape, telemetria, eventos, calculadora, aparencia, dicas, atualizacao, timeoutInatividade, sistemasAbertos, novaUrl, novoToken,
                 root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar, desativado, mensagemDesativado, remover, semLista, nomeDispositivo, alertas, comandos, removerSerial, notificacoes,
-                SegurancaConfig.parse(root?.optJSONObject("seguranca")))
+                SegurancaConfig.parse(root?.optJSONObject("seguranca")), AutenticacaoConfig.parse(root?.optJSONObject("autenticacao")))
         }
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k)

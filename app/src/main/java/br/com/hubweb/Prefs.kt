@@ -215,6 +215,36 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("relogioDiferenca", 0)
         set(v) = sp.edit().putLong("relogioDiferenca", v).apply()
 
+    /** Quando (relógio do aparelho, ms) o app sincronizou a hora com o servidor pela última vez; 0 = nunca. */
+    var relogioSincEm: Long
+        get() = sp.getLong("relogioSincEm", 0)
+        set(v) = sp.edit().putLong("relogioSincEm", v).apply()
+
+    /** Última busca da lista com o app fechado (WorkManager): quando (ms) e o resultado ("atualizada" ou "falhou: ..."). */
+    var segundoPlanoEm: Long
+        get() = sp.getLong("segundoPlanoEm", 0)
+        set(v) = sp.edit().putLong("segundoPlanoEm", v).apply()
+    var segundoPlanoResultado: String
+        get() = sp.getString("segundoPlanoResultado", "") ?: ""
+        set(v) = sp.edit().putString("segundoPlanoResultado", v).apply()
+
+    /** Códigos recusados em seguida na identificação (`autenticacao`) e até quando ela está bloqueada (hora do servidor, ms). */
+    var authFalhas: Int
+        get() = sp.getInt("authFalhas", 0)
+        set(v) = sp.edit().putInt("authFalhas", v).apply()
+    var authBloqueadoAte: Long
+        get() = sp.getLong("authBloqueadoAte", 0)
+        set(v) = sp.edit().putLong("authBloqueadoAte", v).apply()
+
+    /** Último comando remoto executado (JSON: id, tipo, em, resultado); vazio = nenhum. */
+    var comandoUltimo: String
+        get() = sp.getString("comandoUltimo", "") ?: ""
+        set(v) = sp.edit().putString("comandoUltimo", v).apply()
+
+    /** Senhas erradas seguidas nas Configurações e até quando elas estão bloqueadas (hora do servidor, ms; 0 = livre). */
+    val senhaErros: Int get() = sp.getInt("failCount", 0)
+    val senhaBloqueadaAte: Long get() = sp.getLong("lockUntil", 0)
+
     /** Escolhas das Configurações para quando não dá para conferir a rede ou a localização: bloquear os sistemas? (padrão: não) */
     var redeIlegivelBloqueia: Boolean
         get() = sp.getBoolean("redeIlegivelBloqueia", false)
@@ -236,23 +266,6 @@ class Prefs(ctx: Context) {
     var exigirSenha: Boolean
         get() = sp.getBoolean("exigirSenha", false)
         set(v) = sp.edit().putBoolean("exigirSenha", v).apply()
-
-    /** Notificações (pop-up e alerta) configuradas nas Configurações do app; o bloco `notificacoes` da lista tem prioridade. */
-    var notifUrl: String
-        get() = sp.getString("notifUrl", "") ?: ""
-        set(v) = sp.edit().putString("notifUrl", v.trim()).apply()
-
-    var notifToken: String
-        get() = sp.getString("notifToken", "") ?: ""
-        set(v) = sp.edit().putString("notifToken", v.trim()).apply()
-
-    var notifFrequencia: Int
-        get() = sp.getInt("notifFrequencia", 60)
-        set(v) = sp.edit().putInt("notifFrequencia", v.coerceIn(NotificacoesConfig.MINIMO_SEGUNDOS, 86_400)).apply()
-
-    var notifAtivo: Boolean
-        get() = sp.getBoolean("notifAtivo", true)
-        set(v) = sp.edit().putBoolean("notifAtivo", v).apply()
 
     /** Ids das notificações já encerradas (as mais novas por último; guarda as 200 últimas), para não repetir o pop-up. */
     var notifVistos: List<String>

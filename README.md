@@ -95,6 +95,9 @@ Campos de cada item de `apps`:
 | `motor` | não | `motorPadrao` da raiz (senão `"webview"`) | **Protótipo.** O `motorPadrao` (campo `"motorPadrao": "gecko"` na raiz do JSON) vale para todos os apps; o `motor` do app vence. `"gecko"` abre o sistema no Firefox embutido (GeckoView), para aparelhos cujo WebView do sistema é antigo demais. `"auto"` escolhe sozinho, aparelho por aparelho: usa o Gecko só quando a versão principal do WebView é menor que `webviewMinimo` (campo na raiz do JSON, padrão `80`) e o WebView normal no resto; se a versão não puder ser lida, fica no WebView. A versão do WebView de cada aparelho vai na telemetria em `dispositivo.webview`. O Gecko vai em todas as builds (APK ~50 MB maior; só arm64: em outros aparelhos, ou numa build `gradlew assembleRelease -PsemGecko`, o item abre no WebView normal). No Gecko funcionam: barra configurável, detecção de usuário (menos o tipo `cookie`), leitor físico do coletor, upload, download (vai para Downloads), câmera (`permitirCamera`) e janelas `alert`/`confirm`/`prompt`; ainda faltam o botão do leitor por câmera (`leitorCamera`) e o login por crachá |
 | `barra.posicao` | não | `"topo"` | Onde fica a barra do sistema (launcher, voltar, atualizar, início): `"topo"` ou `"baixo"`. Igual no WebView e no Gecko (junto de `barra.visivel`, `barra.voltar`, `barra.atualizar`, `barra.inicio`) |
 | `recarregarAoMudar` | não | `true` | Se a `urlInicial` tem variáveis (`{usuario}`, `{ssid}`, `{nome}`, `{versaoLista}`...), volta à `urlInicial` quando o valor de alguma delas muda. Variáveis que mudam o tempo todo (`bateria`, `carregando`, `sinalDbm`, `ramLivreMb`, `armazenamentoLivreMb`, `hora`, `data`, `lat`, `lon`, `sistemaAnterior`) são ignoradas na comparação. Verifica a cada 15 s. `false` desliga |
+| `pagina` | não | `0` (automática) | Número da página do hub (1, 2, 3...) em que o cartão aparece, quando o hub tem páginas. Se algum item tiver `pagina`, as páginas seguem esses números (item sem `pagina` vai para a 1). Veja `aparencia.itensPorPagina` |
+| `pacote` | não | | Nome do pacote de um **app instalado no aparelho** (ex.: `com.android.chrome`). O cartão aparece no hub e abre esse app no lugar de uma URL (o item não precisa de `urlInicial`). O ícone é o do próprio app, ou o `icone` em base64. Valem `horarios`, `pin`, `autenticar` e o bloqueio do aparelho. Sempre é cartão do hub (nunca flutuante). Se o app não estiver instalado, mostra um aviso. No kiosk com device owner, o pacote é liberado para abrir. O app abre **fora do HubWeb**: o uso dele não entra na telemetria, só o evento `app_aberto` (com `dados.pacote`) |
+| `autenticar` | não | `false` | `true` faz o sistema só abrir depois de o colaborador se identificar (veja "Autenticação do colaborador"). Também vale listar o nome em `autenticacao.sistemas` |
 
 ## Configurações do app
 - URL do JSON e token (Bearer, enviado só por HTTPS)
@@ -194,6 +197,28 @@ $h = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetByt
 ## PIN por sistema
 Em um item de `apps`: `"pinSha256": "<sha256 hex>"` (ou `"pin": "1234"`, que o app guarda só como hash) faz o app pedir o PIN antes de abrir o sistema, pelo hub, pelo botão flutuante ou por `abrirAoEntrar`. `pinValidadeMinutos` (padrão `0`) diz por quanto tempo um PIN digitado vale; o timeout de inatividade cancela os PINs liberados. 5 erros bloqueiam os PINs por 5 minutos. Para aparelho compartilhado, combine com `timeoutInatividadeMinutos`.
 
+## Autenticação do colaborador
+Bloco `autenticacao` da raiz. O colaborador **se identifica** (digita a matrícula, lê o crachá pela câmera ou com o leitor do coletor, que digita o código e manda Enter) para usar o app inteiro ou só certos sistemas. O exemplo documentado está em `exemplo-apps.json`.
+
+```json
+"autenticacao": {
+  "app": true,
+  "sistemas": ["ERP"],
+  "url": "https://api.exemplo.com/hubweb/entrada",
+  "semRede": "negar",
+  "sessaoMinutos": 480,
+  "inatividadeMinutos": 10
+}
+```
+
+- **O que exige a identificação:** `app: true` (a tela de entrada fica no lugar do hub; os botões flutuantes e a calculadora ficam escondidos até entrar), a lista `sistemas` (por nome) ou `autenticar: true` no item. As Configurações continuam com a senha de administração (e a engrenagem ou os toques no logo funcionam na tela de entrada).
+- **Como o código é conferido:** com `url`, o app faz **POST** com os dados do aparelho (o mesmo corpo da lista) mais `codigo` (e `sistema`, ao abrir um sistema). A resposta é `{"ok": true, "nome": "Maria Silva", "login": "maria.silva"}` ou `{"ok": false, "mensagem": "Crachá não cadastrado"}`; HTTP 2xx sem `ok` vale como aceito, `4xx` é recusa e `5xx` ou falta de rede seguem `semRede` (`negar`, o padrão, ou `permitir`, que aceita o código). Sem `url`, vale a lista local `codigos` (`[{codigo, nome}]`); sem os dois, qualquer código identifica (só registra quem é).
+- **Tentativas:** `tentativasMaximas` (padrão 5) códigos recusados seguidos bloqueiam a entrada por `bloqueioMinutos` (padrão 5), com o alerta `autenticacao_bloqueada`. Falta de rede não conta como tentativa.
+- **Sessão:** `sessaoMinutos` (0 = sem prazo) e `inatividadeMinutos` (0 = não sai) encerram a identificação e fecham os sistemas. O botão **Sair** no cabeçalho do hub também. A identificação fica só na memória: ao fechar o app, ninguém continua identificado.
+- **Onde aparece:** o nome vai no cabeçalho do hub; a telemetria leva `colaborador` (`codigo`, `nome`, `login`, `desde`, ou `null`) e o bloco `autenticacao` (estado); **todo evento** leva `colaborador`; as variáveis `{colaborador}` e `{cracha}` valem na `urlInicial` e no rodapé.
+- **Eventos:** `entrada` (colaborador identificado; `usuario` = login ou código, `dados` com `codigo`, `nome`, `login`), `saida` (`dados.motivo` = `manual`, `sessao` ou `inatividade`) e `entrada_recusada` (`dados.codigo` e `motivo` = `recusado` ou `sem_servidor`).
+- Sem o bloco, nada muda. Cuidado: códigos de crachá em `codigos` ficam legíveis no JSON; para muitos colaboradores use `url`.
+
 ## Liberação da atualização em etapas
 ```json
 "atualizacao": { "app": { "rollout": { "percentual": 25, "apartirDe": "2026-12-05 08:00", "somente": ["COLETOR-07"] } } }
@@ -237,7 +262,7 @@ Bloco `seguranca` da lista (todas as partes são opcionais e independentes; o ex
 **Hora do servidor**: as programações usam a hora do **servidor**, não a do aparelho (horários dos sistemas, `desativarSemListaHoras`, janelas dos alertas e pop-ups, `rollout.apartirDe`, bloqueio por senhas erradas). O app aprende a diferença pelo cabeçalho `Date` de cada resposta do servidor (lista e notificações) e a soma ao relógio do aparelho: servidor 10 min à frente = o app considera 10 min à frente. Dentro de uma execução a hora segue o relógio interno que o usuário não consegue mexer, então mudar a data do aparelho depois de sincronizar não adianta. O servidor precisa mandar o cabeçalho `Date` (todo servidor web manda). O evento `relogio_desajustado` sai quando a diferença passa de `seguranca.relogio.alertarDesvioMinutos` (padrão 5; 0 = sem alerta).
 
 ## Notificações (pop-up e alerta)
-O servidor pode mandar mensagens para o aparelho. Nas **Configurações** do app há a seção **Notificações** (URL, token e de quantos em quantos segundos consultar, mínimo 15), ou o bloco `notificacoes` da lista (`url`, `token`, `frequenciaSegundos`, `ativo`; o da lista vale mais e trava os campos das Configurações). Com o app aberto, o app faz **POST** na URL a cada N segundos, com o mesmo corpo da busca da lista (`{"dispositivo": {nome, id, serial, modelo, ...}}`, mais `ultimaNotificacao` com o id do último pop-up encerrado) e o token em `Authorization: Bearer` (só em https). A resposta decide o que aparece:
+O servidor pode mandar mensagens para o aparelho. Elas são definidas **só pela lista**, no bloco `notificacoes` (`url`, `token`, `frequenciaSegundos` de 15 a 86400, `ativo`); nas Configurações do app a seção **Notificações** só mostra o estado, sem campos para editar. Sem o bloco (ou sem `url`), o app não consulta. Com o app aberto, o app faz **POST** na URL a cada N segundos, com o mesmo corpo da busca da lista (`{"dispositivo": {nome, id, serial, modelo, ...}}`, mais `ultimaNotificacao` com o id do último pop-up encerrado) e o token em `Authorization: Bearer` (só em https). A resposta decide o que aparece:
 
 - vazia, `204` ou `{}`: nada;
 - um pop-up ou alerta: `{"titulo": "...", "mensagem": "..."}` (com `"tipo": "alerta"` para alerta; o padrão é pop-up);
@@ -288,7 +313,8 @@ O servidor pode mandar mensagens para o aparelho. Nas **Configurações** do app
 | `campoTexto` | sem campo | `{rotulo, obrigatorio, dica, multilinha}`: a pessoa digita um texto antes de clicar; ele vai no retorno (`texto`) |
 | `url` | | Endpoint que recebe o **retorno de cada clique** (veja abaixo). Sem ele (nem `enviarPara` no botão) nada é enviado |
 | `enviarAoFechar` | `true` | Avisa a `url` também quando o pop-up fecha sem botão (X, toque fora, Voltar ou tempo): `acao` = `fechado` ou `tempo` |
-| `registrarEvento` | `false` | Registra o clique também no endpoint de `eventos` da lista (evento `notificacao`) e no histórico do aparelho |
+| `registrarEvento` | `false` | Registra no endpoint de `eventos` da lista (evento `notificacao`) quando o pop-up **aparece** (`acao` = `exibido`) e quando é encerrado (`botao`, `fechado` ou `tempo`), além do histórico do aparelho |
+| `audio` | | Toca um áudio junto com o pop-up (veja "Áudio" abaixo) |
 | `inicio`, `fim` | sempre | Data/hora local (`2026-12-01` ou `2026-12-01 14:00`) em que o pop-up vale |
 | `botoes` | um botão "OK" | Veja abaixo |
 
@@ -302,6 +328,7 @@ O servidor pode mandar mensagens para o aparelho. Nas **Configurações** do app
 | `enviar` | `true` | Manda o retorno deste clique. `false` = esse botão só fecha, sem enviar nada |
 | `enviarPara` | `url` do pop-up | Endpoint só deste botão (troca o `url` do pop-up) |
 | `exigirTexto` | `true` se o `campoTexto` é obrigatório e o botão envia | `true`: o botão só vale com o campo preenchido |
+| `confirma` | `false` | Este botão é a **confirmação de visto**: o retorno leva `visto: true` e `vistoEm` (data e hora UTC em que a pessoa confirmou) |
 
 **Retorno do clique:** POST `{"tipo": "notificacao", "payload": {id, tipo, titulo, acao, botao: {indice, texto}, texto, timestamp, dispositivo}}` (`acao` = `botao`, `fechado` ou `tempo`). Sem rede, o retorno entra na mesma fila dos eventos e sai depois. O token das notificações só vai se o endpoint for do mesmo servidor da consulta.
 
@@ -318,6 +345,24 @@ O servidor pode mandar mensagens para o aparelho. Nas **Configurações** do app
 | `posicao` | `topo` | `topo` ou `baixo` |
 | `modo` | `sobrepor` | `sobrepor`: a faixa fica por cima do app. `reduzir`: a tela do app diminui (para cima ou para baixo) e a faixa não cobre nada |
 | `fechavel` | `true` | `false` tira o X: o alerta só some pelo tempo (ou `fim`) |
+| `audio` | | Toca um áudio junto com o alerta (veja "Áudio" abaixo) |
+| `registrarEvento` | `false` | Registra no endpoint de `eventos` (evento `notificacao`, `tipo` = `alerta`) cada vez que o alerta aparece (`acao` = `exibido`) e quando sai (`fechado` pelo usuário, `tempo` ao acabar a duração ou `fim` ao passar do `fim`). Com `intervaloSegundos`, gera um evento por exibição |
+
+**Áudio** (música, aviso falado, sirene): `"audio"` em um pop-up ou alerta, ou uma notificação própria de `"tipo": "audio"`.
+
+```json
+{ "tipo": "audio", "titulo": "Aviso da gerência", "audio": { "url": "https://exemplo.com/avisos/gerencia.mp3", "volume": 80, "repetir": false }, "confirmarVisto": true }
+```
+
+| Campo | Padrão | Efeito |
+|---|---|---|
+| `audio` | | URL (http ou https) do arquivo, ou um objeto `{url, volume, repetir}`. O áudio toca **pela rede, em fluxo** (não fica guardado no aparelho). Se a URL for do mesmo servidor das notificações e https, o token vai junto (`Authorization: Bearer`) |
+| `audio.volume` | `100` | 0 a 100, em relação ao volume de notificação do aparelho |
+| `audio.repetir` | `1` vez | Um número (vezes, até 20) ou `true` (repete até o pop-up ou alerta fechar) |
+| `tipo` | | `"audio"`: uma notificação só de áudio. Com `confirmarVisto: true` vira um pop-up que **só fecha no botão "Visto"** (a mensagem padrão é "Mensagem de áudio"); sem, vira um alerta em faixa que toca e some pelo tempo |
+| `confirmarVisto` | `false` | Só no `tipo` `audio`. O botão "Visto" tem `confirma: true`: o retorno do clique leva `visto` e `vistoEm`. Para outro texto de botão, use `botoes` com `"confirma": true` |
+
+O áudio para quando o pop-up ou alerta fecha, ou quando o app sai da tela. Se não der para tocar (URL fora do ar, formato que o Android não lê), a falha entra no histórico do aparelho. O áudio toca com o app aberto (a consulta das notificações só acontece com o app em primeiro plano).
 
 O servidor manda sempre o **conjunto de alertas valendo agora**: um alerta que deixa de vir na resposta sai da tela e da agenda. Os últimos alertas ficam guardados e continuam valendo sem rede. Cada exibição fica no Diagnóstico ("alerta exibido", "pop-up exibido"). Notificações só aparecem e são consultadas com o app aberto em primeiro plano.
 
@@ -419,6 +464,7 @@ A `urlInicial` (no hub e no botão flutuante) aceita variáveis que o app troca 
 | `{usuario}` | Login atual detectado **neste** sistema (com várias detecções, o mais recente) |
 | `{usuario:Nome do sistema}` | Login atual de **outro** sistema, pelo `nome` dele em `apps` |
 | `{usuarioDesde}` / `{usuarioDesde:Nome do sistema}` | Quando esse login foi detectado (UTC, ISO 8601) |
+| `{colaborador}` / `{cracha}` | Nome e código (matrícula ou crachá) do colaborador identificado no app (bloco `autenticacao`); vazios se ninguém se identificou |
 | `{fabricante}` | Fabricante do aparelho |
 | `{bateria}` / `{carregando}` | Nível (0 a 100) / `true` ou `false` |
 | `{ssid}` | Nome da rede Wi-Fi (precisa da permissão de localização) |
@@ -747,6 +793,16 @@ Campos do `payload` (os nomes abaixo são relativos a ele):
 | `app.abertoHaSegundos` / `.ultimoToqueHaSegundos` | número | Há quanto tempo o app está rodando; há quanto tempo não recebe toque nem tecla |
 | `lista` | objeto | `aplicadaEm` (UTC da última lista aplicada, `null` se nunca), `erro` (da última busca, ou `null`), `versao` (a chave `versao` do JSON, se houver) e `sistemas` (quantidade) |
 | `dicas` | objeto | `aplicadaEm` e `erro`, como na lista |
+| `politicas` | objeto | Segurança em vigor: `bloqueio` (motivo: `desativado`, `versao`, `seguranca`, `semLista` ou `null`), `mensagem` (a mensagem mostrada no bloqueio), `rede` e `cerca` (texto do estado), `adulterado[]` (sinais encontrados), `desvioRelogioSegundos`, `versaoMinimaAtendida`, `capturaBloqueada` (captura de tela proibida agora), `redeAtual` (`tipo` = `wifi`, `movel`, `ethernet`, `nenhuma` ou `outra`; no Wi-Fi, `ssid` e `bssid`, `null` sem a permissão de localização) e `redesPermitidas` (quantidade na lista, ou `null`) |
+| `relogio` | objeto | Hora do servidor: `sincronizadoNestaExecucao`, `ultimaSincronizacaoEm` (UTC, `null` se nunca) e `desvioSegundos` (servidor menos aparelho) |
+| `configuracoes` | objeto | Proteção das Configurações: `senhaDefinida`, `tentativasErradas` (seguidas), `tentativasMaximas`, `bloqueada` e `bloqueadaAte` (UTC, `null` se livre) |
+| `atualizacao` | objeto | Regras em vigor: `lista`, `dicas` e `app`, cada uma com `ativo`, `somenteConfiguracoes` e `intervaloMinimoSegundos`; a `lista` também `botaoNoHub` (efetivo) e `segundoPlanoHoras`; o `app` também `versaoMinima`, `versaoMaxima`, `rolloutPercentual`, `noRollout` (este aparelho já entra na etapa) e `urgente` (abaixo da versão mínima) |
+| `segundoPlano` | objeto | Busca da lista com o app fechado: `horas` (efetivo; 0 = desligada), `ultimaEm` (UTC, `null` se nunca rodou) e `resultado` (`atualizada` ou `falhou: ...`) |
+| `notificacoes` | objeto | `estado` (`ligadas`, `desligadas` ou `sem_bloco`), `frequenciaSegundos`, `ultimaConsultaEm` (UTC da última consulta que deu certo), `erro` (da última consulta, ou `null`), `alertasAtivos`, `popupNaTela` (`id` ou `null`), `popupsNaFila` e `ultimoPopup` (`id` do último encerrado) |
+| `colaborador` | objeto ou `null` | Colaborador identificado (`codigo`, `nome`, `login`, `desde`); `null` se ninguém |
+| `autenticacao` | objeto | `ativa`, `app`, `sistemas[]`, `identificado`, `tentativasErradas` e `bloqueadaAte` (UTC, `null` se livre) |
+| `comandos` | objeto | `pendentes` (da lista, ainda não executados neste aparelho) e `ultimo` (`id`, `tipo`, `em` e `resultado` do último executado, ou `null`) |
+| `permissoes` | objeto | `localizacao`, `localizacaoLigada`, `camera`, `armazenamento` (`null` no Android 10 ou mais) e `ignoraOtimizacaoBateria`: explicam por que a rede não é lida, a cerca não confere ou o segundo plano é interrompido |
 | `uso` | objeto | Uso desde o último envio bem-sucedido (se um envio falha, o uso vai junto no seguinte): `periodoSegundos` e `sistemas[]` com `sistema`, `segundos` (tempo na tela, com o app em primeiro plano) e `aberturas` |
 | `localizacao` | objeto ou `null` | `null` se a lista desligou a localização (`telemetria.localizacao: false`) |
 | `localizacao.status` | texto | `ok`, `sem_permissao` (o usuário negou) ou `sem_fix` (ainda sem posição). Só com `ok` vêm os campos abaixo |
@@ -874,6 +930,8 @@ Logout (`usuario` é quem saiu):
 | `usuario` | O login |
 | `fonte` | Tipo da detecção que gerou o evento. No logout de um crachá desligado pelo timeout de inatividade, vale `timeout` |
 | `usuarioAnterior` | Só na `troca`; senão `null` |
+| `colaborador` | O colaborador identificado agora (`codigo`, `nome`, `login`, `desde`), ou `null` (bloco `autenticacao`) |
+| `dados` | Só em alguns eventos (`entrada`, `saida`, `entrada_recusada`, `app_aberto`): informações extras do evento |
 
 **Quando cada evento sai:** `login` na primeira vez que a detecção vê um login; `troca` quando o login muda; `logout` quando a detecção deixa de ver o usuário (nos tipos de consulta, depois de duas leituras vazias seguidas) ou quando o timeout desliga um crachá. O `formulario` não detecta logout por si só.
 
@@ -904,7 +962,8 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
   "ocultarUltimaAtualizacao": false,
   "ocultarAvisoLista": false,
   "toquesSecreto": 7,
-  "colunas": 0
+  "colunas": 0,
+  "itensPorPagina": 0
 }
 ```
 
@@ -919,6 +978,7 @@ Uma resposta `2xx` (por exemplo `{"ok": true}`) é o que o app espera. O servido
 | `ocultarAvisoLista` | `false` | Esconde o aviso de que a lista não pôde ser obtida ("Sem acesso à lista — usando cache de ...", "Falha ao carregar a lista: ..."). O app segue usando o cache; o erro continua nas Configurações e na telemetria |
 | `toquesSecreto` | `7` | Quantos toques rápidos (cada um a menos de 1,5 s do anterior; de 3 a 20) no título ou na logo abrem as configurações |
 | `colunas` | `0` | Colunas do grid do hub (1 a 8). `0` ou ausente = automático, conforme a largura da tela |
+| `itensPorPagina` | `0` | Divide o hub em **páginas**: quantos cartões por página (1 a 200), na ordem de grupo, `ordem` e nome. O usuário troca de página **deslizando para os lados**, e bolinhas embaixo mostram a atual. `0` ou ausente = tudo numa tela só. Se algum item tem `pagina`, vale ela e este número é ignorado |
 
 **Segredo para entrar nas configurações:** com a engrenagem oculta, toque **7 vezes seguidas** no título (ou na logo) do cabeçalho. Funciona também com a engrenagem visível. Ele só abre o mesmo acesso da engrenagem: **se a lista tem senha de administração, ela continua sendo pedida**. O segredo esconde o caminho, não protege nada sozinho; a proteção é a senha.
 

@@ -138,6 +138,12 @@ data class AppItem(
     val permitirLimparCache: Boolean = false,
     /** Impede captura de tela e gravação enquanto este sistema está aberto (FLAG_SECURE). */
     val bloquearCaptura: Boolean = false,
+    /** Página do hub (1, 2, 3...) em que o cartão aparece; 0 = automático. Só vale com páginas ligadas (veja `aparencia.itensPorPagina`). */
+    val pagina: Int = 0,
+    /** Nome do pacote de um app instalado no aparelho (ex.: com.android.chrome): o cartão abre esse app em vez de uma URL. */
+    val pacote: String? = null,
+    /** Só abre depois de o colaborador se identificar (bloco `autenticacao` da lista). */
+    val autenticar: Boolean = false,
 ) {
     val id: String get() = "$nome|$urlInicial"
 

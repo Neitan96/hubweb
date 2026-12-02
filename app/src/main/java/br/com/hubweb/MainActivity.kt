@@ -58,7 +58,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var notif: Notificacoes
     private lateinit var guarda: Guarda
     private lateinit var tips: TipsRepo
+    private lateinit var auth: Autenticacao
+    /** Sistema que espera a identificação do colaborador (item, abrirEm, é popup). */
+    private var entradaPendente by mutableStateOf<Triple<AppItem, String?, Boolean>?>(null)
     private lateinit var updater: AppUpdater
+    /** FLAG_SECURE ligado agora (para a telemetria). */
+    private var capturaBloqueada = false
     private var adiadoVersao by mutableStateOf("") // versão cujo aviso o usuário adiou ("Depois")
     private var autoVersao = "" // versão já tentada sozinha (device owner) nesta execução
 
@@ -209,6 +214,8 @@ class MainActivity : ComponentActivity() {
         telemetry.tracker = tracker
         notif = Notificacoes(this, prefs, repo, telemetry, ::abrirSistemaDaNotificacao)
         guarda = Guarda(this, prefs, repo)
+        auth = Autenticacao(this, prefs, repo, telemetry)
+        telemetry.colaborador = { auth.json() }
         AppLog.telemetry = telemetry
         AppLog.repo = repo
         AppLog.arquivo = java.io.File(filesDir, "historico.log")
@@ -241,7 +248,54 @@ class MainActivity : ComponentActivity() {
                     put("adulterado", org.json.JSONArray(guarda.achados))
                     put("desvioRelogioSegundos", Relogio.desvioMs / 1000)
                     put("versaoMinimaAtendida", !repo.versaoAbaixoDoMinimo)
+                    put("mensagem", repo.mensagemBloqueio.ifEmpty { null } ?: nulo)
+                    put("capturaBloqueada", capturaBloqueada)
+                    put("redeAtual", redeAtualJson())
+                    put("redesPermitidas", repo.seguranca?.redes?.permitidas?.size ?: nulo)
                 })
+                // Hora do servidor: quando foi a última sincronização e a diferença para o relógio do aparelho.
+                put("relogio", org.json.JSONObject().apply {
+                    put("sincronizadoNestaExecucao", Relogio.sincronizado)
+                    put("ultimaSincronizacaoEm", iso(Relogio.sincronizadoEm))
+                    put("desvioSegundos", Relogio.desvioMs / 1000)
+                })
+                // Proteção das Configurações: senhas erradas seguidas e bloqueio em vigor.
+                put("configuracoes", org.json.JSONObject().apply {
+                    val ate = prefs.senhaBloqueadaAte
+                    put("senhaDefinida", prefs.hasPassword)
+                    put("tentativasErradas", prefs.senhaErros)
+                    put("tentativasMaximas", prefs.senhaMaxTentativas)
+                    put("bloqueada", ate > Relogio.agora())
+                    put("bloqueadaAte", if (ate > Relogio.agora()) iso(ate) else nulo)
+                })
+                // Regras de atualização em vigor (o que a lista mandou) e a situação deste aparelho.
+                put("atualizacao", org.json.JSONObject().apply {
+                    val at = repo.atualizacao
+                    fun regra(r: RegraAtualizacao) = org.json.JSONObject()
+                        .put("ativo", r.ativo).put("somenteConfiguracoes", r.somenteConfiguracoes)
+                        .put("intervaloMinimoSegundos", r.intervaloSegundos)
+                    put("lista", regra(at.lista).put("botaoNoHub", at.lista.botaoNoHub ?: !at.lista.somenteConfiguracoes)
+                        .put("segundoPlanoHoras", at.lista.segundoPlanoEfetivo))
+                    put("dicas", regra(at.dicas))
+                    put("app", regra(at.app)
+                        .put("versaoMinima", at.app.versaoMinima ?: nulo).put("versaoMaxima", at.app.versaoMaxima ?: nulo)
+                        .put("rolloutPercentual", at.app.rollout?.percentual ?: nulo)
+                        .put("noRollout", updater.liberado).put("urgente", updater.urgente))
+                })
+                // Busca da lista com o app fechado (WorkManager): a última vez e o resultado.
+                put("segundoPlano", org.json.JSONObject().apply {
+                    put("horas", repo.atualizacao.lista.segundoPlanoEfetivo)
+                    put("ultimaEm", iso(prefs.segundoPlanoEm))
+                    put("resultado", prefs.segundoPlanoResultado.ifEmpty { null } ?: nulo)
+                })
+                put("notificacoes", notif.estadoJson())
+                put("autenticacao", auth.estadoJson())
+                put("comandos", org.json.JSONObject().apply {
+                    val feitos = prefs.comandosFeitos.lines().filter { it.isNotBlank() }
+                    put("pendentes", repo.comandos.count { it.id !in feitos && comandoEhMeu(it) })
+                    put("ultimo", runCatching { org.json.JSONObject(prefs.comandoUltimo) }.getOrNull() ?: nulo)
+                })
+                put("permissoes", permissoesJson())
                 put("dicas", org.json.JSONObject().apply {
                     put("aplicadaEm", iso(tips.lastUpdate))
                     put("erro", tips.error ?: nulo)
@@ -314,7 +368,19 @@ class MainActivity : ComponentActivity() {
                     ),
                 ) {
                     when (screen) {
-                        Screen.LAUNCHER -> LauncherScreen(
+                        // Com `autenticacao.app`, a tela de entrada fica no lugar do hub até o colaborador se identificar.
+                        Screen.LAUNCHER -> if (auth.exigeApp()) EntradaScreen(
+                            repo = repo, auth = auth,
+                            onScan = { startScan { code -> entrarComCodigo(code) } },
+                            onEntrar = ::entrarComCodigo,
+                            verify = prefs::verifyPassword,
+                            hasPassword = { prefs.hasPassword },
+                            onSettings = {
+                                if (prefs.exigirSenha && !prefs.hasPassword) {
+                                    android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
+                                } else screen = Screen.SETTINGS
+                            },
+                        ) else LauncherScreen(
                             repo = repo,
                             tips = tips,
                             verify = prefs::verifyPassword,
@@ -329,6 +395,8 @@ class MainActivity : ComponentActivity() {
                                     android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
                                 } else screen = Screen.SETTINGS
                             },
+                            colaborador = auth.colaborador?.nome,
+                            onSair = if (auth.colaborador != null) ({ auth.sair("manual"); fecharSistemas(); pinOkEm.clear() }) else null,
                         )
                         Screen.BROWSER -> current?.let { e ->
                             BrowserScreen(
@@ -376,7 +444,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     // Botão flutuante da calculadora (escolha do usuário, sem senha); fica sobre o launcher e os sistemas.
-                    if (calcShown() && screen != Screen.SETTINGS) {
+                    if (calcShown() && screen != Screen.SETTINGS && !auth.exigeApp()) {
                         CalculatorFab(
                             prefs = prefs,
                             onHide = { changeCalc(false) },
@@ -387,7 +455,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     // URLs da lista como botões flutuantes: "obrigatorio" fica sempre ligado; as demais, por escolha do usuário.
-                    if (screen != Screen.SETTINGS) {
+                    if (screen != Screen.SETTINGS && !auth.exigeApp()) {
                         repo.floating.filter { it.obrigatorio || it.id in fabsOn }.forEachIndexed { i, item ->
                             key(item.id) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
                         }
@@ -397,6 +465,15 @@ class MainActivity : ComponentActivity() {
                             gi, gi.startUrl(this@MainActivity), onClose = ::closePopup,
                             onScan = if (gi.leitorCamera) ({ scanGecko(gi) }) else null,
                             onUser = if (crachaIndex(gi) >= 0) ({ askCracha(gi) }) else null,
+                        )
+                    }
+                    // Identificação do colaborador para abrir um sistema (autenticar / autenticacao.sistemas).
+                    entradaPendente?.let { (item, _, _) ->
+                        EntradaDialog(
+                            sistema = item.nome, auth = auth,
+                            onScan = { startScan { code -> entrarComCodigo(code) } },
+                            onEntrar = ::entrarComCodigo,
+                            onCancel = { entradaPendente = null; auth.limparErro() },
                         )
                     }
                     // PIN do sistema que o usuário tentou abrir.
@@ -452,7 +529,7 @@ class MainActivity : ComponentActivity() {
                 alertaAgora?.let { a ->
                     key(a.id) {
                         NotificacaoAlerta(
-                            a, onFechar = { notif.ocultarAlerta() }, onAltura = { notif.alturaReduzida = it },
+                            a, onFechar = { notif.ocultarAlerta("fechado") }, onAltura = { notif.alturaReduzida = it },
                             modifier = Modifier.align(if (a.topo) Alignment.TopCenter else Alignment.BottomCenter),
                         )
                     }
@@ -570,6 +647,7 @@ class MainActivity : ComponentActivity() {
                 else if (screen == Screen.GECKO) closeGecko()
                 else if (screen == Screen.SETTINGS) screen = Screen.LAUNCHER
             }
+            if (auth.verificar(idleMs)) { fecharSistemas(); pinOkEm.clear() } // prazo da identificação do colaborador
             repo.atualizarRelogio() // prazo de desativarSemListaHoras
             runCatching { guarda.verificar() } // rede permitida, cerca, aparelho adulterado, relógio
             // Configurações abertas e paradas por mais de `trancarAposMinutos`: voltam ao launcher (e pedem a senha de novo).
@@ -659,12 +737,12 @@ class MainActivity : ComponentActivity() {
         var mudou = false
         for (c in repo.comandos) {
             if (c.id in feitos) continue
-            val alvo = c.alvo
-            if (alvo != null && !(alvo.equals(DeviceInfo.serial(this), true) || alvo.equals(DeviceInfo.androidId(this), true) ||
-                    DeviceInfo.ehMeuNome(alvo, this))) continue
+            if (!comandoEhMeu(c)) continue
             feitos += c.id
             mudou = true
             val resultado = runCatching { executarComando(c) }.getOrElse { "erro: ${it.message ?: it.javaClass.simpleName}" }
+            prefs.comandoUltimo = org.json.JSONObject().put("id", c.id).put("tipo", c.tipo)
+                .put("em", DeviceStats.iso(Relogio.agora())).put("resultado", resultado).toString()
             AppLog.historico("comando ${c.id} · ${c.tipo}" + (if (c.sistema != null) " · ${c.sistema}" else "") + " → $resultado")
             telemetry.sendEvent(
                 "comando", c.sistema.orEmpty(), "", c.id, null,
@@ -672,6 +750,37 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (mudou) prefs.comandosFeitos = feitos.takeLast(200).joinToString("\n")
+    }
+
+    /** O comando vale para este aparelho? (sem `alvo`, vale para todos; com `alvo`, só nome, id ou serial dele) */
+    private fun comandoEhMeu(c: Comando): Boolean {
+        val alvo = c.alvo ?: return true
+        return alvo.equals(DeviceInfo.serial(this), true) || alvo.equals(DeviceInfo.androidId(this), true) || DeviceInfo.ehMeuNome(alvo, this)
+    }
+
+    /** Rede atual para a telemetria: tipo e, no Wi-Fi, nome e BSSID (só aparecem com a permissão de localização). */
+    private fun redeAtualJson(): Any {
+        val nulo = org.json.JSONObject.NULL
+        return when (val r = guarda.redeAtual) {
+            null -> nulo
+            is RedeAtual.Wifi -> org.json.JSONObject().put("tipo", "wifi").put("ssid", r.ssid ?: nulo).put("bssid", r.bssid ?: nulo)
+            RedeAtual.Movel -> org.json.JSONObject().put("tipo", "movel")
+            RedeAtual.Cabo -> org.json.JSONObject().put("tipo", "ethernet")
+            RedeAtual.Nenhuma -> org.json.JSONObject().put("tipo", "nenhuma")
+            RedeAtual.Outra -> org.json.JSONObject().put("tipo", "outra")
+        }
+    }
+
+    /** Permissões e ajustes do Android que mudam o que o app consegue fazer (localização, câmera, bateria...). */
+    private fun permissoesJson(): org.json.JSONObject {
+        fun tem(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+        return org.json.JSONObject().apply {
+            put("localizacao", tem(Manifest.permission.ACCESS_FINE_LOCATION))
+            put("localizacaoLigada", runCatching { androidx.core.location.LocationManagerCompat.isLocationEnabled(getSystemService(android.location.LocationManager::class.java)) }.getOrNull() ?: org.json.JSONObject.NULL)
+            put("camera", tem(Manifest.permission.CAMERA))
+            put("armazenamento", if (android.os.Build.VERSION.SDK_INT < 29) tem(Manifest.permission.WRITE_EXTERNAL_STORAGE) else org.json.JSONObject.NULL)
+            put("ignoraOtimizacaoBateria", runCatching { getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }.getOrNull() ?: org.json.JSONObject.NULL)
+        }
     }
 
     /** FLAG_SECURE: sem captura de tela, gravação nem miniatura nos recentes, no app todo ou no sistema aberto. */
@@ -683,6 +792,7 @@ class MainActivity : ComponentActivity() {
         }
         val seguro = repo.seguranca?.bloquearCapturaTela == true || aberto?.bloquearCaptura == true ||
             popupEntry?.item?.bloquearCaptura == true || geckoPopup?.bloquearCaptura == true
+        capturaBloqueada = seguro
         if (seguro) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
     }
@@ -849,6 +959,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openPopup(item: AppItem, pinOk: Boolean = false) {
+        if (pedirEntrada(item, null, true)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
         // Motor GeckoView (protótipo): o popup também usa o Gecko; sem ele nesta build, abre no WebView.
         if (Motor.usaGecko(this, item)) {
@@ -906,7 +1017,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openApp(item: AppItem, abrirEm: String? = null, pinOk: Boolean = false) {
+        if (pedirEntrada(item, abrirEm, false)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, abrirEm, false); return }
+        // App instalado no aparelho (item com "pacote"): sai do HubWeb e abre o app.
+        if (item.pacote != null) { abrirPacote(item); return }
         // Motor GeckoView (protótipo): só nas builds que o incluem; nas demais o item abre no WebView normal.
         if (Motor.usaGecko(this, item)) {
             geckoItem = item
@@ -925,6 +1039,48 @@ class MainActivity : ComponentActivity() {
         lastInput = SystemClock.elapsedRealtime()
         pool.setActive(e)
         if (needsCracha(item)) askCracha(item)
+    }
+
+    /**
+     * O sistema exige a identificação do colaborador e ninguém se identificou? Então pede (a janela de entrada) e devolve true;
+     * quando o app inteiro já espera a entrada (`autenticacao.app`), a tela de entrada está na frente e o pedido só é ignorado.
+     */
+    private fun pedirEntrada(item: AppItem, abrirEm: String?, popup: Boolean): Boolean {
+        if (!auth.exige(item)) return false
+        if (!auth.exigeApp()) { auth.limparErro(); entradaPendente = Triple(item, abrirEm, popup) }
+        return true
+    }
+
+    /** Leu/digitou o código na entrada: confere e, se valer, continua o que estava pendente (abrir o sistema). */
+    private fun entrarComCodigo(codigo: String) {
+        val pend = entradaPendente
+        auth.entrar(codigo, pend?.first?.nome) { ok ->
+            if (ok && pend != null) {
+                entradaPendente = null
+                if (pend.third) openPopup(pend.first) else openApp(pend.first, pend.second)
+            }
+        }
+    }
+
+    /** Abre um app instalado no aparelho (item `pacote` do hub). No kiosk com device owner, libera o pacote para sair do bloqueio. */
+    private fun abrirPacote(item: AppItem) {
+        val pacote = item.pacote ?: return
+        val intent = packageManager.getLaunchIntentForPackage(pacote)
+        if (intent == null) {
+            android.widget.Toast.makeText(this, "${item.nome}: app não instalado neste aparelho.", android.widget.Toast.LENGTH_LONG).show()
+            AppLog.historico("app do aparelho ${item.nome} ($pacote) → não instalado")
+            return
+        }
+        val dpm = getSystemService(DevicePolicyManager::class.java)
+        if (dpm.isDeviceOwnerApp(packageName)) {
+            runCatching {
+                dpm.setLockTaskPackages(ComponentName(this, AdminReceiver::class.java), arrayOf(packageName) + repo.items.mapNotNull { it.pacote })
+            }
+        }
+        AppLog.historico("app do aparelho ${item.nome} ($pacote) → aberto")
+        telemetry.sendEvent("app_aberto", item.nome, "", "pacote", null, null, null, org.json.JSONObject().put("pacote", pacote))
+        runCatching { startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { android.widget.Toast.makeText(this, "Não foi possível abrir ${item.nome}.", android.widget.Toast.LENGTH_LONG).show() }
     }
 
     /**
@@ -971,7 +1127,7 @@ class MainActivity : ComponentActivity() {
             // então o kiosk "simples" só esconde as barras e bloqueia o Voltar.
             val dpm = getSystemService(DevicePolicyManager::class.java)
             if (dpm.isDeviceOwnerApp(packageName)) {
-                dpm.setLockTaskPackages(ComponentName(this, AdminReceiver::class.java), arrayOf(packageName))
+                dpm.setLockTaskPackages(ComponentName(this, AdminReceiver::class.java), arrayOf(packageName) + repo.items.mapNotNull { it.pacote })
                 if (!locked) try { startLockTask() } catch (_: Exception) {}
             }
             ctrl.hide(WindowInsetsCompat.Type.systemBars())

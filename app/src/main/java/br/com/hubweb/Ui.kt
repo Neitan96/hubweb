@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -67,6 +68,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -131,6 +134,9 @@ fun LauncherScreen(
     onLimparCache: (AppItem) -> Unit = {},
     onRefresh: () -> Unit,
     onSettings: () -> Unit,
+    /** Colaborador identificado (bloco `autenticacao`) e a saída dele; null = ninguém / sem autenticação. */
+    colaborador: String? = null,
+    onSair: (() -> Unit)? = null,
 ) {
     var askPassword by remember { mutableStateOf(false) }
     val ap = repo.aparencia
@@ -142,7 +148,8 @@ fun LauncherScreen(
     var lastTap by remember { mutableStateOf(0L) }
     // O hub mostra só os itens com hub = true; os apenas-flutuantes não viram cartão.
     val hubItems = remember(repo.items) { repo.items.filter { it.hub } }
-    val rows = remember(hubItems) { buildRows(hubItems) }
+    val paginas = remember(hubItems, ap.itensPorPagina) { dividirPaginas(hubItems, ap.itensPorPagina) }
+    val linhasPorPagina = remember(paginas) { paginas.map { buildRows(it) } }
     // Tamanho do nome nos cartões: recomeça quando muda a lista, o número de colunas ou a largura da tela.
     val larguraTela = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     val ajusteNome = remember(hubItems, ap.colunas, larguraTela) { AjusteNome() }
@@ -183,6 +190,10 @@ fun LauncherScreen(
                     Text(ap.nome ?: "HubWeb", style = MaterialTheme.typography.titleLarge)
                 }
             }
+            if (colaborador != null) {
+                Text(colaborador, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
+                if (onSair != null) TextButton(onClick = onSair) { Text("Sair") }
+            }
             // Escolha dos botões flutuantes (calculadora e URLs da lista); aceso = há algum ligado.
             IconButton(onClick = onFloating) {
                 Icon(
@@ -215,20 +226,23 @@ fun LauncherScreen(
                 )
             }
         } else {
-            LazyVerticalGrid(
-                modifier = Modifier.weight(1f),
-                columns = repo.aparencia.colunas.let { if (it > 0) GridCells.Fixed(it) else GridCells.Adaptive(104.dp) },
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                rows.forEach { r ->
-                    when (r) {
-                        is String -> item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(r, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(top = 8.dp))
-                        }
-                        is AppItem -> item { AppTile(r, ajusteNome, onHold = if (r.permitirLimparCache) ({ onLimparCache(r) }) else null) { onOpen(r) } }
+            if (paginas.size <= 1) {
+                HubGrade(linhasPorPagina.firstOrNull().orEmpty(), ap.colunas, ajusteNome, onOpen, onLimparCache, Modifier.weight(1f))
+            } else {
+                // Várias páginas: o usuário troca deslizando para os lados; as bolinhas mostram em qual está.
+                val pager = rememberPagerState(pageCount = { paginas.size })
+                HorizontalPager(pager, Modifier.weight(1f)) { i ->
+                    HubGrade(linhasPorPagina[i], ap.colunas, ajusteNome, onOpen, onLimparCache, Modifier.fillMaxSize())
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
+                    repeat(paginas.size) { i ->
+                        Box(
+                            Modifier.padding(horizontal = 4.dp).size(if (i == pager.currentPage) 10.dp else 7.dp).clip(CircleShape)
+                                .background(
+                                    if (i == pager.currentPage) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
+                                ),
+                        )
                     }
                 }
             }
@@ -246,6 +260,42 @@ fun LauncherScreen(
             onDismiss = { askPassword = false },
         )
     }
+}
+
+/** Uma página do hub: grupos com cabeçalho e os cartões em grade. */
+@Composable
+private fun HubGrade(
+    rows: List<Any>, colunas: Int, ajusteNome: AjusteNome, onOpen: (AppItem) -> Unit, onLimparCache: (AppItem) -> Unit, modifier: Modifier,
+) {
+    LazyVerticalGrid(
+        modifier = modifier,
+        columns = if (colunas > 0) GridCells.Fixed(colunas) else GridCells.Adaptive(104.dp),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { r ->
+            when (r) {
+                is String -> item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(r, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp))
+                }
+                is AppItem -> item { AppTile(r, ajusteNome, onHold = if (r.permitirLimparCache) ({ onLimparCache(r) }) else null) { onOpen(r) } }
+            }
+        }
+    }
+}
+
+/**
+ * Divide os cartões do hub em páginas. Se algum item tem `pagina`, vale ela (item sem `pagina` vai para a 1); senão, com
+ * `aparencia.itensPorPagina`, parte a lista (já em ordem de grupo, `ordem` e nome) em páginas desse tamanho; senão, uma só.
+ */
+internal fun dividirPaginas(items: List<AppItem>, porPagina: Int): List<List<AppItem>> {
+    if (items.any { it.pagina > 0 }) {
+        return items.groupBy { if (it.pagina > 0) it.pagina else 1 }.toSortedMap().values.toList()
+    }
+    if (porPagina <= 0 || items.size <= porPagina) return listOf(items)
+    return items.sortedWith(compareBy({ it.grupo ?: "" }, { it.ordem }, { it.nome.lowercase() })).chunked(porPagina)
 }
 
 /** Itens sem grupo primeiro; depois cada grupo com seu cabeçalho. Dentro: ordem, depois nome. */
@@ -309,7 +359,8 @@ private class AjusteNome {
 
 @Composable
 private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
-    val icon = remember(item.icone) { decodeIcon(item.icone) }
+    val ctx = LocalContext.current
+    val icon = remember(item.icone, item.pacote) { decodeIcon(item.icone) ?: item.pacote?.let { iconeDoApp(ctx, it) } }
     val atual by androidx.compose.runtime.rememberUpdatedState(onClick)
     val segurado by androidx.compose.runtime.rememberUpdatedState(onHold)
     // Com `permitirLimparCache`: toque curto abre; segurar 3 s apaga o cache do sistema (sem abrir).
@@ -358,6 +409,18 @@ private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = n
         )
     }
 }
+
+/** Ícone de um app instalado no aparelho (null se não estiver instalado ou não der para ler). */
+private fun iconeDoApp(ctx: android.content.Context, pacote: String): ImageBitmap? = runCatching {
+    val d = ctx.packageManager.getApplicationIcon(pacote)
+    val w = d.intrinsicWidth.coerceIn(1, 256)
+    val h = d.intrinsicHeight.coerceIn(1, 256)
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    d.setBounds(0, 0, w, h)
+    d.draw(c)
+    bmp.asImageBitmap()
+}.getOrNull()
 
 /** Aceita base64 puro ou data URI; reduz a no máx. ~256px para não gastar memória. */
 internal fun decodeIcon(b64: String?): ImageBitmap? {
@@ -502,10 +565,6 @@ fun SettingsScreen(
     var token by remember { mutableStateOf(prefs.token) }
     var nome by remember { mutableStateOf(prefs.nomeLocal) }
     var chave by remember { mutableStateOf(prefs.chaveLista) }
-    var nUrl by remember { mutableStateOf(prefs.notifUrl) }
-    var nToken by remember { mutableStateOf(prefs.notifToken) }
-    var nFreq by remember { mutableStateOf(prefs.notifFrequencia.toString()) }
-    var nAtivo by remember { mutableStateOf(prefs.notifAtivo) }
     var redeIlegivel by remember { mutableStateOf(prefs.redeIlegivelBloqueia) }
     var semLocalizacao by remember { mutableStateOf(prefs.semLocalizacaoBloqueia) }
     var verDiagnostico by remember { mutableStateOf(false) }
@@ -518,8 +577,7 @@ fun SettingsScreen(
     var kiosk by remember { mutableStateOf(prefs.kioskLocal) }
 
     val urlOk = url.isBlank() || url.startsWith("https://", true) || url.startsWith("http://", true)
-    val nUrlOk = nUrl.isBlank() || nUrl.startsWith("https://", true) || nUrl.startsWith("http://", true)
-    val valid = urlOk && nUrlOk
+    val valid = urlOk
 
     Column(
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
@@ -575,35 +633,26 @@ fun SettingsScreen(
             },
             singleLine = true,
         )
-        // Notificações (pop-up e alerta): o app consulta esta URL de tempos em tempos e mostra o que ela devolver.
+        // Notificações (pop-up e alerta): só a lista define (bloco notificacoes); aqui fica apenas o estado.
         val nLista = repo.notificacoes
         HorizontalDivider()
         Text("Notificações", style = MaterialTheme.typography.titleSmall)
-        if (nLista != null && (nLista.url != null || !nLista.ativo)) {
-            Text(
-                if (nLista.ativo) "Definidas pela lista (bloco notificacoes): ${nLista.url?.substringAfter("://")?.substringBefore('/')}, a cada ${nLista.frequenciaSegundos} s."
-                else "Desligadas pela lista (notificacoes.ativo = false).",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-            )
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Consultar notificações", Modifier.weight(1f))
-                Switch(checked = nAtivo, onCheckedChange = { nAtivo = it })
-            }
-            OutlinedTextField(
-                value = nUrl, onValueChange = { nUrl = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("URL das notificações (vazio = não consulta)") }, isError = !nUrlOk,
-            )
-            OutlinedTextField(
-                value = nToken, onValueChange = { nToken = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Token das notificações (opcional)") },
-            )
-            OutlinedTextField(
-                value = nFreq, onValueChange = { nFreq = it.filter(Char::isDigit).take(5) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                label = { Text("Consultar a cada (segundos, mínimo ${NotificacoesConfig.MINIMO_SEGUNDOS})") },
-            )
-        }
+        Text(
+            if (nLista?.url != null && nLista.ativo) "Definidas pela lista: ${nLista.url?.substringAfter("://")?.substringBefore('/')}, a cada ${nLista.frequenciaSegundos} s."
+            else if (nLista != null && !nLista.ativo) "Desligadas pela lista (notificacoes.ativo = false)."
+            else "A lista não define o bloco notificacoes.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+        )
         Text(notif.status ?: if (notif.config() == null) "Notificações: desligadas." else "Notificações: aguardando a primeira consulta.", style = MaterialTheme.typography.bodySmall)
+        val aut = repo.autenticacao
+        Text(
+            when {
+                aut == null -> "Identificação do colaborador: a lista não define."
+                aut.app -> "Identificação do colaborador: exigida ao abrir o app" + (if (aut.url != null) " (conferida no servidor)." else ".")
+                else -> "Identificação do colaborador: exigida em ${aut.sistemas.size} sistema(s) da lista e nos itens com autenticar."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
         HorizontalDivider()
         // Segurança: o que a lista define (seguranca) e as escolhas locais para quando não dá para conferir.
         val seg = repo.seguranca
@@ -762,10 +811,6 @@ fun SettingsScreen(
                 if (!prefs.urlGerenciada) prefs.configUrl = url // o valor do MDM não vira cópia local
                 if (!prefs.tokenGerenciado) prefs.token = token
                 prefs.chaveLista = chave
-                prefs.notifUrl = nUrl
-                prefs.notifToken = nToken
-                prefs.notifAtivo = nAtivo
-                prefs.notifFrequencia = nFreq.toIntOrNull() ?: 60
                 prefs.redeIlegivelBloqueia = redeIlegivel
                 prefs.semLocalizacaoBloqueia = semLocalizacao
                 if (prefs.nomeLista.isEmpty()) prefs.nomeLocal = nome

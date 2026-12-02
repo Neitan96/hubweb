@@ -46,7 +46,7 @@ object UrlVars {
     }
 
     private val NOMES = setOf(
-        "usuario", "usuarioDesde", "fabricante", "bateria", "carregando", "ssid", "redeTipo", "sinalDbm",
+        "colaborador", "cracha", "usuario", "usuarioDesde", "fabricante", "bateria", "carregando", "ssid", "redeTipo", "sinalDbm",
         "ramLivreMb", "armazenamentoLivreMb", "versaoLista", "sistemaAnterior", "hora", "data",
         "deviceOwner", "kiosk", "lat", "lon", "urmoboNome", "urmoboId", "urmoboSerial", "urmoboImei", "urmoboDado",
     )
@@ -141,6 +141,8 @@ object UrlVars {
     private fun valor(nome: String, arg: String?, ctx: Context, item: AppItem?, ultimaAtualizacao: Long): String = when (nome) {
         "nome", "nomeApp", "ip", "modelo", "android", "app", "id", "serial" -> DeviceInfo.valorDe(nome, ctx).orEmpty()
         "atualizacao" -> if (ultimaAtualizacao > 0) SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ultimaAtualizacao)) else "-"
+        "colaborador" -> Autenticacao.atual?.nome.orEmpty()
+        "cracha" -> Autenticacao.atual?.codigo.orEmpty()
         "usuario" -> usuario(arg ?: item?.nome.orEmpty())?.login.orEmpty()
         "usuarioDesde" -> usuario(arg ?: item?.nome.orEmpty())?.let { DeviceStats.iso(it.desde) }.orEmpty()
         "fabricante" -> Build.MANUFACTURER.orEmpty()

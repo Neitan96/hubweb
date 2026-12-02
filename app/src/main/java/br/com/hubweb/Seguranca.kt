@@ -206,6 +206,9 @@ object Relogio {
 
     fun iniciar(p: Prefs) { prefs = p; diferenca = p.relogioDiferenca }
 
+    /** Quando (relógio do aparelho, ms) foi a última sincronização com o servidor; 0 = nunca. */
+    val sincronizadoEm: Long get() = prefs?.relogioSincEm ?: 0L
+
     /** Já sincronizou com o servidor nesta execução? */
     val sincronizado: Boolean get() = ancoraDecorrido != 0L
 
@@ -227,6 +230,7 @@ object Relogio {
         ancoraDecorrido = SystemClock.elapsedRealtime()
         diferenca = estimado - t1
         prefs?.relogioDiferenca = diferenca
+        prefs?.relogioSincEm = System.currentTimeMillis()
     }
 
     fun resumo(): String {
@@ -413,6 +417,10 @@ class Guarda(private val ctx: Context, private val prefs: Prefs, private val rep
     /** Texto do que a cerca vê, para as Configurações. */
     var cercaTexto by mutableStateOf("")
         private set
+
+    /** Rede em que o aparelho está agora (null = ainda não conferiu). */
+    var redeAtual: RedeAtual? = null
+        private set
     /** Sinais de aparelho adulterado encontrados agora. */
     var achados by mutableStateOf<List<String>>(emptyList())
         private set
@@ -444,6 +452,7 @@ class Guarda(private val ctx: Context, private val prefs: Prefs, private val rep
 
         // Rede
         val rede = RedeInfo.atual(ctx)
+        redeAtual = rede
         redeTexto = RedeInfo.texto(rede)
         s?.redes?.let { r ->
             val av = r.avaliar(rede)

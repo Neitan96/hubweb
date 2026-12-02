@@ -7,6 +7,18 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.25] - 2026-12-02
+### Adicionado
+- **Páginas no hub**: `aparencia.itensPorPagina` (cartões por página) e `pagina` por item; o usuário troca de página deslizando para os lados, com bolinhas indicando a atual.
+- **Apps do celular no hub**: item de `apps` com `pacote` (ex.: `com.android.chrome`) abre um app instalado no aparelho, com o ícone dele (ou `icone`). Valem `horarios`, `pin`, `autenticar` e o bloqueio; no kiosk com device owner o pacote é liberado. Evento `app_aberto`. Nova consulta `queries` no manifesto (apps com ícone no launcher).
+- **Áudio nas notificações**: `audio` (URL, `volume`, `repetir`) em pop-up e alerta, e `tipo: "audio"` com `confirmarVisto` (pop-up que só fecha no botão "Visto"; o retorno leva `visto` e `vistoEm`). Botão com `confirma: true` faz a mesma confirmação em qualquer pop-up.
+- **Autenticação do colaborador** (bloco `autenticacao`): matrícula, crachá pela câmera ou leitor do coletor para usar o app (tela de entrada no lugar do hub) ou certos sistemas (`sistemas` / `autenticar`). Conferência por `url` (POST) ou `codigos`; `semRede`, tentativas e bloqueio, `sessaoMinutos`, `inatividadeMinutos`, botão Sair, nome no hub. `colaborador` na telemetria e em todo evento, variáveis `{colaborador}` e `{cracha}`, eventos `entrada`, `saida` e `entrada_recusada`.
+- Telemetria: novos blocos `politicas` (com `mensagem`, `capturaBloqueada`, `redeAtual` e `redesPermitidas`), `relogio` (última sincronização e desvio), `configuracoes` (senhas erradas e bloqueio), `atualizacao` (regras em vigor, `botaoNoHub`, versões mínima/máxima, rollout), `segundoPlano` (última busca com o app fechado), `notificacoes` (estado, última consulta, erro, alertas ativos, fila), `comandos` (pendentes e último executado) e `permissoes` (localização, câmera, armazenamento e bateria).
+- Eventos `notificacao` de pop-up e alerta **exibido** (e de alerta fechado/por tempo/fim): `registrarEvento` agora vale também para o alerta e registra quando aparece, além do clique.
+
+### Alterado
+- Notificações: URL, token e frequência agora vêm **só do bloco `notificacoes` da lista**. Saíram os campos das Configurações do app (a seção só mostra o estado). Sem o bloco ou sem `url`, o app não consulta.
+
 ## [1.0.24] - 2026-12-01
 ### Corrigido
 - Erro de compilação em `versaoMaxima` (expressão regular com escape inválido `"\d"` no Kotlin).

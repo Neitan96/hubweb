@@ -68,7 +68,10 @@ class ListaWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
             Thread.sleep(500)
             if (prefs.listaOkEm != antes || repo.error != null) break
         }
-        AppLog.historico("lista (segundo plano) → " + (if (prefs.listaOkEm != antes) "atualizada" else "falhou: ${repo.error ?: "sem resposta"}"))
+        val resultado = if (prefs.listaOkEm != antes) "atualizada" else "falhou: ${repo.error ?: "sem resposta"}"
+        prefs.segundoPlanoEm = System.currentTimeMillis()
+        prefs.segundoPlanoResultado = resultado
+        AppLog.historico("lista (segundo plano) → $resultado")
         return Result.success()
     }
 }

@@ -184,4 +184,68 @@ class ConfigParseTest {
     @Test(expected = Exception::class) fun jsonInvalido_lancaExcecao() {
         ConfigRepo.parseConfig("isto não é json")
     }
+
+    @Test fun appDoAparelho_pacote() {
+        val c = lista(app = """{"nome":"Chrome","pacote":"com.android.chrome","flutuante":true,"hub":false}""")
+        val i = c.items.single()
+        assertEquals("com.android.chrome", i.pacote)
+        assertTrue(i.hub); assertFalse(i.flutuante) // sempre cartão do hub, nunca flutuante
+        assertTrue(i.urlPermitida.isEmpty())
+        // pacote inválido e sem urlInicial: ignorado
+        assertTrue(lista(app = """{"nome":"X","pacote":"chrome"}""").items.isEmpty())
+        // item normal não tem pacote
+        assertNull(lista().items.single().pacote)
+    }
+
+    @Test fun paginasDoHub_eAutenticarPorItem() {
+        val c = lista("\"aparencia\":{\"itensPorPagina\":4}", app("\"pagina\":2,\"autenticar\":true"))
+        assertEquals(4, c.aparencia!!.itensPorPagina)
+        assertEquals(2, c.items.single().pagina)
+        assertTrue(c.items.single().autenticar)
+        assertEquals(0, lista("\"aparencia\":{\"itensPorPagina\":-3}").aparencia!!.itensPorPagina)
+    }
+
+    @Test fun dividirPaginas_porTamanho_eExplicitas() {
+        fun item(n: String, pagina: Int = 0) = lista(app = """{"nome":"$n","urlInicial":"https://a.com/$n","pagina":$pagina}""").items.single()
+        val itens = (1..5).map { item("i$it") }
+        assertEquals(1, dividirPaginas(itens, 0).size)           // sem tamanho: uma página
+        assertEquals(1, dividirPaginas(itens, 5).size)           // cabe tudo
+        assertEquals(listOf(2, 2, 1), dividirPaginas(itens, 2).map { it.size })
+        val explicitas = listOf(item("a", 2), item("b"), item("c", 2), item("d", 3))
+        val p = dividirPaginas(explicitas, 2)                    // `pagina` vale mais que o tamanho; sem `pagina` = 1
+        assertEquals(listOf(1, 2, 1), p.map { it.size })
+        assertEquals("b", p[0].single().nome)
+    }
+
+    @Test fun autenticacao_leitura() {
+        val a = AutenticacaoConfig.parse(
+            org.json.JSONObject(
+                """{"app":true,"sistemas":["ERP"," Wms "],"url":"https://api.exemplo.com/entrada","semRede":"PERMITIR",
+                    "sessaoMinutos":480,"inatividadeMinutos":10,"tentativasMaximas":3,"bloqueioMinutos":2,
+                    "codigos":[{"codigo":"123","nome":"Maria"},{"codigo":"456"},{"nome":"sem código"}]}""",
+            ),
+        )!!
+        assertTrue(a.app)
+        assertEquals(setOf("erp", "wms"), a.sistemas)
+        assertEquals("https://api.exemplo.com/entrada", a.url)
+        assertEquals("permitir", a.semRede)
+        assertEquals(480, a.sessaoMinutos); assertEquals(10, a.inatividadeMinutos)
+        assertEquals(3, a.tentativasMaximas); assertEquals(2, a.bloqueioMinutos)
+        assertEquals(mapOf("123" to "Maria", "456" to "456"), a.codigos)
+        // padrões
+        val p = AutenticacaoConfig.parse(org.json.JSONObject("{}"))!!
+        assertFalse(p.app); assertEquals("negar", p.semRede); assertEquals(5, p.tentativasMaximas)
+        assertNull(AutenticacaoConfig.parse(null))
+        // quem exige: app inteiro, item.autenticar ou o nome na lista
+        val erp = lista().items.single()
+        assertTrue(a.exige(erp))
+        assertFalse(p.exige(erp))
+        assertTrue(AutenticacaoConfig.parse(org.json.JSONObject("""{"sistemas":["erp"]}"""))!!.exige(erp))
+        assertTrue(p.exige(lista(app = app("\"autenticar\":true")).items.single()))
+    }
+
+    @Test fun listaTrazAutenticacao() {
+        assertNull(lista().autenticacao)
+        assertTrue(lista("\"autenticacao\":{\"app\":true}").autenticacao!!.app)
+    }
 }

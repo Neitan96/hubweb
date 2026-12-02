@@ -112,6 +112,11 @@ class NotificacoesParserTest {
         assertTrue(a.vale(0) && a.vale(Long.MAX_VALUE - 1))
     }
 
+    @Test fun alerta_registrarEvento() {
+        assertFalse(parse("""{"tipo":"alerta","mensagem":"m"}""").alertas.single().registrarEvento)
+        assertTrue(parse("""{"tipo":"alerta","mensagem":"m","registrarEvento":true}""").alertas.single().registrarEvento)
+    }
+
     @Test fun alerta_configuracoes() {
         val a = parse(
             """{"tipo":"alerta","titulo":"T","mensagem":"m","inicio":"2026-12-01 14:00","fim":"2026-12-01 18:00",
@@ -129,5 +134,41 @@ class NotificacoesParserTest {
     @Test fun alerta_semMensagem_eIgnorado_corInvalida_viraNula() {
         assertTrue(parse("""{"tipo":"alerta","titulo":"só título"}""").alertas.isEmpty())
         assertNull(parse("""{"tipo":"alerta","mensagem":"m","corFundo":"roxo-bebe"}""").alertas.single().corFundo)
+    }
+
+    @Test fun audio_emPopupEAlerta() {
+        val p = parse("""{"titulo":"T","mensagem":"m","audio":{"url":"https://a.com/x.mp3","volume":150,"repetir":3}}""").popups.single()
+        assertEquals("https://a.com/x.mp3", p.audio!!.url)
+        assertEquals(100, p.audio!!.volume)       // limitado a 100
+        assertEquals(3, p.audio!!.repeticoes)
+        val a = parse("""{"tipo":"alerta","mensagem":"m","audio":"https://a.com/y.mp3"}""").alertas.single()
+        assertEquals(100, a.audio!!.volume); assertEquals(1, a.audio!!.repeticoes)
+        assertNull(parse("""{"mensagem":"m","audio":"ftp://a.com/x.mp3"}""").popups.single().audio) // só http(s)
+        assertEquals(0, parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3","repetir":true}}""").popups.single().audio!!.repeticoes) // até fechar
+    }
+
+    @Test fun tipoAudio_comVisto_viraPopupComBotaoVisto() {
+        val r = parse("""{"tipo":"audio","audio":"https://a.com/aviso.mp3","confirmarVisto":true}""")
+        assertTrue(r.alertas.isEmpty())
+        val p = r.popups.single()
+        assertTrue(p.fecharSomenteComBotao)       // só fecha confirmando
+        assertEquals(1, p.botoes.size)
+        assertTrue(p.botoes[0].confirma); assertEquals("Visto", p.botoes[0].texto)
+        assertNotNull(p.audio)
+    }
+
+    @Test fun tipoAudio_semVisto_viraAlertaQueSoToca() {
+        val r = parse("""{"tipo":"audio","titulo":"Aviso","audio":"https://a.com/aviso.mp3"}""")
+        assertTrue(r.popups.isEmpty())
+        val a = r.alertas.single()
+        assertEquals("Aviso", a.mensagem)
+        assertNotNull(a.audio)
+        // sem URL de áudio válida, o tipo audio não vira nada
+        assertTrue(parse("""{"tipo":"audio","mensagem":"m","audio":"nada"}""").let { it.popups.isEmpty() && it.alertas.isEmpty() })
+    }
+
+    @Test fun botaoConfirma_epadraoVistoPersonalizado() {
+        val p = parse("""{"mensagem":"m","botoes":[{"texto":"Ouvi","confirma":true},{"texto":"Depois"}]}""").popups.single()
+        assertTrue(p.botoes[0].confirma); assertFalse(p.botoes[1].confirma)
     }
 }

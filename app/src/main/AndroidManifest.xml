@@ -22,6 +22,11 @@
     <!-- Urmobo MDM: saber se está instalado e pedir o nome/ID/serial do cadastro (Urmobo.kt). -->
     <queries>
         <package android:name="com.urmobo.mdm" />
+        <!-- Apps do aparelho no hub (item com "pacote"): enxergar os apps que têm ícone no launcher. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
