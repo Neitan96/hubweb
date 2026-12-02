@@ -7,6 +7,17 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.27] - 2026-12-02
+### Adicionado
+- **Rotinas programadas** (bloco `rotinas` da lista): o aparelho executa um comando (`reiniciarApp`, `limparDados`, `atualizarApp`, `abrirSistema`, `voltarAoHub`) sozinho, todo dia num horário (`diario`, com `dias`), numa data e hora fixas (`em`) ou com intervalo fixo (`cadaMinutos`, `aoIniciar`). Também `ativo`, `alvo`, validade (`de`/`ate`), janelas (`horarios`), `tolerarMinutos`, `somenteOcioso`/`ociosoSegundos`. Cada execução vira o evento `comando` (`categoria: "rotina"`, `agendadoPara`) e a telemetria traz `comandos.rotinas`.
+- **Lembrar o colaborador** (opcional): `autenticacao.lembrar` grava a identificação no aparelho e a devolve ao reabrir o app; `lembrarColaborador` no item de `apps` decide por sistema (vence o global); `lembrarRevalidar` confere o código de novo no servidor ao reabrir. `sessaoMinutos`/`inatividadeMinutos` e o botão Sair continuam valendo; evento `entrada` com `dados.lembrado`.
+- **Áudio guardado no aparelho**: o áudio da notificação é baixado quando ela chega e toca sem rede (e com o processador ligado com a tela apagada). `notificacoes.audioCacheMb` (padrão 50, 0 = não guarda) limita o espaço, `audio.guardar: false` desliga por áudio; a telemetria mostra `audioGuardado` no bloco das notificações. Nova permissão `WAKE_LOCK` (sem pergunta ao usuário).
+- **Tempo de uso de apps do aparelho**: o tempo fora do HubWeb depois de abrir um app do hub (`pacote`) até voltar entra no `uso` da telemetria e no novo evento `app_fechado` (`dados.segundos`); `medirTempo: false` no item desliga.
+- **Atualização automática dos sistemas**: bloco `atualizacaoAuto` em cada item de `apps` (e `atualizacaoAutoPadrao` na raiz, para todos) recarrega a página sozinha a cada `minutos`, só com o aparelho parado (`somenteOcioso`/`ociosoSegundos`) e fora de campo de texto (`naoSeEditando`); `paginaInicial` volta à urlInicial; `segundoPlano` inclui os sistemas escondidos. Com `usuarioPode`, a barra do sistema ganha um botão para o usuário ligar/desligar e escolher o intervalo (`opcoesMinutos`), sem senha; textos configuráveis (`titulo`, `rotulo`, `textoOpcao`, `textoFechar`). Forma curta: número, `true` ou `false`. Vale para WebView e Gecko; a telemetria traz `atualizacaoAutoMinutos`.
+
+### Documentação
+- README revisado: telemetria (`comandos.rotinas`, `audioGuardado`, `atualizacaoAutoMinutos`, apps do aparelho no `uso`), chaves de raiz `rotinas` e `atualizacaoAutoPadrao`, permissões sem pergunta e lista dos testes.
+
 ## [1.0.26] - 2026-12-02
 ### Adicionado
 - Tudo o que ficava fixo nos recursos novos agora vem do JSON: `telemetria.excluir` (blocos que não vão no envio); `seguranca.pin` (tentativas e bloqueio do PIN por sistema, antes fixos em 5 e 5 min); `aparencia.indicadorPaginas`; `avisoNaoInstalado` no item com `pacote`; `audio.canal` (notificação, alarme ou mídia) e `textoBotao` nas notificações; textos e opções da tela de `autenticacao` (`titulo`, `rotulo`, `textoEntrar`, `botaoCamera`, `textoCamera`, `teclado`, `mostrarNome`, `permitirSair`, `textoSair`).

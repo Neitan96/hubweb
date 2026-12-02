@@ -279,4 +279,78 @@ class ConfigParseTest {
         assertEquals("Identificação", p.titulo); assertEquals("Matrícula ou crachá", p.rotulo); assertEquals("Entrar", p.textoEntrar)
         assertTrue(p.botaoCamera && p.mostrarNome && p.permitirSair); assertEquals("texto", p.teclado); assertEquals("Sair", p.textoSair)
     }
+
+    @Test fun atualizacaoAuto_padraoEFormasCurtas() {
+        val p = lista().items.single().atualizacaoAuto
+        assertFalse(p.ativo); assertEquals(30, p.minutos); assertTrue(p.somenteOcioso); assertEquals(60, p.ociosoSegundos)
+        assertFalse(p.paginaInicial); assertTrue(p.naoSeEditando); assertFalse(p.segundoPlano); assertFalse(p.usuarioPode)
+        assertEquals(listOf(5, 10, 15, 30, 60), p.opcoesMinutos)
+        val n = lista(app = app("\"atualizacaoAuto\":15")).items.single().atualizacaoAuto
+        assertTrue(n.ativo); assertEquals(15, n.minutos)
+        assertTrue(lista(app = app("\"atualizacaoAuto\":true")).items.single().atualizacaoAuto.ativo)
+        assertFalse(lista("\"atualizacaoAutoPadrao\":true", app("\"atualizacaoAuto\":false")).items.single().atualizacaoAuto.ativo)
+    }
+
+    @Test fun atualizacaoAuto_objetoEPadraoDaRaiz() {
+        val c = lista(
+            "\"atualizacaoAutoPadrao\":{\"ativo\":true,\"minutos\":20,\"usuarioPode\":true,\"rotulo\":\"Auto\"}",
+            app("\"atualizacaoAuto\":{\"minutos\":99999,\"somenteOcioso\":false,\"ociosoSegundos\":5,\"paginaInicial\":true," +
+                "\"naoSeEditando\":false,\"segundoPlano\":true,\"opcoesMinutos\":[30,5,5,0,2000,10],\"titulo\":\"  Atualizar  \",\"textoOpcao\":\"{min} minutos\",\"textoFechar\":\"OK\"}"),
+        ).items.single().atualizacaoAuto
+        assertTrue(c.ativo); assertEquals(1440, c.minutos) // ativo e usuarioPode vêm da raiz; minutos limitado
+        assertTrue(c.usuarioPode); assertEquals("Auto", c.rotulo)
+        assertFalse(c.somenteOcioso); assertEquals(5, c.ociosoSegundos); assertTrue(c.paginaInicial)
+        assertFalse(c.naoSeEditando); assertTrue(c.segundoPlano)
+        assertEquals(listOf(5, 10, 30), c.opcoesMinutos)
+        assertEquals("Atualizar", c.titulo); assertEquals("{min} minutos", c.textoOpcao); assertEquals("OK", c.textoFechar)
+        // item sem o bloco herda a raiz inteira
+        val h = lista("\"atualizacaoAutoPadrao\":10").items.single().atualizacaoAuto
+        assertTrue(h.ativo); assertEquals(10, h.minutos)
+        // app do celular nunca tem atualização automática
+        assertFalse(lista("\"atualizacaoAutoPadrao\":10", "{\"nome\":\"Câmera\",\"pacote\":\"com.android.camera\"}").items.single().atualizacaoAuto.ativo)
+    }
+
+    @Test fun atualizacaoAuto_quandoDeveAtualizar() {
+        val c = AtualizacaoAutoConfig(ativo = true, minutos = 10, ociosoSegundos = 60)
+        val min = 60_000L
+        fun dev(cfg: AtualizacaoAutoConfig, desde: Long, agora: Long, ocio: Long, naTela: Boolean = true, m: Int = cfg.minutos) =
+            AtualizacaoAutoConfig.deveAtualizar(cfg, m, desde, agora, ocio, naTela)
+        assertFalse(dev(c, 0, 9 * min, 999 * min))          // ainda não deu o intervalo
+        assertTrue(dev(c, 0, 10 * min, 2 * min))            // deu, e está parado
+        assertFalse(dev(c, 0, 10 * min, 30_000))            // deu, mas o usuário mexeu há 30 s
+        assertTrue(dev(c.copy(somenteOcioso = false), 0, 10 * min, 0)) // sem exigir ocioso
+        assertFalse(dev(c, 0, 10 * min, 2 * min, naTela = false))      // escondido: só com segundoPlano
+        assertTrue(dev(c.copy(segundoPlano = true), 0, 10 * min, 0, naTela = false)) // escondido não exige ocioso
+        assertFalse(dev(c, 0, 99 * min, 99 * min, m = 0))   // desligada
+    }
+
+    @Test fun autenticacao_lembrarColaborador() {
+        val p = AutenticacaoConfig.parse(org.json.JSONObject("{}"))!!
+        assertFalse(p.lembrar); assertFalse(p.lembrarRevalidar)
+        val a = AutenticacaoConfig.parse(org.json.JSONObject("""{"lembrar":true,"lembrarRevalidar":true}"""))!!
+        assertTrue(a.lembrar); assertTrue(a.lembrarRevalidar)
+        // por sistema: ausente = segue o global (null); true/false vencem
+        assertNull(lista().items.single().lembrarColaborador)
+        assertEquals(true, lista(app = app("\"lembrarColaborador\":true")).items.single().lembrarColaborador)
+        assertEquals(false, lista(app = app("\"lembrarColaborador\":false")).items.single().lembrarColaborador)
+    }
+
+    @Test fun medirTempo_eAudioCacheMb() {
+        assertTrue(lista().items.single().medirTempo)
+        assertFalse(lista(app = app("\"medirTempo\":false")).items.single().medirTempo)
+        assertEquals(50, lista("\"notificacoes\":{\"url\":\"https://a.com/n\"}").notificacoes!!.audioCacheMb)
+        assertEquals(0, lista("\"notificacoes\":{\"url\":\"https://a.com/n\",\"audioCacheMb\":0}").notificacoes!!.audioCacheMb)
+        assertEquals(1000, lista("\"notificacoes\":{\"url\":\"https://a.com/n\",\"audioCacheMb\":99999}").notificacoes!!.audioCacheMb)
+        assertEquals(0, lista("\"notificacoes\":{\"url\":\"https://a.com/n\",\"audioCacheMb\":-5}").notificacoes!!.audioCacheMb)
+    }
+
+    @Test fun usoExterno_somaOTempoForaDoApp() {
+        AppStats.retirarUso() // zera
+        AppStats.abrirExterno("Câmera", "com.android.camera")
+        val u = AppStats.fecharExterno()!!
+        assertEquals("Câmera", u.nome); assertEquals("com.android.camera", u.pacote); assertTrue(u.ms >= 0)
+        assertNull(AppStats.fecharExterno()) // já voltou
+        val uso = AppStats.retirarUso()
+        assertEquals(1, uso.aberturas["Câmera"]); assertTrue(uso.ms.containsKey("Câmera"))
+    }
 }

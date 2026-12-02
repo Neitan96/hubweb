@@ -9,6 +9,8 @@
 
     <!-- Buscar a lista ao ligar o aparelho (SegundoPlano.kt) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Mantém o áudio das notificações tocando com a tela apagada. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Telemetria (opcional, vinda da lista): rede, Wi-Fi e localização -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

@@ -146,6 +146,11 @@ class Prefs(ctx: Context) {
         get() = sp.getString("logoUrl", "") ?: ""
         set(v) = sp.edit().putString("logoUrl", v).apply()
 
+    /** Escolha do usuário para a atualização automática de um sistema (minutos; 0 = desligada); null = vale o que a lista diz. */
+    fun autoEscolha(id: String): Int? = sp.getInt("autoAtualizar|$id", -1).takeIf { it >= 0 }
+
+    fun setAutoEscolha(id: String, minutos: Int) = sp.edit().putInt("autoAtualizar|$id", minutos.coerceAtLeast(0)).apply()
+
     /** Botões flutuantes da lista que já apareceram alguma vez (o estado inicial só vale na primeira vez). */
     var fabsSeen: Set<String>
         get() = sp.getStringSet("fabsSeen", emptySet())?.toSet() ?: emptySet()
@@ -235,6 +240,21 @@ class Prefs(ctx: Context) {
     var authBloqueadoAte: Long
         get() = sp.getLong("authBloqueadoAte", 0)
         set(v) = sp.edit().putLong("authBloqueadoAte", v).apply()
+
+    /** Colaborador lembrado entre aberturas do app (JSON: codigo, nome, login, desde); vazio = ninguém. Só se `autenticacao.lembrar` (ou o item) pedir. */
+    var colaboradorLembrado: String
+        get() = sp.getString("colaboradorLembrado", "") ?: ""
+        set(v) = sp.edit().putString("colaboradorLembrado", v).apply()
+
+    /** Estado das rotinas programadas (JSON: id -> {vista, ultima}); vazio = nenhuma vista. */
+    var rotinasEstado: String
+        get() = sp.getString("rotinasEstado", "") ?: ""
+        set(v) = sp.edit().putString("rotinasEstado", v).apply()
+
+    /** Última rotina executada (JSON: id, tipo, em, agendadoPara, resultado); vazio = nenhuma. */
+    var rotinaUltima: String
+        get() = sp.getString("rotinaUltima", "") ?: ""
+        set(v) = sp.edit().putString("rotinaUltima", v).apply()
 
     /** Último comando remoto executado (JSON: id, tipo, em, resultado); vazio = nenhum. */
     var comandoUltimo: String

@@ -50,6 +50,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -453,8 +454,10 @@ fun BrowserScreen(
     onScan: (() -> Unit)? = null,
     /** Não nulo quando o item identifica o usuário por crachá: abre a troca de usuário. */
     onUser: (() -> Unit)? = null,
+    /** Não nulo quando o usuário pode escolher a atualização automática deste sistema. */
+    onAuto: AutoBotao? = null,
 ) {
-    TelaComBarra(entry.item, onLauncher, onBack, onReload, onHome, onScan, onUser) {
+    TelaComBarra(entry.item, onLauncher, onBack, onReload, onHome, onScan, onUser, onAuto) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { FrameLayout(it) },
@@ -501,6 +504,7 @@ fun TelaComBarra(
     onHome: () -> Unit,
     onScan: (() -> Unit)? = null,
     onUser: (() -> Unit)? = null,
+    onAuto: AutoBotao? = null,
     conteudo: @Composable BoxScope.() -> Unit,
 ) {
     var barVisible by remember(item.id) { mutableStateOf(item.barraVisivel) }
@@ -520,6 +524,12 @@ fun TelaComBarra(
                 }
                 onUser?.let { user ->
                     IconButton(onClick = user) { Icon(Icons.Default.Person, "Trocar usuário") }
+                }
+                onAuto?.let { a ->
+                    IconButton(onClick = a.aoClicar) {
+                        Icon(painterResource(R.drawable.ic_auto_refresh), a.descricao,
+                            tint = if (a.ativo) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                    }
                 }
                 Text(item.nome, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)

@@ -52,6 +52,9 @@ class WebPool(
     private val tracker: UserTracker,
 ) {
     private val entries = LinkedHashMap<String, Entry>() // mais antigo primeiro
+
+    /** Atualização automática (`atualizacaoAuto`): quando cada sistema carregou e a escolha do usuário. */
+    val auto = AtualizacaoAuto(prefs)
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** Script de detecção de usuário (res/raw/hubweb_user.js); o bloco "usuario" do item entra no lugar de __CFG__. */
@@ -101,12 +104,42 @@ class WebPool(
         }
     }
 
+    /**
+     * Atualização automática dos sistemas abertos (`atualizacaoAuto`). Chamado a cada 15 s. [frente]: o sistema que está na
+     * tela; [ocioMs]: tempo sem toque. O sistema da tela só recarrega parado (`somenteOcioso`) e fora de um campo de texto
+     * (`naoSeEditando`); os outros, só com `segundoPlano`.
+     */
+    fun atualizarAutomatico(frente: Entry?, ocioMs: Long) {
+        val agora = android.os.SystemClock.elapsedRealtime()
+        entries.values.toList().forEach { e ->
+            val cfg = e.item.atualizacaoAuto
+            val min = auto.minutos(e.item)
+            if (min <= 0 || e.loading) return@forEach
+            if (!AtualizacaoAutoConfig.deveAtualizar(cfg, min, auto.desde(e.item.id, agora), agora, ocioMs, e === frente)) return@forEach
+            if (!auto.reservar(e.item.id)) return@forEach
+            val recarregar = {
+                auto.marcar(e.item.id)
+                AppLog.historico("${e.item.nome} → atualização automática (a cada $min min)")
+                val url = e.item.startUrl(activity)
+                if (cfg.paginaInicial || e.error != null || e.webView.url == null) {
+                    if (e.item.schemeAllowed(Uri.parse(url))) e.webView.loadUrl(url)
+                } else e.webView.reload()
+            }
+            if (!cfg.naoSeEditando) { recarregar(); return@forEach }
+            // Só recarrega se o foco não está num campo de texto (senão o que o usuário digitou se perderia).
+            e.webView.evaluateJavascript(EDITANDO_JS) { r ->
+                if (r?.trim() == "true") auto.liberar(e.item.id) else recarregar()
+            }
+        }
+    }
+
     /** Sistemas na memória e o estado de cada um (telemetria): carregando, primeira carga feita e último erro. */
     fun resumo(): org.json.JSONArray = org.json.JSONArray().apply {
         entries.values.forEach { e ->
             put(
                 org.json.JSONObject().put("sistema", e.item.nome).put("carregando", e.loading)
-                    .put("carregado", e.firstLoadDone).put("erro", e.error ?: org.json.JSONObject.NULL),
+                    .put("carregado", e.firstLoadDone).put("erro", e.error ?: org.json.JSONObject.NULL)
+                    .put("atualizacaoAutoMinutos", auto.minutos(e.item)),
             )
         }
     }
@@ -243,6 +276,7 @@ class WebPool(
             override fun onPageFinished(view: WebView, url: String?) {
                 entry.loading = false
                 entry.firstLoadDone = true
+                auto.marcar(item.id) // a atualização automática conta a partir do último carregamento
                 injectNoCopy(view)
             }
 
@@ -380,6 +414,11 @@ class WebPool(
         Toast.makeText(activity, msg, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
     private companion object {
+        /** O foco está num campo de texto (ou editável) da página? Botões, caixas de marcar e afins não contam. */
+        const val EDITANDO_JS = """(function(){var a=document.activeElement;if(!a)return false;if(a.isContentEditable)return true;
+var t=(a.tagName||'').toUpperCase();if(t==='TEXTAREA'||t==='SELECT')return true;
+if(t==='INPUT')return !/^(button|submit|reset|checkbox|radio|image|file|range|color)$/i.test(a.type||'');return false;})()"""
+
         /** Bloqueia seleção, copiar, recortar, colar e menu de contexto (campos de texto continuam editáveis). */
         const val NO_COPY_JS = """(function(){
 if(window.__hwNoCopy)return;window.__hwNoCopy=true;

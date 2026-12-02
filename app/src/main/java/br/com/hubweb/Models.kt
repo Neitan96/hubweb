@@ -146,6 +146,12 @@ data class AppItem(
     val autenticar: Boolean = false,
     /** Texto do aviso quando o app do `pacote` não está instalado; null = o padrão. */
     val avisoNaoInstalado: String? = null,
+    /** Item `pacote`: conta o tempo de uso do app (fora do HubWeb) na telemetria e manda o evento `app_fechado`. */
+    val medirTempo: Boolean = true,
+    /** Lembrar o colaborador entre fechar e abrir o app, quando ele se identifica para abrir este sistema; null = vale `autenticacao.lembrar`. */
+    val lembrarColaborador: Boolean? = null,
+    /** Recarrega a página sozinha de tempos em tempos (bloco `atualizacaoAuto`); desligada por padrão. */
+    val atualizacaoAuto: AtualizacaoAutoConfig = AtualizacaoAutoConfig(),
 ) {
     val id: String get() = "$nome|$urlInicial"
 

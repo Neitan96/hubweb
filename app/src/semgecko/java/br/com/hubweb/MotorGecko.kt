@@ -21,12 +21,14 @@ object MotorGecko {
     @Composable
     fun Tela(
         item: AppItem, urlInicial: String, onLauncher: () -> Unit,
-        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null,
+        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null, onAuto: AutoBotao? = null,
     ) {
     }
 
     /** Volta uma página; false se não houver para onde voltar (aí o app fecha o sistema). */
     fun voltar(): Boolean = false
+
+    fun recarregar(url: String?): Boolean = false
 
     fun digitar(texto: String): Boolean = false
 

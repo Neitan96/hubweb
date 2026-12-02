@@ -71,6 +71,9 @@ class MainActivity : ComponentActivity() {
     private var current by mutableStateOf<Entry?>(null)
     private var geckoItem by mutableStateOf<AppItem?>(null) // sistema aberto no motor GeckoView (protótipo)
     private var geckoPopup by mutableStateOf<AppItem?>(null) // botão flutuante aberto no GeckoView
+    private val rotinasEstado by lazy { RotinasEstado(prefs) }
+    private var autoItem by mutableStateOf<AppItem?>(null) // sistema cujo diálogo de atualização automática está aberto
+    private var autoEscolhas by mutableStateOf(0) // muda quando o usuário escolhe (redesenha o ícone e o diálogo)
     private var calcEnabled by mutableStateOf(false)
     private var fabsOn by mutableStateOf<Set<String>>(emptySet())
     private var showFabDialog by mutableStateOf(false)
@@ -215,6 +218,7 @@ class MainActivity : ComponentActivity() {
         notif = Notificacoes(this, prefs, repo, telemetry, ::abrirSistemaDaNotificacao)
         guarda = Guarda(this, prefs, repo)
         auth = Autenticacao(this, prefs, repo, telemetry)
+        auth.restaurar() // colaborador lembrado de antes de fechar o app (autenticacao.lembrar / lembrarColaborador)
         telemetry.colaborador = { auth.json() }
         AppLog.telemetry = telemetry
         AppLog.repo = repo
@@ -294,6 +298,18 @@ class MainActivity : ComponentActivity() {
                     val feitos = prefs.comandosFeitos.lines().filter { it.isNotBlank() }
                     put("pendentes", repo.comandos.count { it.id !in feitos && comandoEhMeu(it) })
                     put("ultimo", runCatching { org.json.JSONObject(prefs.comandoUltimo) }.getOrNull() ?: nulo)
+                    put("rotinas", org.json.JSONObject().apply {
+                        val minhas = repo.rotinas.filter { comandoEhMeu(it.comando) }
+                        put("total", minhas.size)
+                        put("ativas", minhas.count { it.ativo })
+                        put("ultima", runCatching { org.json.JSONObject(prefs.rotinaUltima) }.getOrNull() ?: nulo)
+                        val agora = Relogio.agora()
+                        val prox = minhas.mapNotNull { r ->
+                            val e = rotinasEstado.estado(r.id, agora)
+                            Agenda.proxima(r, agora, e.ultima, e.vista)?.let { r.id to it }
+                        }.minByOrNull { it.second }
+                        put("proxima", prox?.let { org.json.JSONObject().put("id", it.first).put("em", DeviceStats.iso(it.second)) } ?: nulo)
+                    })
                 })
                 put("permissoes", permissoesJson())
                 put("dicas", org.json.JSONObject().apply {
@@ -412,6 +428,7 @@ class MainActivity : ComponentActivity() {
                                 onHome = { e.webView.loadUrl(e.item.startUrl(this@MainActivity)) },
                                 onScan = if (e.item.leitorCamera) ({ scanFor(e) }) else null,
                                 onUser = if (crachaIndex(e.item) >= 0) ({ askCracha(e.item) }) else null,
+                                onAuto = autoEscolhas.let { _ -> pool.auto.botao(e.item) { autoItem = e.item } },
                             )
                         }
                         Screen.GECKO -> geckoItem?.let {
@@ -419,6 +436,7 @@ class MainActivity : ComponentActivity() {
                                 it, it.startUrl(this@MainActivity), ::closeGecko,
                                 onScan = if (it.leitorCamera) ({ scanGecko(it) }) else null,
                                 onUser = if (crachaIndex(it) >= 0) ({ askCracha(it) }) else null,
+                                onAuto = autoEscolhas.let { _ -> pool.auto.botao(it) { autoItem = it } },
                             )
                         }
                         Screen.SETTINGS -> SettingsScreen(
@@ -466,6 +484,15 @@ class MainActivity : ComponentActivity() {
                             gi, gi.startUrl(this@MainActivity), onClose = ::closePopup,
                             onScan = if (gi.leitorCamera) ({ scanGecko(gi) }) else null,
                             onUser = if (crachaIndex(gi) >= 0) ({ askCracha(gi) }) else null,
+                        )
+                    }
+                    // Atualização automática: o usuário liga/desliga e escolhe o intervalo (só onde `atualizacaoAuto.usuarioPode`).
+                    autoItem?.let { ai ->
+                        AutoAtualizarDialog(
+                            item = ai,
+                            minutosAtual = autoEscolhas.let { pool.auto.minutos(ai) },
+                            onEscolher = { m -> pool.auto.escolher(ai, m); pool.auto.marcar(ai.id); autoEscolhas++ },
+                            onFechar = { autoItem = null },
                         )
                     }
                     // Identificação do colaborador para abrir um sistema (autenticar / autenticacao.sistemas).
@@ -575,6 +602,12 @@ class MainActivity : ComponentActivity() {
         current?.takeIf { screen == Screen.BROWSER }?.webView?.onResume()
         popupEntry?.webView?.onResume()
         AppStats.visivel(true)
+        // Voltou de um app do aparelho aberto pelo hub: registra quanto tempo ficou nele.
+        AppStats.fecharExterno()?.let { u ->
+            AppLog.historico("app do aparelho ${u.nome} (${u.pacote}) → voltou ao HubWeb depois de ${u.ms / 1000} s")
+            telemetry.sendEvent("app_fechado", u.nome, "", "pacote", null, null, null,
+                org.json.JSONObject().put("pacote", u.pacote).put("segundos", u.ms / 1000))
+        }
         UrmoboInfo.pedir(this) // nome/ID/serial do cadastro no Urmobo (se instalado); a resposta chega depois
         abrirAuto()
         telemetry.start()
@@ -660,8 +693,22 @@ class MainActivity : ComponentActivity() {
             runCatching { Alertas.verificar(this@MainActivity, repo.alertas) }
             verificarBloqueio()
             runCatching { pool.verificarMudancas() } // urlInicial com variáveis que mudaram: volta à página inicial
+            runCatching { atualizarAutomatico(idleMs) } // atualizacaoAuto dos sistemas
+            runCatching { executarRotinas(idleMs) } // rotinas programadas da lista
             handler.postDelayed(this, 15_000)
         }
+    }
+
+    /** Atualização automática: WebView pelo pool; o Gecko (só o sistema da tela) por aqui. */
+    private fun atualizarAutomatico(idleMs: Long) {
+        pool.atualizarAutomatico(if (screen == Screen.BROWSER) current else null, idleMs)
+        val gi = geckoItem?.takeIf { screen == Screen.GECKO } ?: return
+        val min = pool.auto.minutos(gi)
+        val agora = SystemClock.elapsedRealtime()
+        if (!AtualizacaoAutoConfig.deveAtualizar(gi.atualizacaoAuto, min, pool.auto.desde(gi.id, agora), agora, idleMs, true)) return
+        pool.auto.marcar(gi.id, agora)
+        AppLog.historico("${gi.nome} → atualização automática (a cada $min min)")
+        MotorGecko.recarregar(if (gi.atualizacaoAuto.paginaInicial) gi.startUrl(this) else null)
     }
 
     /**
@@ -752,6 +799,36 @@ class MainActivity : ComponentActivity() {
             )
         }
         if (mudou) prefs.comandosFeitos = feitos.takeLast(200).joinToString("\n")
+    }
+
+    /**
+     * Rotinas programadas da lista (`rotinas`): executa os comandos cujo horário chegou (todo dia, data fixa ou intervalo).
+     * Cada execução volta como evento `comando` com `categoria: "rotina"`. Só roda com o app aberto; a `tolerarMinutos`
+     * de cada rotina cobre o tempo em que ele esteve fechado ou o aparelho em uso.
+     */
+    private fun executarRotinas(idleMs: Long) {
+        val rotinas = repo.rotinas
+        if (rotinas.isEmpty()) return
+        val agora = Relogio.agora()
+        val estado = rotinasEstado
+        estado.podar(rotinas.map { it.id }.toSet())
+        for (r in rotinas) {
+            if (!comandoEhMeu(r.comando)) continue
+            val e = estado.estado(r.id, agora)
+            val quando = Agenda.devida(r, agora, e.vista, e.ultima) ?: continue
+            if (r.somenteOcioso && idleMs < r.ociosoSegundos * 1000L) continue // espera o aparelho ficar parado
+            val resultado = runCatching { executarComando(r.comando) }.getOrElse { "erro: ${it.message ?: it.javaClass.simpleName}" }
+            if (resultado == "aparelho em uso") continue // tenta de novo no próximo tick, dentro da tolerância
+            estado.executou(r.id, quando, agora)
+            prefs.rotinaUltima = org.json.JSONObject().put("id", r.id).put("tipo", r.comando.tipo).put("em", DeviceStats.iso(agora))
+                .put("agendadoPara", DeviceStats.iso(quando)).put("resultado", resultado).toString()
+            AppLog.historico("rotina ${r.id} · ${r.comando.tipo}" + (if (r.comando.sistema != null) " · ${r.comando.sistema}" else "") + " → $resultado")
+            telemetry.sendEvent(
+                "comando", r.comando.sistema.orEmpty(), "", r.id, null,
+                org.json.JSONObject().put("categoria", "rotina").put("tipo", r.comando.tipo).put("resultado", resultado)
+                    .put("agendadoPara", DeviceStats.iso(quando)),
+            )
+        }
     }
 
     /** O comando vale para este aparelho? (sem `alvo`, vale para todos; com `alvo`, só nome, id ou serial dele) */
@@ -1081,8 +1158,9 @@ class MainActivity : ComponentActivity() {
         }
         AppLog.historico("app do aparelho ${item.nome} ($pacote) → aberto")
         telemetry.sendEvent("app_aberto", item.nome, "", "pacote", null, null, null, org.json.JSONObject().put("pacote", pacote))
+        if (item.medirTempo) AppStats.abrirExterno(item.nome, pacote)
         runCatching { startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { android.widget.Toast.makeText(this, "Não foi possível abrir ${item.nome}.", android.widget.Toast.LENGTH_LONG).show() }
+            .onFailure { AppStats.fecharExterno(); android.widget.Toast.makeText(this, "Não foi possível abrir ${item.nome}.", android.widget.Toast.LENGTH_LONG).show() }
     }
 
     /**

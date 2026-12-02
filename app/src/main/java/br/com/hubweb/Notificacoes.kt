@@ -63,8 +63,13 @@ class NotificacoesConfig(
     val token: String? = null,
     val frequenciaSegundos: Int = 60,
     val ativo: Boolean = true,
+    /** Espaço máximo (MB) dos áudios guardados no aparelho para tocar sem rede; 0 = não guarda nada (sempre pela rede). */
+    val audioCacheMb: Int = CACHE_PADRAO_MB,
 ) {
-    companion object { const val MINIMO_SEGUNDOS = 15 }
+    companion object {
+        const val MINIMO_SEGUNDOS = 15
+        const val CACHE_PADRAO_MB = 50
+    }
 }
 
 /**
@@ -86,7 +91,11 @@ class BotaoNotificacao(
 )
 
 /** Áudio que toca junto com o pop-up ou o alerta: [url] (http/https), [volume] 0 a 100 (do volume de notificação do aparelho), [repeticoes] (0 = repete até fechar). */
-class AudioNotificacao(val url: String, val volume: Int, val repeticoes: Int, val canal: String = "notificacao")
+class AudioNotificacao(
+    val url: String, val volume: Int, val repeticoes: Int, val canal: String = "notificacao",
+    /** Baixa o áudio para o aparelho assim que a notificação chega, para tocá-lo sem rede (veja `notificacoes.audioCacheMb`). */
+    val guardar: Boolean = true,
+)
 
 class CampoTexto(val rotulo: String, val obrigatorio: Boolean, val dica: String?, val multilinha: Boolean)
 
@@ -204,7 +213,8 @@ object NotificacoesParser {
             )
             else -> return null
         }
-        return http(url.trim().takeIf { it.isNotEmpty() })?.let { AudioNotificacao(it, vol, rep, canal) }
+        val guardar = (v as? JSONObject)?.bool("guardar", true) ?: true
+        return http(url.trim().takeIf { it.isNotEmpty() })?.let { AudioNotificacao(it, vol, rep, canal, guardar) }
     }
 
     private fun parsePopup(o: JSONObject, audioForcado: AudioNotificacao? = null, visto: Boolean = false): PopupNotificacao? {
@@ -272,12 +282,94 @@ object NotificacoesParser {
     }
 }
 
+/**
+ * Áudios das notificações guardados no aparelho (pasta própria do app). O download começa quando a notificação chega, então
+ * toca mesmo sem rede e com a tela apagada. Passando de [limiteMb], os menos usados saem primeiro.
+ */
+class AudioCache(ctx: Context) {
+    private val dir = java.io.File(ctx.filesDir, "audio-notificacoes")
+    private val baixando = HashSet<String>()
+    private val falhouEm = HashMap<String, Long>()
+
+    private fun arquivo(url: String) = java.io.File(dir, sha256Hex(url).take(32) + ".audio")
+
+    /** O arquivo guardado deste endereço, ou null se ainda não há. Marca como usado agora (sai por último na poda). */
+    fun local(url: String): java.io.File? = arquivo(url).takeIf { it.isFile && it.length() > 0 }?.also { runCatching { it.setLastModified(System.currentTimeMillis()) } }
+
+    /** Baixa [url] em segundo plano para a pasta (se ainda não está lá), com o limite de tamanho [limiteMb]; erro tenta de novo só depois de 5 min. */
+    fun baixar(url: String, cabecalhos: Map<String, String>, limiteMb: Int, aoTerminar: (String?) -> Unit = {}) {
+        if (limiteMb <= 0 || local(url) != null) return
+        synchronized(this) {
+            if (url in baixando) return
+            if (System.currentTimeMillis() - (falhouEm[url] ?: 0L) < 300_000L) return
+            baixando += url
+        }
+        thread(name = "hubweb-audio") {
+            var erro: String? = null
+            val tmp = java.io.File(dir, sha256Hex(url).take(32) + ".tmp")
+            try {
+                dir.mkdirs()
+                val conn = URL(url).openConnection() as HttpURLConnection
+                try {
+                    conn.connectTimeout = 10_000
+                    conn.readTimeout = 30_000
+                    cabecalhos.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                    val limite = limiteMb * 1_048_576L
+                    if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                    if (conn.contentLengthLong > limite) throw IllegalStateException("maior que audioCacheMb ($limiteMb MB)")
+                    var total = 0L
+                    conn.inputStream.use { entrada ->
+                        tmp.outputStream().use { saida ->
+                            val buf = ByteArray(16_384)
+                            while (true) {
+                                val n = entrada.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > limite) throw IllegalStateException("maior que audioCacheMb ($limiteMb MB)")
+                                saida.write(buf, 0, n)
+                            }
+                        }
+                    }
+                    if (total == 0L) throw IllegalStateException("arquivo vazio")
+                    if (!tmp.renameTo(arquivo(url))) throw IllegalStateException("não deu para gravar")
+                    podar(limite)
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                erro = e.message ?: e.javaClass.simpleName
+                runCatching { tmp.delete() }
+            }
+            synchronized(this) { baixando -= url; if (erro != null) falhouEm[url] = System.currentTimeMillis() else falhouEm.remove(url) }
+            aoTerminar(erro)
+        }
+    }
+
+    /** Apaga os menos usados até caber em [limite] bytes. */
+    private fun podar(limite: Long) {
+        val arqs = dir.listFiles { f -> f.name.endsWith(".audio") }?.sortedBy { it.lastModified() } ?: return
+        var total = arqs.sumOf { it.length() }
+        for (f in arqs) {
+            if (total <= limite) break
+            total -= f.length()
+            f.delete()
+        }
+    }
+
+    /** Quantos arquivos e quantos bytes estão guardados (telemetria). */
+    fun resumo(): Pair<Int, Long> {
+        val arqs = dir.listFiles { f -> f.name.endsWith(".audio") } ?: return 0 to 0L
+        return arqs.size to arqs.sumOf { it.length() }
+    }
+}
+
 /** Toca o áudio de uma notificação (MediaPlayer, em fluxo pela rede). Um de cada vez; [parar] interrompe. */
 class AudioNotificacaoPlayer(private val ctx: Context) {
     private var mp: android.media.MediaPlayer? = null
     private var tocadas = 0
 
-    fun tocar(a: AudioNotificacao, cabecalhos: Map<String, String>, aoFalhar: (String) -> Unit) {
+    /** [local]: cópia guardada no aparelho (toca dela, sem rede); null = toca pela rede. */
+    fun tocar(a: AudioNotificacao, cabecalhos: Map<String, String>, local: java.io.File? = null, aoFalhar: (String) -> Unit) {
         parar()
         val p = android.media.MediaPlayer()
         mp = p
@@ -294,7 +386,8 @@ class AudioNotificacaoPlayer(private val ctx: Context) {
                     )
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build(),
             )
-            p.setDataSource(ctx, android.net.Uri.parse(a.url), cabecalhos)
+            runCatching { p.setWakeMode(ctx, android.os.PowerManager.PARTIAL_WAKE_LOCK) } // com a tela apagada o áudio não corta
+            if (local != null) p.setDataSource(local.absolutePath) else p.setDataSource(ctx, android.net.Uri.parse(a.url), cabecalhos)
             val v = a.volume / 100f
             p.setVolume(v, v)
             p.isLooping = a.repeticoes == 0
@@ -346,6 +439,7 @@ class Notificacoes(
     private val proxima = HashMap<String, Long>()
     private var exibidoEm = 0L
     private val player = AudioNotificacaoPlayer(ctx)
+    private val cacheAudio = AudioCache(ctx)
     /** Quem está com o áudio ("popup:<id>" ou "alerta:<id>"), para só parar o que é seu. */
     private var audioDono: String? = null
     private var consultando = false
@@ -459,18 +553,34 @@ class Notificacoes(
             fila.addLast(p)
         }
         status = "Notificações: consultado às $hora (${resp.popups.size} pop-up, ${resp.alertas.size} alerta)"
+        guardarAudios(resp)
         proximoPopup()
     }
 
     // ---------------------------------------------------------------- áudio
 
+    /** O token da consulta vai também no áudio, se ele estiver no mesmo servidor e por https. */
+    private fun cabecalhosAudio(url: String): Map<String, String> {
+        val c = config()
+        val mesmoServidor = c?.url != null && runCatching { URL(c.url).host.equals(URL(url).host, true) }.getOrDefault(false)
+        return if (!c?.token.isNullOrBlank() && url.startsWith("https://", true) && mesmoServidor) mapOf("Authorization" to "Bearer ${c?.token}") else emptyMap()
+    }
+
+    /** Baixa para o aparelho os áudios das notificações que chegaram (se `guardar` e `notificacoes.audioCacheMb` > 0). */
+    private fun guardarAudios(resp: RespostaNotificacoes) {
+        val mb = (repo.notificacoes ?: return).audioCacheMb
+        if (mb <= 0) return
+        (resp.popups.mapNotNull { it.audio } + resp.alertas.mapNotNull { it.audio }).filter { it.guardar }.distinctBy { it.url }.forEach { a ->
+            cacheAudio.baixar(a.url, cabecalhosAudio(a.url), mb) { erro ->
+                handler.post { AppLog.historico("áudio de notificação → " + (if (erro == null) "guardado no aparelho" else "não guardado: $erro") + " (${a.url.substringBefore('?').takeLast(60)})") }
+            }
+        }
+    }
+
     private fun tocarAudio(dono: String, a: AudioNotificacao) {
         audioDono = dono
-        // O token da consulta vai também no áudio, se ele estiver no mesmo servidor e por https.
-        val c = config()
-        val mesmoServidor = c?.url != null && runCatching { URL(c.url).host.equals(URL(a.url).host, true) }.getOrDefault(false)
-        val cab = if (!c?.token.isNullOrBlank() && a.url.startsWith("https://", true) && mesmoServidor) mapOf("Authorization" to "Bearer ${c?.token}") else emptyMap()
-        player.tocar(a, cab) { motivo -> AppLog.historico("notificação $dono → áudio falhou: $motivo") }
+        val local = if (a.guardar && (repo.notificacoes?.audioCacheMb ?: 0) > 0) cacheAudio.local(a.url) else null
+        player.tocar(a, cabecalhosAudio(a.url), local) { motivo -> AppLog.historico("notificação $dono → áudio falhou: $motivo") }
     }
 
     /** Para o áudio de [dono] (null = qualquer um). */
@@ -600,6 +710,8 @@ class Notificacoes(
             put("alertasAtivos", alertas.count { it.vale(agora) })
             put("popupNaTela", popup?.id ?: nulo)
             put("popupsNaFila", fila.size)
+            val (arqs, bytes) = cacheAudio.resumo()
+            put("audioGuardado", JSONObject().put("arquivos", arqs).put("bytes", bytes).put("limiteMb", c?.audioCacheMb ?: NotificacoesConfig.CACHE_PADRAO_MB))
             put("ultimoPopup", prefs.notifVistos.lastOrNull { !it.startsWith("alerta:") } ?: nulo)
         }
     }

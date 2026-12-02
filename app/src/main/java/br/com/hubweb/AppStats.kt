@@ -5,6 +5,9 @@ import android.os.SystemClock
 /** Uso por sistema desde o último envio de telemetria bem-sucedido (tempo em ms e número de aberturas). */
 class Uso(val periodoMs: Long, val ms: Map<String, Long>, val aberturas: Map<String, Int>)
 
+/** Um app do aparelho (item `pacote`) que foi aberto e ainda não voltou ao HubWeb: [ms] é quanto tempo ficou fora. */
+class UsoExterno(val nome: String, val pacote: String, val ms: Long)
+
 /**
  * Uso de cada sistema: quanto tempo ficou aberto na tela (com o app em primeiro plano) e quantas vezes foi aberto.
  * Fica só na memória do app; a telemetria retira o acumulado a cada envio e, se o envio falhar, devolve (assim nada
@@ -20,6 +23,10 @@ object AppStats {
     private val ms = LinkedHashMap<String, Long>()
     private val aberturas = LinkedHashMap<String, Int>()
 
+    private var externo: String? = null // app do aparelho aberto agora (null = nenhum)
+    private var externoPacote = ""
+    private var externoDesde = 0L
+
     private fun acumular() {
         val agora = SystemClock.elapsedRealtime()
         sistema?.takeIf { visivel }?.let { ms[it] = (ms[it] ?: 0L) + (agora - desde) }
@@ -34,6 +41,25 @@ object AppStats {
             ultimo = nome
         }
         aberturas[nome] = (aberturas[nome] ?: 0) + 1
+    }
+
+    /**
+     * Um app do aparelho foi aberto pelo hub (item `pacote`): o HubWeb sai da tela, então o tempo fora dele conta como uso do
+     * app, até o usuário voltar ([fecharExterno]). Conta como uma abertura. O tempo vai na mesma tabela dos sistemas, pelo nome do item.
+     */
+    fun abrirExterno(nome: String, pacote: String) {
+        fecharExterno()
+        externo = nome; externoPacote = pacote; externoDesde = SystemClock.elapsedRealtime()
+        aberturas[nome] = (aberturas[nome] ?: 0) + 1
+    }
+
+    /** O usuário voltou ao HubWeb: soma o tempo do app do aparelho ao uso e o devolve (null se nenhum estava aberto). */
+    fun fecharExterno(): UsoExterno? {
+        val nome = externo ?: return null
+        externo = null
+        val ms = SystemClock.elapsedRealtime() - externoDesde
+        this.ms[nome] = (this.ms[nome] ?: 0L) + ms
+        return UsoExterno(nome, externoPacote, ms)
     }
 
     /** O sistema aberto antes de [de] (a urlInicial usa em {sistemaAnterior}); null se não houve outro. */

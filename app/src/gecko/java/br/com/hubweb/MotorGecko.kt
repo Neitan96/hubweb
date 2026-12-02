@@ -432,6 +432,13 @@ object MotorGecko {
         return true
     }
 
+    /** Atualização automática: recarrega a sessão aberta (ou carrega [url], se vier). false se não há sessão na tela. */
+    fun recarregar(url: String?): Boolean {
+        val a = atual ?: return false
+        if (url != null) a.session.loadUri(url) else a.session.reload()
+        return true
+    }
+
     /** Popup do botão flutuante no Gecko: Voltar navega para trás e só fecha sem histórico. */
     @Composable
     fun Popup(
@@ -471,7 +478,7 @@ object MotorGecko {
     @Composable
     fun Tela(
         item: AppItem, urlInicial: String, onLauncher: () -> Unit,
-        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null,
+        onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null, onAuto: AutoBotao? = null,
     ) {
         val ctx = LocalContext.current
         val s = remember(item.id) { sessao(ctx, item, urlInicial) }
@@ -488,6 +495,7 @@ object MotorGecko {
             onHome = { s.session.loadUri(urlInicial) },
             onScan = onScan,
             onUser = onUser,
+            onAuto = onAuto,
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),

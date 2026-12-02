@@ -181,4 +181,10 @@ class NotificacoesParserTest {
         assertEquals("Fechar", parse("""{"mensagem":"m","textoBotao":"Fechar"}""").popups.single().botoes[0].texto)
         assertEquals("OK", parse("""{"mensagem":"m"}""").popups.single().botoes[0].texto)
     }
+
+    @Test fun audio_guardar() {
+        assertTrue(parse("""{"mensagem":"m","audio":"https://a.com/x.mp3"}""").popups.single().audio!!.guardar)
+        assertTrue(parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3"}}""").popups.single().audio!!.guardar)
+        assertFalse(parse("""{"mensagem":"m","audio":{"url":"https://a.com/x.mp3","guardar":false}}""").popups.single().audio!!.guardar)
+    }
 }

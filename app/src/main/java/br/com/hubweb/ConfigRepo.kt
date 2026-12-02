@@ -213,6 +213,8 @@ class Config(
     val seguranca: SegurancaConfig? = null,
     /** Bloco `autenticacao`: o colaborador se identifica (matrícula/crachá) para usar o app ou certos sistemas; null = não exige. */
     val autenticacao: AutenticacaoConfig? = null,
+    /** Bloco `rotinas`: comandos que o aparelho executa sozinho em horários programados; vazio = nenhuma. */
+    val rotinas: List<Rotina> = emptyList(),
 )
 
 /**
@@ -248,6 +250,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     var autenticacao by mutableStateOf<AutenticacaoConfig?>(null); private set
     var seguranca by mutableStateOf<SegurancaConfig?>(null); private set
     var comandos: List<Comando> = emptyList(); private set
+    var rotinas: List<Rotina> = emptyList(); private set
 
     /** Chamado na thread principal quando a lista manda remover o aparelho (`remover`). */
     var onRemover: (() -> Unit)? = null
@@ -343,6 +346,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             prefs.exigirSenha = c?.exigirSenha == true
         }
         comandos = cfg.comandos
+        rotinas = cfg.rotinas
         prefs.nomeLista = cfg.nomeDispositivo.orEmpty()
         mensagemLista = cfg.mensagemDesativado
         semListaHoras = cfg.desativarSemListaHoras?.takeIf { it > 0 }
@@ -660,9 +664,11 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             // "motorPadrao" (raiz): motor de todos os apps que não definem "motor" ("webview" ou "gecko").
             val motorPadrao = when (root?.str("motorPadrao")?.trim()?.lowercase()) { "gecko" -> "gecko"; "auto" -> "auto"; else -> "webview" }
             val webviewMin = (root?.optInt("webviewMinimo", Motor.MINIMO_PADRAO) ?: Motor.MINIMO_PADRAO).coerceAtLeast(1)
-            val apps = parseApps(root?.getJSONArray("apps") ?: JSONArray(t), motorPadrao = motorPadrao, webviewMinimo = webviewMin)
+            // "atualizacaoAutoPadrao" (raiz): atualização automática de todos os apps que não definem "atualizacaoAuto".
+            val autoPadrao = AtualizacaoAutoConfig.parse(root?.opt("atualizacaoAutoPadrao"))
+            val apps = parseApps(root?.getJSONArray("apps") ?: JSONArray(t), motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao)
             // Formato antigo: array "flutuantes" na raiz (itens só flutuantes). Ainda aceito.
-            val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, motorPadrao = motorPadrao, webviewMinimo = webviewMin) }.orEmpty()
+            val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao) }.orEmpty()
             return finishConfig(root, (apps + legados).distinctBy { it.id })
         }
 
@@ -672,6 +678,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
          */
         private fun parseApps(
             arr: JSONArray, legado: Boolean = false, motorPadrao: String = "webview", webviewMinimo: Int = Motor.MINIMO_PADRAO,
+            autoPadrao: AtualizacaoAutoConfig = AtualizacaoAutoConfig(),
         ): List<AppItem> {
             val out = ArrayList<AppItem>()
             for (i in 0 until arr.length()) {
@@ -746,6 +753,9 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     pacote = pacote,
                     autenticar = o.bool("autenticar", false),
                     avisoNaoInstalado = o.str("avisoNaoInstalado")?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
+                    medirTempo = o.bool("medirTempo", true),
+                    lembrarColaborador = if (o.isNull("lembrarColaborador")) null else o.optBoolean("lembrarColaborador", false),
+                    atualizacaoAuto = if (pacote != null) AtualizacaoAutoConfig() else AtualizacaoAutoConfig.parse(o.opt("atualizacaoAuto"), autoPadrao),
                 )
             }
             return out.distinctBy { it.id }
@@ -768,6 +778,49 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     id.take(80), tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
                     o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
                     o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
+                )
+            }.distinctBy { it.id }
+        }
+
+        /**
+         * "rotinas": comandos programados, executados pelo próprio aparelho (veja `Rotina`):
+         * `[{"id": "limpar-noite", "tipo": "limparDados", "diario": "23:30", "dias": "seg-sex"}, ...]`. Rotina sem `id`, com `tipo`
+         * desconhecido ou sem nenhum horário (`diario`, `em`, `cadaMinutos`) é ignorada.
+         */
+        internal fun parseRotinas(v: Any?): List<Rotina> {
+            val arr = v as? JSONArray ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.str("id")?.trim().orEmpty().take(80)
+                val tipo = TIPOS_COMANDO.firstOrNull { it.equals(o.str("tipo")?.trim(), true) }
+                if (id.isEmpty() || tipo == null) return@mapNotNull null
+                fun lista(k: String): List<String> = when (val x = o.opt(k)) {
+                    is JSONArray -> (0 until x.length()).map { x.opt(it).toString() }
+                    is String -> listOf(x)
+                    else -> emptyList()
+                }
+                val diario = lista("diario").mapNotNull { parseHora(it) }.filter { it < 24 * 60 }.distinct().sorted()
+                val em = lista("em").mapNotNull { parseData(it, false) }.distinct().sorted()
+                val cada = o.optInt("cadaMinutos", 0).coerceIn(0, 10_080)
+                if (diario.isEmpty() && em.isEmpty() && cada == 0) return@mapNotNull null
+                Rotina(
+                    comando = Comando(
+                        id, tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
+                        o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
+                        o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
+                    ),
+                    ativo = o.bool("ativo", true),
+                    diario = diario,
+                    dias = parseDias(o.opt("dias")),
+                    em = em,
+                    cadaMinutos = cada,
+                    aoIniciar = o.bool("aoIniciar", false),
+                    de = parseData(o.str("de"), false),
+                    ate = parseData(o.str("ate"), true),
+                    horarios = parseHorarios(o.opt("horarios")),
+                    tolerarMinutos = o.optInt("tolerarMinutos", 15).coerceIn(0, 1440),
+                    somenteOcioso = o.bool("somenteOcioso", false),
+                    ociosoSegundos = o.optInt("ociosoSegundos", 60).coerceIn(0, 3600),
                 )
             }.distinctBy { it.id }
         }
@@ -1058,11 +1111,13 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     token = n.str("token")?.trim()?.takeIf { it.isNotEmpty() },
                     frequenciaSegundos = n.optInt("frequenciaSegundos", 60).coerceIn(NotificacoesConfig.MINIMO_SEGUNDOS, 86_400),
                     ativo = n.bool("ativo", true),
+                    audioCacheMb = n.optInt("audioCacheMb", NotificacoesConfig.CACHE_PADRAO_MB).coerceIn(0, 1000),
                 )
             }
             return Config(items, fundo, hash, kiosk, rodape, telemetria, eventos, calculadora, aparencia, dicas, atualizacao, timeoutInatividade, sistemasAbertos, novaUrl, novoToken,
                 root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar, desativado, mensagemDesativado, remover, semLista, nomeDispositivo, alertas, comandos, removerSerial, notificacoes,
-                SegurancaConfig.parse(root?.optJSONObject("seguranca")), AutenticacaoConfig.parse(root?.optJSONObject("autenticacao")))
+                SegurancaConfig.parse(root?.optJSONObject("seguranca")), AutenticacaoConfig.parse(root?.optJSONObject("autenticacao")),
+                parseRotinas(root?.opt("rotinas")))
         }
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k)

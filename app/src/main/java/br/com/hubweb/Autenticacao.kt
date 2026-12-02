@@ -87,6 +87,10 @@ class AutenticacaoConfig(
     val permitirSair: Boolean = true,
     /** Teclado do campo: "texto" (padrão) ou "numerico" (matrículas só com números). */
     val teclado: String = "texto",
+    /** Lembrar o colaborador entre fechar e abrir o app (padrão de todos; o item pode mudar com `lembrarColaborador`). */
+    val lembrar: Boolean = false,
+    /** Ao reabrir com a identificação lembrada, conferir o código de novo na `url` (recusado = pede a identificação outra vez; servidor fora do ar = mantém). */
+    val lembrarRevalidar: Boolean = false,
 ) {
     fun exige(item: AppItem): Boolean = app || item.autenticar || item.nome.lowercase() in sistemas
 
@@ -124,6 +128,8 @@ class AutenticacaoConfig(
                 mostrarNome = if (o.isNull("mostrarNome")) true else o.optBoolean("mostrarNome", true),
                 permitirSair = if (o.isNull("permitirSair")) true else o.optBoolean("permitirSair", true),
                 teclado = if (str("teclado")?.lowercase() in listOf("numerico", "numérico", "numero")) "numerico" else "texto",
+                lembrar = if (o.isNull("lembrar")) false else o.optBoolean("lembrar", false),
+                lembrarRevalidar = if (o.isNull("lembrarRevalidar")) false else o.optBoolean("lembrarRevalidar", false),
             )
         }
     }
@@ -134,8 +140,9 @@ class Colaborador(val codigo: String, val nome: String, val login: String?, val 
 
 /**
  * Controle da identificação. A entrada é conferida no servidor (se `url`), na lista local (`codigos`) ou aceita direto. O
- * colaborador acompanha a telemetria, os eventos e as variáveis `{colaborador}` e `{cracha}`. Fica só na memória: ao fechar o
- * app, a identificação some.
+ * colaborador acompanha a telemetria, os eventos e as variáveis `{colaborador}` e `{cracha}`. Por padrão fica só na memória (ao
+ * fechar o app, a identificação some); com `lembrar` (global ou por sistema, `lembrarColaborador`) ela é gravada no aparelho e
+ * volta ao reabrir, dentro dos prazos `sessaoMinutos` e `inatividadeMinutos`.
  */
 class Autenticacao(
     private val ctx: Context,
@@ -148,6 +155,10 @@ class Autenticacao(
     var colaborador by mutableStateOf<Colaborador?>(null); private set
     var validando by mutableStateOf(false); private set
     var erro by mutableStateOf<String?>(null); private set
+
+    /** A identificação atual veio da lembrança (reabriu o app), não de uma entrada nesta abertura. */
+    private var restaurada = false
+    private var restaurando = false
 
     init { Autenticacao.atual = null }
 
@@ -204,6 +215,8 @@ class Autenticacao(
                 val col = Colaborador(codigo, resultado.nome.take(80), resultado.login?.take(80), Relogio.agora())
                 colaborador = col
                 atual = col
+                restaurada = false
+                guardarLembranca(c, col, sistema)
                 AppLog.historico("autenticação → entrou: ${col.nome} ($codigo)" + (if (sistema != null) " em $sistema" else ""))
                 telemetry.sendEvent("entrada", sistema.orEmpty(), col.login ?: codigo, "autenticacao", null, null, null, dadosEvento(col))
                 aoTerminar(true)
@@ -273,18 +286,76 @@ class Autenticacao(
         Resultado.Falha(e.message ?: e.javaClass.simpleName)
     }
 
+    /** Esta entrada deve ser lembrada? Entrada num sistema: vale o `lembrarColaborador` dele, senão o `lembrar` global. */
+    private fun deveLembrar(c: AutenticacaoConfig, sistema: String?): Boolean {
+        val item = sistema?.let { s -> repo.items.firstOrNull { it.nome.equals(s, true) } }
+        return item?.lembrarColaborador ?: c.lembrar
+    }
+
+    /** Alguma regra da lista ainda permite lembrar? (o global ou algum sistema) */
+    private fun lembrancaPermitida(c: AutenticacaoConfig) = c.lembrar || repo.items.any { it.lembrarColaborador == true }
+
+    private fun guardarLembranca(c: AutenticacaoConfig, col: Colaborador, sistema: String?) {
+        prefs.colaboradorLembrado = if (deveLembrar(c, sistema)) {
+            JSONObject().put("codigo", col.codigo).put("nome", col.nome).put("login", col.login ?: JSONObject.NULL).put("desde", col.desde).toString()
+        } else ""
+    }
+
+    /**
+     * Ao abrir o app: se há um colaborador lembrado e a lista ainda permite, volta a identificá-lo sem pedir de novo (se a sessão
+     * não venceu). Com `lembrarRevalidar` e `url`, confere o código outra vez antes. Chamado na abertura e a cada tick (a lista
+     * pode chegar depois).
+     */
+    fun restaurar() {
+        if (colaborador != null || restaurando) return
+        val guardado = prefs.colaboradorLembrado.takeIf { it.isNotEmpty() } ?: return
+        val c = config ?: return
+        val o = runCatching { JSONObject(guardado) }.getOrNull()
+        val cod = o?.optString("codigo")?.takeIf { it.isNotEmpty() }
+        if (o == null || cod == null || !lembrancaPermitida(c) ||
+            (c.sessaoMinutos > 0 && Relogio.agora() - o.optLong("desde") >= c.sessaoMinutos * 60_000L)
+        ) { prefs.colaboradorLembrado = ""; return }
+        val col = Colaborador(cod, o.optString("nome").ifEmpty { cod }, o.optString("login").takeIf { it.isNotEmpty() && !o.isNull("login") }, o.optLong("desde"))
+        if (c.lembrarRevalidar && c.url != null) {
+            restaurando = true
+            thread(name = "hubweb-autenticacao") {
+                val r = consultar(c, c.url, cod, null)
+                main.post {
+                    restaurando = false
+                    when (r) {
+                        is Resultado.Recusado -> { prefs.colaboradorLembrado = ""; AppLog.historico("autenticação → lembrança recusada pelo servidor ($cod)") }
+                        is Resultado.Aceito -> aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde), true)
+                        is Resultado.Falha -> aplicarLembranca(col, false) // servidor fora do ar: não tira o acesso de quem já estava identificado
+                    }
+                }
+            }
+        } else aplicarLembranca(col, false)
+    }
+
+    private fun aplicarLembranca(col: Colaborador, revalidado: Boolean) {
+        if (colaborador != null) return
+        colaborador = col
+        atual = col
+        restaurada = true
+        AppLog.historico("autenticação → lembrado: ${col.nome} (${col.codigo})" + if (revalidado) ", conferido no servidor" else "")
+        telemetry.sendEvent("entrada", "", col.login ?: col.codigo, "autenticacao", null, null, null, dadosEvento(col).put("lembrado", true).put("revalidado", revalidado))
+    }
+
     /** Sai (o colaborador some). [motivo]: "manual", "sessao" ou "inatividade". */
     fun sair(motivo: String) {
         val col = colaborador ?: return
         colaborador = null
         atual = null
         erro = null
+        restaurada = false
+        prefs.colaboradorLembrado = "" // saiu: não lembra mais
         AppLog.historico("autenticação → saiu: ${col.nome} ($motivo)")
         telemetry.sendEvent("saida", "", col.login ?: col.codigo, "autenticacao", null, null, null, dadosEvento(col).put("motivo", motivo))
     }
 
     /** Confere o prazo da sessão e a inatividade (a cada tick). Devolve true se acabou de sair. */
     fun verificar(parado: Long): Boolean {
+        if (colaborador == null) { restaurar(); return false }
         val col = colaborador ?: return false
         val c = config
         if (c == null) { colaborador = null; atual = null; return false } // a lista tirou o bloco: ninguém mais é exigido
@@ -309,6 +380,8 @@ class Autenticacao(
             put("app", c?.app ?: false)
             put("sistemas", org.json.JSONArray(c?.sistemas?.toList().orEmpty()))
             put("identificado", colaborador != null)
+            put("lembrar", c?.lembrar ?: false)
+            put("lembrado", restaurada)
             put("tentativasErradas", prefs.authFalhas)
             put("bloqueadaAte", if (prefs.authBloqueadoAte > Relogio.agora()) DeviceStats.iso(prefs.authBloqueadoAte) else nulo)
         }
