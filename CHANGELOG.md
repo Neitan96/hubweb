@@ -7,6 +7,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.29] - 2026-12-02
+### Adicionado
+- **Com ou sem Gecko pela lista** (`atualizacao.app.gecko`): `true` ou `false` escolhe a variante do app no aparelho. Se a instalada for a outra, o app baixa e instala a pedida, mesmo sem versão nova. Sem a chave, fica a variante instalada. As Configurações mostram a variante, e a telemetria traz `atualizacao.app.gecko` e `geckoInstalado`.
+- O release do GitHub passa a trazer as duas variantes: `HubWeb-<versão>.apk` (com Gecko) e `HubWeb-<versão>-semgecko.apk.bin` (sem Gecko).
+
+### Alterado
+- Um app compilado sem Gecko, sem a chave na lista, agora continua sem Gecko ao se atualizar (antes recebia o APK público, com Gecko).
+
 ## [1.0.28] - 2026-12-02
 ### Adicionado
 - **Aberturas dos botões flutuantes**: evento `flutuante_aberto` a cada abertura (sistema em popup, app do aparelho ou calculadora), com data/hora, usuário detectado e `dados.tipo`; `eventos.flutuantes: false` desliga.

@@ -1,4 +1,6 @@
-# Gera o release assinado quando uma tag "vX.Y.Z" é enviada, e o publica no GitHub com o APK anexado.
+# Gera o release assinado quando uma tag "vX.Y.Z" é enviada, e o publica no GitHub com as duas variantes anexadas:
+# HubWeb-X.Y.Z.apk (com Gecko) e HubWeb-X.Y.Z-semgecko.apk.bin (sem Gecko; não termina em ".apk" de propósito, para as
+# versões do app até a 1.0.28 não o baixarem; para instalar à mão, renomeie para .apk).
 #
 # Segredos necessários (Settings > Secrets and variables > Actions):
 #   KEYSTORE_BASE64    o hubweb-release.jks em base64
@@ -57,32 +59,47 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Compilar (release assinado)
+      - name: Compilar as duas variantes (release assinado)
         run: |
           chmod +x gradlew
+          VER="${{ steps.versao.outputs.ver }}"
+          # Cada build limpa a pasta de saída: copiar logo depois.
           ./gradlew assembleRelease --no-daemon
+          cp "app/build/outputs/apk/release/HubWeb $VER.apk" "HubWeb-$VER.apk"
+          ./gradlew assembleRelease -PsemGecko --no-daemon
+          cp "app/build/outputs/apk/release/HubWeb $VER semgecko.apk" "HubWeb-$VER-semgecko.apk.bin"
 
-      - name: Conferir a assinatura e nomear o APK
+      - name: Conferir a assinatura e o conteúdo
         id: apk
         run: |
-          APK_ORIG=$(ls "app/build/outputs/apk/release/HubWeb ${{ steps.versao.outputs.ver }}.apk")
-          APK="HubWeb-${{ steps.versao.outputs.ver }}.apk"
-          cp "$APK_ORIG" "$APK"
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$APK" | head -3
-          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          VER="${{ steps.versao.outputs.ver }}"
+          APK="HubWeb-$VER.apk"
+          SEM="HubWeb-$VER-semgecko.apk.bin"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK" | head -3
+          "$APKSIGNER" verify --print-certs "$SEM" | head -3
+          unzip -l "$APK" | grep -q 'libxul.so' || { echo "$APK saiu sem o Gecko."; exit 1; }
+          if unzip -l "$SEM" | grep -q 'libxul.so'; then echo "$SEM saiu com o Gecko."; exit 1; fi
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "sem=$SEM" >> "$GITHUB_OUTPUT"
+          echo "sha=$(sha256sum "$APK" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "shasem=$(sha256sum "$SEM" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Publicar o release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          BASE="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
           {
             echo "**SHA-256 do APK:** \`${{ steps.apk.outputs.sha }}\`"
             echo
-            echo "Link de download: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/${{ steps.apk.outputs.apk }}"
+            echo "Link de download: $BASE/${{ steps.apk.outputs.apk }}"
+            echo
+            echo "**SHA-256 sem Gecko:** \`${{ steps.apk.outputs.shasem }}\`"
+            echo
+            echo "Link de download sem Gecko (renomeie para .apk): $BASE/${{ steps.apk.outputs.sem }}"
             echo
           } > notas.md
-          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" \
+          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" "${{ steps.apk.outputs.sem }}" \
             --title "HubWeb ${{ steps.versao.outputs.ver }}" \
             --notes-file notas.md --generate-notes

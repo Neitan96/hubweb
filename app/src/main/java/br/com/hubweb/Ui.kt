@@ -742,7 +742,10 @@ fun SettingsScreen(
             }
         }
         Text(tips.resumo(), style = MaterialTheme.typography.bodySmall)
-        Text("Versão instalada: ${updater.versaoInstalada} (código ${updater.codigoInstalado})", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "Versão instalada: ${updater.versaoInstalada} (código ${updater.codigoInstalado}), ${AppUpdater.nomeVariante(updater.geckoInstalado)}",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text(updater.resumo(), style = MaterialTheme.typography.bodySmall)
         UpdateStatus.mensagem?.let {
             Text(it + if (updater.baixando && updater.progresso >= 0) " ${updater.progresso}%" else "", style = MaterialTheme.typography.bodySmall)

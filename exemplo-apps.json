@@ -193,6 +193,8 @@
       "espalharSegundos": 300,
       "ativo": true,
       "somenteConfiguracoes": false,
+      "gecko": true,
+      "gecko_doc": "OPCIONAL. Variante do app neste aparelho: true = com o motor Gecko (Firefox, APK de cerca de 90 MB), false = sem (cerca de 8 MB; os sistemas 'gecko' abrem no webview). Se a instalada for a outra, o app baixa e instala a pedida, mesmo sem versão nova (precisa de um Release a partir da 1.0.29, igual ou acima da instalada e dentro de versaoMaxima). Sem o campo, o aparelho fica com a variante que já tem. A lista é a mesma para quem a baixa: para variar por aparelho, entregue um JSON diferente a cada um.",
       "versaoMaxima": "1.0.30",
       "versaoMinima": "1.0.20",
       "versaoMinima_doc": "OPCIONAL. Versão MÍNIMA permitida do app: o aparelho com versão menor fica BLOQUEADO (some a logo e todos os sistemas, com a mensagem 'atualize o app') até atualizar. Para isso o app oferece a atualização mesmo fora da etapa (rollout), com 'ativo' false ou com 'somenteConfiguracoes'. Se a versaoMinima for maior que a versaoMaxima, vale a mínima. Use ao corrigir uma falha de segurança.",

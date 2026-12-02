@@ -94,7 +94,7 @@ Campos de cada item de `apps`:
 | `barra` | não | tudo visível | Objeto com `visivel`, `voltar`, `atualizar` e `inicio`: barra já aberta ou oculta e quais botões ela tem (veja "Personalização do hub e da barra dos sistemas") |
 | `leitorCamera` | não | `false` | Mostra na barra do item um botão para ler código de barras/QR pela câmera (veja "Leitor de código pela câmera") |
 | `leitorSufixo` | não | `"enter"` | O que enviar depois do código: `"enter"`, `"tab"` ou `""` (nada) |
-| `motor` | não | `motorPadrao` da raiz (senão `"webview"`) | **Protótipo.** O `motorPadrao` (campo `"motorPadrao": "gecko"` na raiz do JSON) vale para todos os apps; o `motor` do app vence. `"gecko"` abre o sistema no Firefox embutido (GeckoView), para aparelhos cujo WebView do sistema é antigo demais. `"auto"` escolhe sozinho, aparelho por aparelho: usa o Gecko só quando a versão principal do WebView é menor que `webviewMinimo` (campo na raiz do JSON, padrão `80`) e o WebView normal no resto; se a versão não puder ser lida, fica no WebView. A versão do WebView de cada aparelho vai na telemetria em `dispositivo.webview`. O Gecko vai em todas as builds (APK ~50 MB maior; só arm64: em outros aparelhos, ou numa build `gradlew assembleRelease -PsemGecko`, o item abre no WebView normal). No Gecko funcionam: barra configurável, detecção de usuário (menos o tipo `cookie`), leitor físico do coletor, upload, download (vai para Downloads), câmera (`permitirCamera`) e janelas `alert`/`confirm`/`prompt`; ainda faltam o botão do leitor por câmera (`leitorCamera`) e o login por crachá |
+| `motor` | não | `motorPadrao` da raiz (senão `"webview"`) | **Protótipo.** O `motorPadrao` (campo `"motorPadrao": "gecko"` na raiz do JSON) vale para todos os apps; o `motor` do app vence. `"gecko"` abre o sistema no Firefox embutido (GeckoView), para aparelhos cujo WebView do sistema é antigo demais. `"auto"` escolhe sozinho, aparelho por aparelho: usa o Gecko só quando a versão principal do WebView é menor que `webviewMinimo` (campo na raiz do JSON, padrão `80`) e o WebView normal no resto; se a versão não puder ser lida, fica no WebView. A versão do WebView de cada aparelho vai na telemetria em `dispositivo.webview`. O Gecko vai em todas as builds (APK ~50 MB maior; só arm64: em outros aparelhos, ou numa build sem Gecko, `gradlew assembleRelease -PsemGecko` ou `atualizacao.app.gecko: false`, o item abre no WebView normal). No Gecko funcionam: barra configurável, detecção de usuário (menos o tipo `cookie`), leitor físico do coletor, upload, download (vai para Downloads), câmera (`permitirCamera`) e janelas `alert`/`confirm`/`prompt`; ainda faltam o botão do leitor por câmera (`leitorCamera`) e o login por crachá |
 | `barra.posicao` | não | `"topo"` | Onde fica a barra do sistema (launcher, voltar, atualizar, início): `"topo"` ou `"baixo"`. Igual no WebView e no Gecko (junto de `barra.visivel`, `barra.voltar`, `barra.atualizar`, `barra.inicio`) |
 | `recarregarAoMudar` | não | `true` | Se a `urlInicial` tem variáveis (`{usuario}`, `{ssid}`, `{nome}`, `{versaoLista}`...), volta à `urlInicial` quando o valor de alguma delas muda. Variáveis que mudam o tempo todo (`bateria`, `carregando`, `sinalDbm`, `ramLivreMb`, `armazenamentoLivreMb`, `hora`, `data`, `lat`, `lon`, `sistemaAnterior`) são ignoradas na comparação. Verifica a cada 15 s. `false` desliga |
 | `atualizacaoAuto` | não | desligada | Recarrega a página do sistema sozinha de tempos em tempos, e pode deixar o usuário ligar/desligar. Objeto (ou número de minutos, `true`/`false`); todas as chaves, o padrão da raiz (`atualizacaoAutoPadrao`) e o botão do usuário em "Atualização automática dos sistemas" |
@@ -915,7 +915,7 @@ Campos do `payload` (os nomes abaixo são relativos a ele):
 | `politicas` | objeto | Segurança em vigor: `bloqueio` (motivo: `desativado`, `versao`, `seguranca`, `semLista` ou `null`), `mensagem` (a mensagem mostrada no bloqueio), `rede` e `cerca` (texto do estado), `adulterado[]` (sinais encontrados), `desvioRelogioSegundos`, `versaoMinimaAtendida`, `capturaBloqueada` (captura de tela proibida agora), `redeAtual` (`tipo` = `wifi`, `movel`, `ethernet`, `nenhuma` ou `outra`; no Wi-Fi, `ssid` e `bssid`, `null` sem a permissão de localização) e `redesPermitidas` (quantidade na lista, ou `null`) |
 | `relogio` | objeto | Hora do servidor: `sincronizadoNestaExecucao`, `ultimaSincronizacaoEm` (UTC, `null` se nunca) e `desvioSegundos` (servidor menos aparelho) |
 | `configuracoes` | objeto | Proteção das Configurações: `senhaDefinida`, `tentativasErradas` (seguidas), `tentativasMaximas`, `bloqueada` e `bloqueadaAte` (UTC, `null` se livre) |
-| `atualizacao` | objeto | Regras em vigor: `lista`, `dicas` e `app`, cada uma com `ativo`, `somenteConfiguracoes` e `intervaloMinimoSegundos`; a `lista` também `botaoNoHub` (efetivo) e `segundoPlanoHoras`; o `app` também `versaoMinima`, `versaoMaxima`, `rolloutPercentual`, `noRollout` (este aparelho já entra na etapa) e `urgente` (abaixo da versão mínima) |
+| `atualizacao` | objeto | Regras em vigor: `lista`, `dicas` e `app`, cada uma com `ativo`, `somenteConfiguracoes` e `intervaloMinimoSegundos`; a `lista` também `botaoNoHub` (efetivo) e `segundoPlanoHoras`; o `app` também `versaoMinima`, `versaoMaxima`, `rolloutPercentual`, `noRollout` (este aparelho já entra na etapa), `urgente` (abaixo da versão mínima), `gecko` (variante pedida pela lista; `null` sem a chave) e `geckoInstalado` |
 | `segundoPlano` | objeto | Busca da lista com o app fechado: `horas` (efetivo; 0 = desligada), `ultimaEm` (UTC, `null` se nunca rodou) e `resultado` (`atualizada` ou `falhou: ...`) |
 | `notificacoes` | objeto | `estado` (`ligadas`, `desligadas` ou `sem_bloco`), `frequenciaSegundos`, `ultimaConsultaEm` (UTC da última consulta que deu certo), `erro` (da última consulta, ou `null`), `alertasAtivos`, `popupNaTela` (`id` ou `null`), `popupsNaFila`, `ultimoPopup` (`id` do último encerrado) e `audioGuardado` (`arquivos`, `bytes` e `limiteMb` dos áudios guardados no aparelho) |
 | `registroUso` | objeto | Registro de uso detalhado: `ativo`, `pendentes` (registros esperando confirmação), `ultimoEnvioEm` e `erro` |
@@ -1157,17 +1157,39 @@ O app procura versão nova sozinho no **GitHub Releases** do projeto (o reposit�
 "atualizacao": { "app": { "ativo": true, "intervaloMinimoSegundos": 21600, "quando": ["abrir", "hub"], "espalharSegundos": 300 } }
 ```
 
+- **`gecko`** (`true` ou `false`): escolhe a variante do app **neste aparelho**, com ou sem o motor Gecko (Firefox). Veja "Com ou sem Gecko", abaixo. Sem o campo, o aparelho fica com a que já tem.
 - **`versaoMaxima`** (ex.: `"1.0.30"`): o app só atualiza **até essa versão**, inclusive. Com ela, o app olha os Releases recentes e oferece a maior versão que não passa do teto; versão mais nova no GitHub é ignorada. Assim a atualização só avança quando você sobe o número (ou tira o campo para liberar a mais nova). Quem já está acima do teto não volta atrás. Combina com `rollout`: o teto define até onde, o `rollout` define quem. Sem o campo, vale sempre a versão mais nova.
 - **`ativo`: `false` desliga a verificação por completo** (sem consulta ao GitHub, sem aviso e sem o botão nas Configurações). Padrão `true`.
 - Os demais campos são os da regra da lista (veja "Atualização da lista e das dicas"). Padrão: a cada **6 h**, ao abrir o app e ao voltar ao hub. O intervalo fica guardado no aparelho.
 - **Como acha a versão:** consulta o último Release (não rascunho, não pré-lançamento) e compara a tag (`v1.0.4`) com o `versionName` instalado. A consulta é anônima: o GitHub limita cerca de 60 por hora por endereço IP, então com muitos aparelhos na mesma rede mantenha o intervalo longo e use `espalharSegundos`.
-- **O que baixa:** o primeiro anexo `.apk` do Release. O SHA-256 vem do próprio GitHub (campo `digest` do arquivo) ou, na falta dele, da linha "SHA-256 do APK" da descrição, que o workflow de release escreve.
+- **O que baixa:** com Gecko, o primeiro anexo `.apk` do Release; sem Gecko, o anexo `-semgecko.apk.bin`. O SHA-256 vem do próprio GitHub (campo `digest` do arquivo); no APK com Gecko, na falta dele, vale a linha "SHA-256 do APK" da descrição, que o workflow de release escreve.
 - **Aparelho comum:** quando o hub aparece, há um aviso "Nova versão do HubWeb" com **Atualizar** e **Depois**. Na primeira vez o Android pede para liberar **"Instalar apps desconhecidos"** para o HubWeb; depois, o usuário **confirma a instalação** na tela do Android. Não há como instalar sem essa confirmação.
 - **Device owner:** a instalação é **silenciosa**, feita sozinha quando o hub está na tela (para não derrubar um sistema em uso). O app fecha ao atualizar e tenta reabrir; o Android pode impedir isso em segundo plano.
 - **Nas Configurações:** aparecem a versão instalada, a situação, o andamento e os botões **Verificar atualização do app** e **Atualizar o app agora**.
 - **Segurança:** só https, só arquivos do próprio repositório (`github.com/<REPO>/releases/download/...`), SHA-256 conferido, pacote e `versionCode` conferidos, e o Android só aceita se a **assinatura for a mesma** do app instalado. Guarde bem a chave (`.jks`): quem a tem e consegue publicar um Release atualiza todos os aparelhos.
 - **Para publicar uma atualização:** suba `versionCode` e `versionName` em `app/build.gradle.kts` e envie a tag `vX.Y.Z` (o workflow `release.yml` compila, assina e cria o Release). Não é preciso mexer na lista.
 - **Play Store:** a política da loja não permite que um app instalado por ela se atualize por conta própria. Em versão publicada lá, retire o `AppUpdate.kt`, a permissão `REQUEST_INSTALL_PACKAGES` e os dois receivers do manifesto.
+
+### Com ou sem Gecko
+Cada Release traz duas variantes do mesmo app, com a mesma assinatura:
+
+| Variante | Arquivo no Release | Tamanho aproximado |
+|---|---|---|
+| Com Gecko | `HubWeb-<versão>.apk` | 90 MB |
+| Sem Gecko | `HubWeb-<versão>-semgecko.apk.bin` (para instalar à mão, renomeie para `.apk`) | 8 MB |
+
+O arquivo sem Gecko não termina em `.apk` de propósito: os apps até a 1.0.28 pegam o primeiro `.apk` e continuam recebendo o com Gecko.
+
+```json
+"atualizacao": { "app": { "gecko": false } }
+```
+
+- Se a variante instalada for diferente da pedida, o app baixa e instala a pedida, **mesmo sem versão nova** (reinstala a mesma versão). Quando a lista muda a chave, a consulta não espera o intervalo mínimo (continuam valendo `quando` e `espalharSegundos`).
+- A troca segue as demais regras do bloco: `ativo`, `somenteConfiguracoes`, `rollout`, `versaoMaxima` e a confirmação do usuário em aparelho sem device owner.
+- Precisa de um Release **a partir da 1.0.29**, igual ou acima da versão instalada (o app nunca volta de versão). O aparelho também precisa já estar na 1.0.29 ou acima: as anteriores ignoram a chave.
+- Os dados e as configurações ficam. Sem Gecko, os sistemas `gecko` abrem no WebView, e é preciso entrar de novo neles (o login é separado por motor).
+- A chave vale para todos os aparelhos que baixam a mesma lista. Para variar por aparelho, entregue um JSON diferente a cada um.
+- A telemetria informa em `atualizacao.app` a variante pedida (`gecko`) e a instalada (`geckoInstalado`); as Configurações mostram a instalada ao lado da versão.
 
 ## Atualização da lista e das dicas (muitos aparelhos)
 
@@ -1374,7 +1396,7 @@ APK em `app/build/outputs/apk/debug/HubWeb <versão> debug.apk`.
 
 **Versão:** suba `versionCode` e `versionName` em `app/build.gradle.kts` a cada APK que for distribuir.
 
-**Release automático (GitHub Actions):** o workflow `.github/workflows/release.yml` compila, assina e publica o release quando você envia uma tag `vX.Y.Z` (ela precisa ser igual ao `versionName`). Cadastre antes, em *Settings → Secrets and variables → Actions*, os segredos `KEYSTORE_BASE64` (o `.jks` em base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`. Depois: suba a versão, faça o commit e rode `git tag v1.0.4 && git push origin v1.0.4`. O release sai com o `HubWeb-<versão>.apk` e o SHA-256 na descrição, que o app usa para achar e conferir a atualização (a lista não precisa ser alterada). O workflow `build.yml` valida os JSON de exemplo, roda os testes automatizados e compila o debug a cada push e pull request.
+**Release automático (GitHub Actions):** o workflow `.github/workflows/release.yml` compila, assina e publica o release quando você envia uma tag `vX.Y.Z` (ela precisa ser igual ao `versionName`). Cadastre antes, em *Settings → Secrets and variables → Actions*, os segredos `KEYSTORE_BASE64` (o `.jks` em base64), `KEYSTORE_PASSWORD`, `KEY_ALIAS` e `KEY_PASSWORD`. Depois: suba a versão, faça o commit e rode `git tag v1.0.4 && git push origin v1.0.4`. O release sai com o `HubWeb-<versão>.apk` (com Gecko), o `HubWeb-<versão>-semgecko.apk.bin` (sem Gecko) e o SHA-256 de cada um na descrição, que o app usa para achar e conferir a atualização (a lista não precisa ser alterada). O workflow `build.yml` valida os JSON de exemplo, roda os testes automatizados e compila o debug a cada push e pull request.
 
 Este README e os exemplos (`exemplo-apps.json`, `exemplo-dicas.json`) são copiados para dentro do app a cada build; edite sempre os da raiz do projeto.
 

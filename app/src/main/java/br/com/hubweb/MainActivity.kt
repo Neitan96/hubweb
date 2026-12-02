@@ -297,7 +297,8 @@ class MainActivity : ComponentActivity() {
                     put("app", regra(at.app)
                         .put("versaoMinima", at.app.versaoMinima ?: nulo).put("versaoMaxima", at.app.versaoMaxima ?: nulo)
                         .put("rolloutPercentual", at.app.rollout?.percentual ?: nulo)
-                        .put("noRollout", updater.liberado).put("urgente", updater.urgente))
+                        .put("noRollout", updater.liberado).put("urgente", updater.urgente)
+                        .put("gecko", at.app.gecko ?: nulo).put("geckoInstalado", updater.geckoInstalado))
                 })
                 // Busca da lista com o app fechado (WorkManager): a última vez e o resultado.
                 put("segundoPlano", org.json.JSONObject().apply {
@@ -375,21 +376,24 @@ class MainActivity : ComponentActivity() {
                 // Atualização do app: device owner instala sozinho (no hub, para não derrubar um sistema em uso);
                 // nos demais aparelhos o hub mostra o aviso.
                 val novo = updater.nova
-                LaunchedEffect(screen) {
+                // Também quando a lista muda a variante (`atualizacao.app.gecko`).
+                LaunchedEffect(screen, updater.geckoPedido) {
                     if (screen == Screen.LAUNCHER) updater.verificar(gatilho = "hub")
                 }
-                LaunchedEffect(screen, novo?.versao, updater.disponivel) {
+                // Versão + variante: a troca de Gecko não muda o número.
+                val chaveNovo = novo?.let { "${it.versao}:${it.gecko}" }
+                LaunchedEffect(screen, chaveNovo, updater.disponivel) {
                     if (screen == Screen.LAUNCHER && novo != null && updater.disponivel && updater.deviceOwner && (updater.automatico || updater.urgente) &&
-                        autoVersao != novo.versao
+                        autoVersao != chaveNovo
                     ) {
-                        autoVersao = novo.versao
+                        autoVersao = chaveNovo.orEmpty()
                         updater.instalar()
                     }
                 }
                 AppUpdateDialog(
                     updater,
-                    mostrar = screen == Screen.LAUNCHER && (updater.automatico || updater.urgente) && !updater.deviceOwner && novo?.versao != adiadoVersao,
-                    onDepois = { adiadoVersao = novo?.versao ?: "" },
+                    mostrar = screen == Screen.LAUNCHER && (updater.automatico || updater.urgente) && !updater.deviceOwner && chaveNovo != adiadoVersao,
+                    onDepois = { adiadoVersao = chaveNovo ?: "" },
                 )
                 val alertaAgora = notif.alerta
                 val reduzir = alertaAgora != null && alertaAgora.reduzir

@@ -120,6 +120,8 @@ class RegraAtualizacao(
     val versaoMaxima: String? = null,
     /** Versão mínima permitida: abaixo dela o aparelho bloqueia os sistemas até atualizar (só vale em `atualizacao.app`). */
     val versaoMinima: String? = null,
+    /** Variante do app: true = com Gecko, false = sem; null = a que está instalada (só vale em `atualizacao.app`). */
+    val gecko: Boolean? = null,
 )
 
 /**
@@ -976,6 +978,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     ?.takeIf { Regex("\\d+(\\.\\d+)*").matches(it) },
                 versaoMinima = o.str("versaoMinima")?.trim()?.removePrefix("v")?.removePrefix("V")
                     ?.takeIf { Regex("\\d+(\\.\\d+)*").matches(it) },
+                gecko = o.opt("gecko") as? Boolean,
                 rollout = o.optJSONObject("rollout")?.let { r ->
                     Rollout(
                         percentual = r.optInt("percentual", 100).coerceIn(0, 100),

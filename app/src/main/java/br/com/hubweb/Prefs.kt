@@ -187,6 +187,11 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("appTentativaEm", 0)
         set(v) = sp.edit().putLong("appTentativaEm", v).apply()
 
+    /** Variante (com ou sem Gecko) pedida na última consulta; null = nunca consultou. */
+    var appTentativaGecko: Boolean?
+        get() = if (sp.contains("appTentativaGecko")) sp.getBoolean("appTentativaGecko", true) else null
+        set(v) = sp.edit().apply { if (v == null) remove("appTentativaGecko") else putBoolean("appTentativaGecko", v) }.apply()
+
     var appVerificadoEm: Long
         get() = sp.getLong("appVerificadoEm", 0)
         set(v) = sp.edit().putLong("appVerificadoEm", v).apply()

@@ -80,8 +80,10 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 24
         targetSdk = 36
-        versionCode = 29
-        versionName = "1.0.28"
+        versionCode = 30
+        versionName = "1.0.29"
+        // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
+        buildConfigField("boolean", "GECKO", gecko.toString())
         buildConfigField("String", "EMPRESA_URL", (empProps.getProperty("configUrl") ?: "").trim().paraBuildConfig())
         buildConfigField("String", "EMPRESA_TOKEN", (empProps.getProperty("token") ?: "").trim().paraBuildConfig())
         buildConfigField("String", "EMPRESA_CHAVE", (empProps.getProperty("chave") ?: "").trim().paraBuildConfig())
