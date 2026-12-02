@@ -99,8 +99,9 @@ Campos de cada item de `apps`:
 | `recarregarAoMudar` | não | `true` | Se a `urlInicial` tem variáveis (`{usuario}`, `{ssid}`, `{nome}`, `{versaoLista}`...), volta à `urlInicial` quando o valor de alguma delas muda. Variáveis que mudam o tempo todo (`bateria`, `carregando`, `sinalDbm`, `ramLivreMb`, `armazenamentoLivreMb`, `hora`, `data`, `lat`, `lon`, `sistemaAnterior`) são ignoradas na comparação. Verifica a cada 15 s. `false` desliga |
 | `atualizacaoAuto` | não | desligada | Recarrega a página do sistema sozinha de tempos em tempos, e pode deixar o usuário ligar/desligar. Objeto (ou número de minutos, `true`/`false`); todas as chaves, o padrão da raiz (`atualizacaoAutoPadrao`) e o botão do usuário em "Atualização automática dos sistemas" |
 | `pagina` | não | `0` (automática) | Número da página do hub (1, 2, 3...) em que o cartão aparece, quando o hub tem páginas. Se algum item tiver `pagina`, as páginas seguem esses números (item sem `pagina` vai para a 1). Veja `aparencia.itensPorPagina` |
-| `pacote` | não | | Nome do pacote de um **app instalado no aparelho** (ex.: `com.android.chrome`). O cartão aparece no hub e abre esse app no lugar de uma URL (o item não precisa de `urlInicial`). O ícone é o do próprio app, ou o `icone` em base64. Valem `horarios`, `pin`, `autenticar` e o bloqueio do aparelho. Sempre é cartão do hub (nunca flutuante). Se o app não estiver instalado, mostra um aviso (o texto é `avisoNaoInstalado`, opcional). No kiosk com device owner, o pacote é liberado para abrir. O app abre **fora do HubWeb**: o evento `app_aberto` (com `dados.pacote`) sai ao abrir e, ao voltar, o tempo fora entra no `uso` da telemetria e no evento `app_fechado` (veja `medirTempo`) |
+| `pacote` | não | | Nome do pacote de um **app instalado no aparelho** (ex.: `com.android.chrome`). O cartão aparece no hub e abre esse app no lugar de uma URL (o item não precisa de `urlInicial`). O ícone é o do próprio app, ou o `icone` em base64. Valem `horarios`, `pin`, `autenticar` e o bloqueio do aparelho. Também pode ser **botão flutuante** (`flutuante: true`, com `flutuanteObrigatorio`, `flutuanteInicial`, `flutuanteTravado` e `flutuantePosicao`): o botão é um **atalho** que abre o app em tela cheia (o Android não deixa mostrar um app dentro de um popup) e só aparece dentro do HubWeb. Com `hub: false` fica só o botão; sem `flutuante`, é sempre cartão do hub. Se o app não estiver instalado, mostra um aviso (o texto é `avisoNaoInstalado`, opcional). No kiosk com device owner, o pacote é liberado para abrir. O app abre **fora do HubWeb**: o evento `app_aberto` (com `dados.pacote`) sai ao abrir e, ao voltar, o tempo fora entra no `uso` da telemetria e no evento `app_fechado` (veja `medirTempo`) |
 | `autenticar` | não | `false` | `true` faz o sistema só abrir depois de o colaborador se identificar (veja "Autenticação do colaborador"). Também vale listar o nome em `autenticacao.sistemas` |
+| `uso` | não | segue o bloco `uso` | `false` não registra o uso deste sistema; ou `{"ativo", "ociosoSegundos", "movimento"}` para limites próprios (veja "Registro de uso") |
 | `lembrarColaborador` | não | segue `autenticacao.lembrar` | `true` ou `false`: lembra (ou não) o colaborador que se identificou para abrir este sistema entre aberturas do app (veja "Lembrar o colaborador" em Autenticação) |
 | `medirTempo` | não | `true` | Só em apps do aparelho (`pacote`): conta o tempo fora do HubWeb desde que o app foi aberto até o usuário voltar, soma ao `uso` da telemetria (pelo nome do item) e manda o evento `app_fechado` (`dados.segundos`, `dados.pacote`). `false` desliga a contagem (`app_aberto` continua). Mede o tempo longe do HubWeb, não só dentro do app; se o Android encerrar o HubWeb nesse intervalo, a medida se perde |
 
@@ -181,6 +182,72 @@ O bloco `comandos` da lista manda o aparelho fazer algo uma vez. Como a lista é
 - **`alvo`** (opcional): só o aparelho com esse nome (do Android ou do app), id ou serial obedece.
 - Para um comando que **se repete** num horário (todo dia, data fixa, intervalo), use as "Rotinas programadas" (abaixo).
 - **Resposta:** cada comando executado volta como evento `comando` (`fonte` = o `id`; bloco `erro` com `categoria: "comando"`, `tipo` e `resultado`: `ok`, `verificando`, `aparelho em uso`, `sistema não encontrado ou fora do horário` ou `erro: ...`).
+
+## Registro de uso
+
+Com o bloco `uso` na raiz da lista, o aparelho registra **cada período de uso**: o que estava na tela, quando começou, quando terminou e quanto dele houve atividade. Sem o bloco, nada é registrado. **O texto digitado nunca é guardado**, só a quantidade de interações. Como é monitoramento de pessoas, avise os usuários (LGPD).
+
+```json
+"uso": { "ativo": true, "batimentoSegundos": 10, "envioSegundos": 300, "ociosoSegundos": 60,
+         "movimento": true, "paradoSegundos": 30, "retencaoDias": 30, "hub": true, "url": null, "token": null }
+```
+
+| Chave | Padrão | O que faz |
+|---|---|---|
+| `ativo` | `true` | `false` desliga |
+| `url` / `token` | os da telemetria | Destino próprio (só https). Sem telemetria, usa o dos eventos |
+| `batimentoSegundos` | 10 | Intervalo da gravação no aparelho (5 a 300): o máximo que se perde se o app for encerrado |
+| `envioSegundos` | 300 | Intervalo do envio (30 a 86400); também envia ao abrir o app |
+| `ociosoSegundos` | 60 | Sem interação por mais que isso, deixa de contar como ativo (5 a 3600) |
+| `movimento` / `paradoSegundos` | `true` / 30 | Mede pelo acelerômetro o tempo com o aparelho parado |
+| `retencaoDias` | 30 | Quanto tempo um registro não enviado é guardado (1 a 365) |
+| `hub` | `true` | Registra também o tempo no hub |
+
+No item de `apps`: `"uso": false` não registra o sistema; `"uso": {"ociosoSegundos": 300, "movimento": false}` muda os limites só dele (painéis, por exemplo).
+
+**Quando um registro começa e termina.** Começa quando algo vai para a tela e termina na troca (`motivo`): `trocou` (outro sistema, hub, configurações), `trocou_usuario`, `saiu_do_app`, `tela_apagada`, `suspenso` (o aparelho dormiu), `voltou` (voltou de um app do aparelho), `desligado` (a lista tirou o registro) ou `interrompido` (o app foi encerrado; vale o último batimento). Abrir o leitor de código ou o seletor de arquivos não encerra o período.
+
+**Envio** (`tipo: "uso"`). Vai tudo o que está pendente, em lotes de até 500, mais o período em andamento (`aberto: true`):
+
+```json
+{ "tipo": "uso", "payload": { "timestamp": "2026-12-02T13:15:30Z", "dispositivo": { "id": "9f3a...", "nome": "COLETOR-07" },
+  "registros": [ { "id": "8f2c1a...", "tipo": "sistema", "sistema": "WMS", "pacote": null,
+    "inicio": "2026-12-02T13:00:00Z", "fim": "2026-12-02T13:15:30Z", "segundos": 930,
+    "segundosAtivos": 410, "segundosParado": 380, "maiorPausa": 245,
+    "toques": 87, "teclas": 12, "digitacoes": 34, "leituras": 12,
+    "usuario": "joao", "colaborador": { "codigo": "12345", "nome": "João", "login": "joao", "desde": "2026-12-02T12:58:00Z" },
+    "aberto": true, "motivo": null } ] } }
+```
+
+| Campo do registro | Descrição |
+|---|---|
+| `id` | Único por período. O servidor **insere se for novo e atualiza se já existir** |
+| `tipo` | `sistema`, `flutuante` (popup), `app` (app do aparelho), `hub` ou `configuracoes` |
+| `inicio` / `fim` | UTC, pela hora do servidor; a duração vem do relógio interno, que não muda se alterarem a data |
+| `segundos` | Tempo na tela |
+| `segundosAtivos` | Parte com interação (cada uma vale por `ociosoSegundos`) |
+| `segundosParado` | Parte com o aparelho sem se mexer; `null` sem acelerômetro ou com `movimento: false` |
+| `maiorPausa` | Maior intervalo sem interação, em segundos |
+| `toques`, `teclas`, `digitacoes`, `leituras` | Contagens: toques, teclas físicas (inclui leitor em modo teclado), alterações em campos pelo teclado da tela, leituras (câmera ou Ctrl+V do coletor) |
+| `usuario` / `colaborador` | Usuário detectado no sistema (se houver detecção) e colaborador identificado |
+| `aberto` | `true` = ainda em andamento |
+
+O aparelho **só apaga um registro quando o servidor responde 2xx**; por isso o receptor precisa gravar o tipo `uso` antes de você ligar o bloco. Reenvios são normais: use o `id`.
+
+```sql
+INSERT INTO hubweb_uso (id, dispositivo, sistema, inicio, fim, segundos, aberto) VALUES (...)
+ON CONFLICT (id) DO UPDATE SET fim = EXCLUDED.fim, segundos = EXCLUDED.segundos, aberto = EXCLUDED.aberto
+WHERE hubweb_uso.aberto AND EXCLUDED.segundos >= hubweb_uso.segundos;
+```
+
+**Limites.**
+- Em apps do aparelho (`pacote`) só há a duração (os campos de interação vão `null`); se o Android encerrar o HubWeb enquanto o outro app está na frente, o registro fecha no último batimento.
+- No motor Gecko, o toque conta, mas a digitação pelo teclado da tela não.
+- Quem só lê a tela aparece como não ativo.
+- O movimento é um indício: um aparelho preso num suporte fica parado mesmo em uso.
+- Apagar os dados do app ou desinstalar perde o que não foi enviado.
+
+A telemetria traz o bloco `registroUso` (`ativo`, `pendentes`, `ultimoEnvioEm`, `erro`). Isto é separado do bloco `uso` da telemetria, que continua somando o tempo por sistema.
 
 ## Rotinas programadas
 
@@ -550,7 +617,7 @@ Objeto `telemetria` na raiz do JSON. Enquanto o app está **aberto em primeiro p
 | `frequenciaSegundos` | 60 | Intervalo entre envios; mínimo 10, máximo 86400 |
 | `token` | token da lista | `Authorization: Bearer`. Se ausente, usa o token configurado no app, desde que a URL seja do mesmo servidor da lista |
 | `localizacao` | `true` | `false` não pede nem envia localização |
-| `excluir` | nenhum | Lista de blocos do payload que **não** vão no envio, para reduzir o tamanho: `hardware`, `seguranca`, `uso`, `usuarios`, `usuarioAtual`, `localizacao`, `rede`, `bateria`, `app`, `lista`, `dicas`, `politicas`, `relogio`, `configuracoes`, `atualizacao`, `segundoPlano`, `notificacoes`, `autenticacao`, `colaborador`, `comandos`, `permissoes`. `timestamp` e `dispositivo` sempre vão. Cuidado com `uso`: o que ele acumula é descartado depois de cada envio. Ex.: `"excluir": ["permissoes", "hardware"]` |
+| `excluir` | nenhum | Lista de blocos do payload que **não** vão no envio, para reduzir o tamanho: `hardware`, `seguranca`, `uso`, `usuarios`, `usuarioAtual`, `localizacao`, `rede`, `bateria`, `app`, `lista`, `dicas`, `politicas`, `relogio`, `configuracoes`, `atualizacao`, `segundoPlano`, `notificacoes`, `autenticacao`, `colaborador`, `comandos`, `permissoes`, `registroUso`. `timestamp` e `dispositivo` sempre vão. Cuidado com `uso`: o que ele acumula é descartado depois de cada envio. Ex.: `"excluir": ["permissoes", "hardware"]` |
 
 Conteúdo do `payload` (resumido). Todo POST tem o formato `{ "tipo": "telemetria", "payload": { ... } }`; a **referência completa**, com o envelope, as variações e comandos de teste, está em "Payloads: o que o app envia e recebe". O seu servidor recebe assim:
 
@@ -612,7 +679,7 @@ Campos comuns: `regex` (aplicado ao valor lido; usa o grupo 1 se houver), `campo
 
 Por padrão os eventos vão para o **mesmo endpoint da telemetria** (o campo `tipo` do envelope diferencia, veja "Payloads"). Para mandar para um endereço próprio, ou desligar, use o bloco `eventos` na raiz do JSON:
 ```json
-"eventos": { "url": "https://api.exemplo.com/hubweb/eventos", "token": "opcional", "ativo": true, "erros": true }
+"eventos": { "url": "https://api.exemplo.com/hubweb/eventos", "token": "opcional", "ativo": true, "erros": true, "flutuantes": true }
 ```
 Sem `url`, vale o endpoint da telemetria. `"ativo": false` desliga os eventos; `"erros": false` desliga só os eventos de erro do app (veja "Eventos de erro"). Precisa ser `https`. O token é opcional; sem ele vale o da telemetria (se o destino for o mesmo) ou o da lista (se for o mesmo servidor).
 
@@ -851,6 +918,7 @@ Campos do `payload` (os nomes abaixo são relativos a ele):
 | `atualizacao` | objeto | Regras em vigor: `lista`, `dicas` e `app`, cada uma com `ativo`, `somenteConfiguracoes` e `intervaloMinimoSegundos`; a `lista` também `botaoNoHub` (efetivo) e `segundoPlanoHoras`; o `app` também `versaoMinima`, `versaoMaxima`, `rolloutPercentual`, `noRollout` (este aparelho já entra na etapa) e `urgente` (abaixo da versão mínima) |
 | `segundoPlano` | objeto | Busca da lista com o app fechado: `horas` (efetivo; 0 = desligada), `ultimaEm` (UTC, `null` se nunca rodou) e `resultado` (`atualizada` ou `falhou: ...`) |
 | `notificacoes` | objeto | `estado` (`ligadas`, `desligadas` ou `sem_bloco`), `frequenciaSegundos`, `ultimaConsultaEm` (UTC da última consulta que deu certo), `erro` (da última consulta, ou `null`), `alertasAtivos`, `popupNaTela` (`id` ou `null`), `popupsNaFila`, `ultimoPopup` (`id` do último encerrado) e `audioGuardado` (`arquivos`, `bytes` e `limiteMb` dos áudios guardados no aparelho) |
+| `registroUso` | objeto | Registro de uso detalhado: `ativo`, `pendentes` (registros esperando confirmação), `ultimoEnvioEm` e `erro` |
 | `colaborador` | objeto ou `null` | Colaborador identificado (`codigo`, `nome`, `login`, `desde`); `null` se ninguém |
 | `autenticacao` | objeto | `ativa`, `app`, `sistemas[]`, `identificado`, `tentativasErradas` e `bloqueadaAte` (UTC, `null` se livre) |
 | `comandos` | objeto | `pendentes` (da lista, ainda não executados neste aparelho) e `ultimo` (`id`, `tipo`, `em` e `resultado` do último executado, ou `null`); `rotinas` (das rotinas programadas): `total`, `ativas`, `ultima` (`id`, `tipo`, `em`, `resultado`) e `proxima` (`id`, `tipo`, `em`) |
@@ -983,9 +1051,11 @@ Logout (`usuario` é quem saiu):
 | `fonte` | Tipo da detecção que gerou o evento. No logout de um crachá desligado pelo timeout de inatividade, vale `timeout` |
 | `usuarioAnterior` | Só na `troca`; senão `null` |
 | `colaborador` | O colaborador identificado agora (`codigo`, `nome`, `login`, `desde`), ou `null` (bloco `autenticacao`) |
-| `dados` | Só em alguns eventos (`entrada`, `saida`, `entrada_recusada`, `app_aberto`, `app_fechado`): informações extras do evento |
+| `dados` | Só em alguns eventos (`entrada`, `saida`, `entrada_recusada`, `app_aberto`, `app_fechado`, `flutuante_aberto`): informações extras do evento |
 
 **Quando cada evento sai:** `login` na primeira vez que a detecção vê um login; `troca` quando o login muda; `logout` quando a detecção deixa de ver o usuário (nos tipos de consulta, depois de duas leituras vazias seguidas) ou quando o timeout desliga um crachá. O `formulario` não detecta logout por si só.
+
+**Botão flutuante** (`flutuante_aberto`): sai **a cada abertura** de um botão flutuante, com `sistema` (o nome do item, ou `Calculadora`), `timestamp`, `usuario` (se detectado naquele sistema), `fonte: "flutuante"` e `dados.tipo` (`sistema`, `app` ou `calculadora`; em `app` vem `dados.pacote`). Para contar aberturas, conte os eventos no servidor. Sem rede, entram na fila (até 200). `eventos.flutuantes: false` desliga.
 
 ### 4. Testar o receptor com `curl`
 
@@ -1289,7 +1359,7 @@ node tools/testes/usuario.test.js          # script de detecção de usuário da
 ./gradlew testDebugUnitTest                # leitura da lista, horários, rollout, hashes e versões (Windows: gradlew.bat)
 ```
 - `tools/testes/usuario.test.js` carrega o `hubweb_user.js` de verdade num ambiente simulado e confere a validação da resposta (`sucesso`: status, campo/valor, erro, contem/naoContem, regex), os filtros de URL/método, iframes e `permitido`.
-- `app/src/test/java/br/com/hubweb/` tem os testes em Kotlin (JUnit + Robolectric): `ConfigParseTest` (JSON da lista → configuração: desativado, remover, horários, PIN, comandos, orientação, versão máxima, rollout, segundo plano, atualização automática, lembrar colaborador, tempo de uso de apps), `NotificacoesParserTest` (pop-ups e alertas que o servidor devolve, áudio guardado), `RotinasTest` (rotinas programadas: horário diário, data fixa, intervalo, tolerância, validade), `SegurancaTest` (rede permitida, cerca, hora do servidor), `HorarioTest` (janelas, virada da meia-noite, dias) e `UtilitariosTest` (SHA-256, HMAC, comparação de versões, sorteio do rollout). O relatório fica em `app/build/reports/tests/testDebugUnitTest/index.html`.
+- `app/src/test/java/br/com/hubweb/` tem os testes em Kotlin (JUnit + Robolectric): `ConfigParseTest` (JSON da lista → configuração: desativado, remover, horários, PIN, comandos, orientação, versão máxima, rollout, segundo plano, atualização automática, lembrar colaborador, tempo de uso de apps), `NotificacoesParserTest` (pop-ups e alertas que o servidor devolve, áudio guardado), `RegistroUsoTest` (registro de uso: tempo ativo e parado, gravação, recuperação e confirmação), `RotinasTest` (rotinas programadas: horário diário, data fixa, intervalo, tolerância, validade), `SegurancaTest` (rede permitida, cerca, hora do servidor), `HorarioTest` (janelas, virada da meia-noite, dias) e `UtilitariosTest` (SHA-256, HMAC, comparação de versões, sorteio do rollout). O relatório fica em `app/build/reports/tests/testDebugUnitTest/index.html`.
 - Ao criar uma regra nova da lista, acrescente o teste dela junto.
 
 ## Build

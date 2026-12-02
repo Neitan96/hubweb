@@ -44,6 +44,8 @@ class EventosConfig(
     val ativo: Boolean = true,
     /** false = não envia os eventos de erro/falha do app (AppLog). */
     val erros: Boolean = true,
+    /** false = não envia o evento `flutuante_aberto` a cada abertura de um botão flutuante. */
+    val flutuantes: Boolean = true,
 )
 
 /**
@@ -215,6 +217,8 @@ class Config(
     val autenticacao: AutenticacaoConfig? = null,
     /** Bloco `rotinas`: comandos que o aparelho executa sozinho em horários programados; vazio = nenhuma. */
     val rotinas: List<Rotina> = emptyList(),
+    /** Bloco `uso`: registro detalhado dos períodos de uso; null = a lista não pede. */
+    val registroUso: UsoConfig? = null,
 )
 
 /**
@@ -251,6 +255,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     var seguranca by mutableStateOf<SegurancaConfig?>(null); private set
     var comandos: List<Comando> = emptyList(); private set
     var rotinas: List<Rotina> = emptyList(); private set
+    /** Bloco `uso` em vigor (null = não registra). */
+    var registroUso by mutableStateOf<UsoConfig?>(null); private set
 
     /** Chamado na thread principal quando a lista manda remover o aparelho (`remover`). */
     var onRemover: (() -> Unit)? = null
@@ -347,6 +353,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         }
         comandos = cfg.comandos
         rotinas = cfg.rotinas
+        registroUso = cfg.registroUso
         prefs.nomeLista = cfg.nomeDispositivo.orEmpty()
         mensagemLista = cfg.mensagemDesativado
         semListaHoras = cfg.desativarSemListaHoras?.takeIf { it > 0 }
@@ -730,8 +737,9 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                         "", "nenhum", "none" -> ""
                         else -> "enter"
                     },
-                    hub = if (pacote != null) true else if (legado) false else o.bool("hub", true),
-                    flutuante = if (pacote != null) false else if (legado) true else o.bool("flutuante", false),
+                    // App do aparelho sem botão flutuante é sempre cartão do hub, para não ficar sem como abrir.
+                    hub = (!legado && o.bool("hub", true)) || (pacote != null && !legado && !o.bool("flutuante", false)),
+                    flutuante = legado || o.bool("flutuante", false),
                     obrigatorio = o.bool("flutuanteObrigatorio", o.bool("obrigatorio", false)),
                     recarregarAoMudar = o.bool("recarregarAoMudar", true),
                     // O "motor" do app vale mais que o "motorPadrao" da raiz.
@@ -754,6 +762,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     autenticar = o.bool("autenticar", false),
                     avisoNaoInstalado = o.str("avisoNaoInstalado")?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
                     medirTempo = o.bool("medirTempo", true),
+                    uso = UsoItem.parse(o.opt("uso")),
                     lembrarColaborador = if (o.isNull("lembrarColaborador")) null else o.optBoolean("lembrarColaborador", false),
                     atualizacaoAuto = if (pacote != null) AtualizacaoAutoConfig() else AtualizacaoAutoConfig.parse(o.opt("atualizacaoAuto"), autoPadrao),
                 )
@@ -1013,6 +1022,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     token = e.str("token")?.trim()?.takeIf { it.isNotEmpty() },
                     ativo = e.bool("ativo", true),
                     erros = e.bool("erros", true),
+                    flutuantes = e.bool("flutuantes", true),
                 )
             }
             // "calculadora": {"habilitada": true, "obrigatoria": false, "inicial": false}.
@@ -1117,7 +1127,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             return Config(items, fundo, hash, kiosk, rodape, telemetria, eventos, calculadora, aparencia, dicas, atualizacao, timeoutInatividade, sistemasAbertos, novaUrl, novoToken,
                 root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar, desativado, mensagemDesativado, remover, semLista, nomeDispositivo, alertas, comandos, removerSerial, notificacoes,
                 SegurancaConfig.parse(root?.optJSONObject("seguranca")), AutenticacaoConfig.parse(root?.optJSONObject("autenticacao")),
-                parseRotinas(root?.opt("rotinas")))
+                parseRotinas(root?.opt("rotinas")),
+                UsoConfig.parse(root?.optJSONObject("uso")))
         }
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k)

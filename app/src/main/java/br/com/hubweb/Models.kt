@@ -148,6 +148,8 @@ data class AppItem(
     val avisoNaoInstalado: String? = null,
     /** Item `pacote`: conta o tempo de uso do app (fora do HubWeb) na telemetria e manda o evento `app_fechado`. */
     val medirTempo: Boolean = true,
+    /** Registro de uso deste sistema (bloco `uso` do item). */
+    val uso: UsoItem = UsoItem(),
     /** Lembrar o colaborador entre fechar e abrir o app, quando ele se identifica para abrir este sistema; null = vale `autenticacao.lembrar`. */
     val lembrarColaborador: Boolean? = null,
     /** Recarrega a página sozinha de tempos em tempos (bloco `atualizacaoAuto`); desligada por padrão. */

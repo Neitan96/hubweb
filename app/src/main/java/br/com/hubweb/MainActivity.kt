@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var repo: ConfigRepo
     private lateinit var pool: WebPool
     private lateinit var telemetry: Telemetry
+    private lateinit var uso: RegistroUso
     private lateinit var tracker: UserTracker
     private lateinit var notif: Notificacoes
     private lateinit var guarda: Guarda
@@ -108,7 +109,7 @@ class MainActivity : ComponentActivity() {
         val cb = scanCallback
         scanCallback = null
         // Espera o app voltar ao primeiro plano antes de usar o código.
-        if (!code.isNullOrEmpty() && cb != null) handler.postDelayed({ cb(code) }, 400)
+        if (!code.isNullOrEmpty() && cb != null) handler.postDelayed({ uso.interacao("leitura"); cb(code) }, 400)
     }
 
     /** Lê um código pela câmera e o digita no campo focado do sistema. */
@@ -121,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startScan(onCode: (String) -> Unit) {
         scanCallback = onCode
+        uso.segurar() // a câmera faz parte do uso do sistema
         scanLauncher.launch(
             ScanOptions()
                 .setPrompt("Aponte a câmera para o código")
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity() {
                 .setType(if (tipos.size == 1) tipos[0] else "*/*")
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
             if (tipos.size > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, tipos.toTypedArray())
+            uso.segurar()
             geckoFileLauncher.launch(i)
         } catch (e: Exception) {
             geckoArquivoCb = null
@@ -218,6 +221,16 @@ class MainActivity : ComponentActivity() {
         notif = Notificacoes(this, prefs, repo, telemetry, ::abrirSistemaDaNotificacao)
         guarda = Guarda(this, prefs, repo)
         auth = Autenticacao(this, prefs, repo, telemetry)
+        uso = RegistroUso(
+            applicationContext,
+            config = { repo.registroUso },
+            itemConfig = { nome -> repo.items.firstOrNull { it.nome == nome }?.uso ?: UsoItem() },
+            quem = { j ->
+                tracker.states.values.filter { it.sistema == j.sistema }.maxByOrNull { it.desde }?.login to auth.json()
+            },
+            enviar = telemetry::enviarUso,
+        )
+        RegistroUso.atual = uso
         auth.restaurar() // colaborador lembrado de antes de fechar o app (autenticacao.lembrar / lembrarColaborador)
         telemetry.colaborador = { auth.json() }
         AppLog.telemetry = telemetry
@@ -292,6 +305,7 @@ class MainActivity : ComponentActivity() {
                     put("ultimaEm", iso(prefs.segundoPlanoEm))
                     put("resultado", prefs.segundoPlanoResultado.ifEmpty { null } ?: nulo)
                 })
+                put("registroUso", uso.estadoJson())
                 put("notificacoes", notif.estadoJson())
                 put("autenticacao", auth.estadoJson())
                 put("comandos", org.json.JSONObject().apply {
@@ -353,6 +367,9 @@ class MainActivity : ComponentActivity() {
                         tips.refresh(gatilho = "hub")
                     }
                 }
+                // Registro de uso (bloco `uso`): cada troca do que está na tela encerra um período e abre outro.
+                val janela = janelaAtual()
+                LaunchedEffect(janela, repo.registroUso) { uso.janela(janela) }
                 // Captura de tela e gravação: bloqueadas no app todo (seguranca.bloquearCapturaTela) ou só em certos sistemas.
                 LaunchedEffect(screen, current, geckoItem, popupEntry, geckoPopup, repo.seguranca) { aplicarCaptura() }
                 // Atualização do app: device owner instala sozinho (no hub, para não derrubar um sistema em uso);
@@ -466,6 +483,7 @@ class MainActivity : ComponentActivity() {
                     if (calcShown() && screen != Screen.SETTINGS && !auth.exigeApp()) {
                         CalculatorFab(
                             prefs = prefs,
+                            onAbrir = { flutuanteAberto("calculadora", "Calculadora") },
                             onHide = { changeCalc(false) },
                             canHide = !repo.calculadora.obrigatoria,
                             travada = repo.calculadora.travada,
@@ -602,6 +620,7 @@ class MainActivity : ComponentActivity() {
         current?.takeIf { screen == Screen.BROWSER }?.webView?.onResume()
         popupEntry?.webView?.onResume()
         AppStats.visivel(true)
+        uso.voltou(janelaAtual())
         // Voltou de um app do aparelho aberto pelo hub: registra quanto tempo ficou nele.
         AppStats.fecharExterno()?.let { u ->
             AppLog.historico("app do aparelho ${u.nome} (${u.pacote}) → voltou ao HubWeb depois de ${u.ms / 1000} s")
@@ -619,12 +638,29 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         handler.removeCallbacks(tick)
         AppStats.visivel(false)
+        uso.saiu()
         telemetry.stop()
         notif.parar()
         guarda.parar()
         pool.pauseAll()
         CookieManager.getInstance().flush()
         super.onPause()
+    }
+
+    /** O que está na tela agora, para o registro de uso. */
+    private fun janelaAtual(): Janela {
+        val flutuante = popupEntry?.item ?: geckoPopup
+        if (flutuante != null) return Janela("flutuante", flutuante.nome)
+        val sistema = when (screen) {
+            Screen.BROWSER -> current?.item
+            Screen.GECKO -> geckoItem
+            else -> null
+        }
+        return when {
+            sistema != null -> Janela("sistema", sistema.nome)
+            screen == Screen.SETTINGS -> Janela("configuracoes")
+            else -> Janela("hub")
+        }
     }
 
     override fun onDestroy() {
@@ -638,6 +674,7 @@ class MainActivity : ComponentActivity() {
     // Toques e teclas (inclusive leitor de código de barras em modo teclado) zeram o timeout.
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         lastInput = SystemClock.elapsedRealtime()
+        RegistroUso.atual?.toque(ev)
         return super.dispatchTouchEvent(ev)
     }
 
@@ -648,7 +685,11 @@ class MainActivity : ComponentActivity() {
                 "uni=${event.unicodeChar} chars=${event.characters} dev=${event.deviceId} src=${event.source} " +
                 "flags=${event.flags} meta=${event.metaState} rep=${event.repeatCount}")
         }
-        if (colarDoLeitor(event)) return true
+        if (colarDoLeitor(event)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("leitura")
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("tecla")
         return super.dispatchKeyEvent(event)
     }
 
@@ -978,6 +1019,7 @@ class MainActivity : ComponentActivity() {
         runCatching { if (screen == Screen.GECKO) closeGecko() }
         runCatching { pool.destroyAll() }
         prefs.resetar()
+        uso.apagar()
         runCatching { filesDir.listFiles()?.forEach { if (it.name != "mozilla") it.deleteRecursively() } }
         runCatching { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
         limparDadosWeb()
@@ -1037,18 +1079,34 @@ class MainActivity : ComponentActivity() {
         prefs.fabsOn = fabsOn
     }
 
+    /**
+     * Um botão flutuante foi aberto: manda o evento `flutuante_aberto` (um por abertura; sem rede entra na fila).
+     * [tipo]: `sistema` (popup), `app` (app do aparelho) ou `calculadora`. `eventos.flutuantes: false` desliga.
+     */
+    private fun flutuanteAberto(tipo: String, nome: String, pacote: String? = null) {
+        AppLog.historico("botão flutuante $nome → aberto")
+        if (repo.eventos?.flutuantes == false) return
+        val login = tracker.states.values.filter { it.sistema == nome }.maxByOrNull { it.desde }?.login.orEmpty()
+        telemetry.sendEvent("flutuante_aberto", nome, login, "flutuante", null, null, null,
+            org.json.JSONObject().put("tipo", tipo).put("pacote", pacote ?: org.json.JSONObject.NULL))
+    }
+
     private fun openPopup(item: AppItem, pinOk: Boolean = false) {
         if (pedirEntrada(item, null, true)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
+        // App do aparelho: não há como mostrá-lo num popup; o botão é um atalho que abre o app em tela cheia.
+        if (item.pacote != null) { if (abrirPacote(item)) flutuanteAberto("app", item.nome, item.pacote); return }
         // Motor GeckoView (protótipo): o popup também usa o Gecko; sem ele nesta build, abre no WebView.
         if (Motor.usaGecko(this, item)) {
             geckoPopup = item
+            flutuanteAberto("sistema", item.nome)
             if (needsCracha(item)) askCracha(item)
             return
         }
         val e = pool.popup(item)
         popupEntry = e
         pool.setPopupActive(e)
+        flutuanteAberto("sistema", item.nome)
         if (needsCracha(item)) askCracha(item)
     }
 
@@ -1142,13 +1200,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Abre um app instalado no aparelho (item `pacote` do hub). No kiosk com device owner, libera o pacote para sair do bloqueio. */
-    private fun abrirPacote(item: AppItem) {
-        val pacote = item.pacote ?: return
+    private fun abrirPacote(item: AppItem): Boolean {
+        val pacote = item.pacote ?: return false
         val intent = packageManager.getLaunchIntentForPackage(pacote)
         if (intent == null) {
             android.widget.Toast.makeText(this, item.avisoNaoInstalado ?: "${item.nome}: app não instalado neste aparelho.", android.widget.Toast.LENGTH_LONG).show()
             AppLog.historico("app do aparelho ${item.nome} ($pacote) → não instalado")
-            return
+            return false
         }
         val dpm = getSystemService(DevicePolicyManager::class.java)
         if (dpm.isDeviceOwnerApp(packageName)) {
@@ -1158,9 +1216,12 @@ class MainActivity : ComponentActivity() {
         }
         AppLog.historico("app do aparelho ${item.nome} ($pacote) → aberto")
         telemetry.sendEvent("app_aberto", item.nome, "", "pacote", null, null, null, org.json.JSONObject().put("pacote", pacote))
-        if (item.medirTempo) AppStats.abrirExterno(item.nome, pacote)
-        runCatching { startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            .onFailure { AppStats.fecharExterno(); android.widget.Toast.makeText(this, "Não foi possível abrir ${item.nome}.", android.widget.Toast.LENGTH_LONG).show() }
+        if (item.medirTempo) {
+            AppStats.abrirExterno(item.nome, pacote)
+            uso.prepararExterno(item.nome, pacote)
+        }
+        return runCatching { startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { AppStats.fecharExterno(); uso.cancelarExterno(); android.widget.Toast.makeText(this, "Não foi possível abrir ${item.nome}.", android.widget.Toast.LENGTH_LONG).show() }.isSuccess
     }
 
     /**
@@ -1248,6 +1309,7 @@ class MainActivity : ComponentActivity() {
     fun pickFile(params: WebChromeClient.FileChooserParams, cb: ValueCallback<Array<Uri>>): Boolean {
         fileCb?.onReceiveValue(null)
         fileCb = cb
+        uso.segurar()
         return try {
             fileLauncher.launch(params.createIntent())
             true

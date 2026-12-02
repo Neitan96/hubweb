@@ -7,6 +7,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.28] - 2026-12-02
+### Adicionado
+- **Aberturas dos botões flutuantes**: evento `flutuante_aberto` a cada abertura (sistema em popup, app do aparelho ou calculadora), com data/hora, usuário detectado e `dados.tipo`; `eventos.flutuantes: false` desliga.
+- **Registro detalhado de uso** (bloco `uso` da lista): um registro por período (sistema, popup, app do aparelho, hub ou configurações) com início, fim, tempo ativo, tempo parado (acelerômetro), maior pausa, contagem de toques, teclas, digitações e leituras, usuário detectado e colaborador. Gravado no aparelho a cada `batimentoSegundos`, recuperado se o app for encerrado e enviado com `tipo: "uso"` (inclusive o período em andamento); só é apagado depois do 2xx. `url`, `token`, `envioSegundos`, `ociosoSegundos`, `movimento`, `paradoSegundos`, `retencaoDias`, `hub` e, por item, `uso: false` ou limites próprios. O texto digitado não é guardado. A telemetria traz `registroUso`.
+- **App do aparelho como botão flutuante**: item com `pacote` aceita `flutuante` (e `flutuanteObrigatorio`, `flutuanteInicial`, `flutuanteTravado`, `flutuantePosicao`) e `hub: false`. O botão usa o ícone do app e funciona como atalho (abre em tela cheia), só dentro do HubWeb; sem `flutuante`, o item continua sempre no hub.
+
 ## [1.0.27] - 2026-12-02
 ### Adicionado
 - **Rotinas programadas** (bloco `rotinas` da lista): o aparelho executa um comando (`reiniciarApp`, `limparDados`, `atualizarApp`, `abrirSistema`, `voltarAoHub`) sozinho, todo dia num horário (`diario`, com `dias`), numa data e hora fixas (`em`) ou com intervalo fixo (`cadaMinutos`, `aoIniciar`). Também `ativo`, `alvo`, validade (`de`/`ate`), janelas (`horarios`), `tolerarMinutos`, `somenteOcioso`/`ociosoSegundos`. Cada execução vira o evento `comando` (`categoria: "rotina"`, `agendadoPara`) e a telemetria traz `comandos.rotinas`.

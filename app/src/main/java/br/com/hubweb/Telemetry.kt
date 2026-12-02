@@ -327,6 +327,22 @@ class Telemetry(
         }
     }
 
+    /**
+     * POST do registro de uso (`tipo: "uso"`), sem a fila dos eventos: quem chama guarda os registros até a confirmação.
+     * Destino: `uso.url`, senão o da telemetria, senão o dos eventos. `onDone(null)` = o servidor recebeu.
+     */
+    fun enviarUso(cfg: UsoConfig, registros: JSONArray, onDone: (String?) -> Unit) {
+        val tel = repo.telemetria
+        val url = cfg.url ?: tel?.url ?: repo.eventos?.url
+        if (url == null || !url.startsWith("https://", ignoreCase = true)) {
+            handler.post { onDone("sem endpoint https") }
+            return
+        }
+        val own = cfg.token ?: tel?.takeIf { it.url == url }?.token ?: repo.eventos?.takeIf { it.url == url }?.token
+        val body = envelope("uso", JSONObject().put("timestamp", isoNow()).put("dispositivo", deviceJson()).put("registros", registros))
+        post(url, tokenFor(url, own), body) { r -> onDone(if (r == "OK") null else r) }
+    }
+
     // ------------------------------------------------------------ fila de eventos (sem rede)
 
     private val fila = java.io.File(ctx.filesDir, "eventos.fila")

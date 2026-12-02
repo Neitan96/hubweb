@@ -151,11 +151,12 @@ fun CalculatorFab(
     travada: Boolean = false,
     posicao: PosicaoFab? = null,
     userLocked: Boolean = false,
+    onAbrir: () -> Unit = {},
 ) {
     val calc = remember { CalcState() }
     var open by remember { mutableStateOf(false) }
     FloatingButton(
-        prefs, "calc", slot = 0, onClick = { open = true },
+        prefs, "calc", slot = 0, onClick = { open = true; onAbrir() },
         travado = travada, posicao = posicao, userLocked = userLocked,
     ) {
         Icon(painterResource(R.drawable.ic_calculate), "Calculadora", tint = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -165,10 +166,11 @@ fun CalculatorFab(
     }
 }
 
-/** Botão de uma URL da lista (`flutuantes`): mostra o ícone do item, ou a inicial do nome. */
+/** Botão de um item da lista: mostra o ícone dele (ou o do app do aparelho, com `pacote`), ou a inicial do nome. */
 @Composable
 fun ItemFab(prefs: Prefs, item: AppItem, slot: Int, userLocked: Boolean = false, onClick: () -> Unit) {
-    val icon = remember(item.icone) { decodeIcon(item.icone) }
+    val ctx = LocalContext.current
+    val icon = remember(item.icone, item.pacote) { decodeIcon(item.icone) ?: item.pacote?.let { iconeDoApp(ctx, it) } }
     FloatingButton(
         prefs, "app:${item.id}", slot, onClick,
         travado = item.flutuanteTravado, posicao = item.flutuantePosicao, userLocked = userLocked,

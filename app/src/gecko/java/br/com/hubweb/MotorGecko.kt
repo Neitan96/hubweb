@@ -467,7 +467,7 @@ object MotorGecko {
                     }
                     AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s } },
+                        factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
                         onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() },
                     )
                 }
@@ -499,7 +499,7 @@ object MotorGecko {
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s } },
+                factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
                 onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() }, // a sessão continua viva para quando o sistema for aberto de novo
             )
         }

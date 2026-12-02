@@ -372,6 +372,30 @@
   },
   "seguranca_doc": "OPCIONAL. Todas as partes são opcionais.",
 
+  "uso": {
+    "_doc": "OPCIONAL. Registro detalhado de uso: um registro por período (o que estava na tela, início, fim, tempo ativo e parado, usuário), gravado no aparelho e enviado ao servidor com tipo 'uso'. Sem este bloco, nada é registrado. O texto digitado nunca é guardado.",
+    "ativo": true,
+    "ativo_doc": "false desliga o registro (padrão true).",
+    "url": null,
+    "url_doc": "Destino próprio (só https). null = o endereço da telemetria ou, sem ela, o dos eventos. O servidor precisa gravar o tipo 'uso' antes de responder 200: o aparelho apaga o que foi confirmado.",
+    "token": null,
+    "token_doc": "Token próprio (Authorization: Bearer). null = o mesmo do destino ou o da lista (mesmo servidor).",
+    "batimentoSegundos": 10,
+    "batimentoSegundos_doc": "De quantos em quantos segundos o período em andamento é gravado no aparelho, de 5 a 300 (padrão 10). É o máximo que se perde se o app for encerrado.",
+    "envioSegundos": 300,
+    "envioSegundos_doc": "Intervalo do envio, de 30 a 86400 (padrão 300). Também envia ao abrir o app.",
+    "ociosoSegundos": 60,
+    "ociosoSegundos_doc": "Sem toque, tecla ou digitação por mais que isso, o tempo deixa de contar como ativo (5 a 3600; padrão 60).",
+    "movimento": true,
+    "movimento_doc": "Usa o acelerômetro para medir o tempo em que o aparelho ficou parado (padrão true).",
+    "paradoSegundos": 30,
+    "paradoSegundos_doc": "Sem se mexer por mais que isso, o aparelho conta como parado (5 a 3600; padrão 30).",
+    "retencaoDias": 30,
+    "retencaoDias_doc": "Dias que um registro não enviado é guardado (1 a 365; padrão 30).",
+    "hub": true,
+    "hub_doc": "Registra também o tempo na tela do hub (padrão true)."
+  },
+
   "telemetria": {
     "_doc": "Envio periódico de dados do aparelho (POST), só com o app aberto em primeiro plano.",
     "url": "https://api.exemplo.com/hubweb/telemetria",
@@ -392,6 +416,8 @@
     "ativo_doc": "false desliga todos os eventos (login/logout e erros; padrão true).",
     "erros": true,
     "erros_doc": "false desliga só os eventos de erro/falha do app (rede, certificado, URL bloqueada, crash...); os de login/logout continuam (padrão true).",
+    "flutuantes": true,
+    "flutuantes_doc": "Cada abertura de um botão flutuante (sistema, app do aparelho ou calculadora) manda o evento 'flutuante_aberto' (padrão true). false desliga.",
     "url": null,
     "url_doc": "Endereço próprio para os eventos (tipo 'evento'). Sem ele, os eventos vão para a telemetria.url, com tipo 'evento'. Só https. Aqui vale null (usa o endereço da telemetria); para um endereço próprio, ponha por exemplo https://api.exemplo.com/hubweb/eventos.",
     "token": null,
@@ -527,6 +553,12 @@
         "textoFechar_doc": "Texto do botão que fecha o diálogo (padrão 'Fechar')."
       },
       "atualizacaoAuto_doc": "OPCIONAL. Recarrega a página do sistema sozinha de tempos em tempos (desligada por padrão). Forma curta: um número (liga, a cada tantos minutos), true ou false. Vale para WebView e Gecko; não vale para apps do celular ('pacote') nem para botões flutuantes.",
+      "uso": {
+        "ativo": true,
+        "ociosoSegundos": 300,
+        "movimento": false
+      },
+      "uso_doc": "OPCIONAL. Registro de uso deste sistema (bloco 'uso' da raiz): false não registra; um objeto muda 'ativo', 'ociosoSegundos' e 'movimento' só para ele (útil em painéis, que são mais lidos que tocados).",
       "lembrarColaborador": true,
       "lembrarColaborador_doc": "OPCIONAL. Lembrar ou não o colaborador que se identificou para abrir ESTE sistema (veja 'autenticacao.lembrar'), valendo sobre o padrão global: true lembra, false não lembra, ausente segue 'autenticacao.lembrar'. A identificação é uma só por aparelho: lembrada, vale para tudo.",
       "permitirUpload": false,
@@ -634,7 +666,7 @@
       "avisoNaoInstalado_doc": "OPCIONAL. Texto do aviso quando o app do 'pacote' não está instalado (padrão: '<nome>: app não instalado neste aparelho.').",
       "medirTempo": true,
       "medirTempo_doc": "OPCIONAL, só para apps do aparelho ('pacote'). true (padrão): conta o tempo que o usuário fica fora do HubWeb depois de abrir o app, até voltar, junto do uso dos sistemas na telemetria (bloco 'uso', pelo nome do item), e manda o evento 'app_fechado' com os segundos. false desliga a contagem (o evento 'app_aberto' continua).",
-      "pacote_doc": "OPCIONAL. Nome do pacote de um APP INSTALADO NO APARELHO (ex.: com.android.chrome). O cartão aparece no hub e abre esse app no lugar de uma URL (não precisa de urlInicial). Ícone: o do próprio app, ou o 'icone' em base64. Vale 'horarios', 'pin', 'autenticar' e o bloqueio do aparelho. Se o app não estiver instalado, mostra um aviso. No kiosk com device owner o pacote é liberado para abrir. O app abre fora do HubWeb: o uso dele não entra na telemetria, só o evento 'app_aberto'."
+      "pacote_doc": "OPCIONAL. Nome do pacote de um APP INSTALADO NO APARELHO (ex.: com.android.chrome). O cartão aparece no hub e abre esse app no lugar de uma URL (não precisa de urlInicial). Ícone: o do próprio app, ou o 'icone' em base64. Vale 'horarios', 'pin', 'autenticar' e o bloqueio do aparelho. Se o app não estiver instalado, mostra um aviso. No kiosk com device owner o pacote é liberado para abrir. O app abre fora do HubWeb: sai o evento 'app_aberto' e o tempo fora é contado (veja 'medirTempo'). Também aceita 'flutuante' (e 'flutuanteObrigatorio', 'flutuanteInicial', 'flutuanteTravado', 'flutuantePosicao'): o botão é um atalho que abre o app em tela cheia e só aparece dentro do HubWeb; com 'hub': false fica só o botão. Sem 'flutuante', é sempre cartão do hub."
     },
 
     {

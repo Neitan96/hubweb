@@ -237,6 +237,15 @@ class WebPool(
             wv.setOnLongClickListener { true } // sem seleção de texto / menu de contexto
         }
 
+        // Registro de uso: toques (inclusive no popup, que não passa pela Activity) e digitação pelo teclado da tela.
+        @SuppressLint("ClickableViewAccessibility")
+        fun escutarToques() = wv.setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false }
+        escutarToques()
+        wv.addJavascriptInterface(RegistroUso.Ponte(main), "HubWebUso")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching { WebViewCompat.addDocumentStartJavaScript(wv, RegistroUso.ENTRADA_JS, setOf("*")) }
+        }
+
         // Identificação do usuário por script na página (todos os tipos, menos "cracha", que é feito pelo app).
         // Um script por detecção (um sistema pode ter várias); cada um carrega o seu bloco e o seu índice.
         val userJs: List<String> = item.usuarios.filter { it.tipo != "cracha" }
@@ -278,6 +287,7 @@ class WebPool(
                 entry.firstLoadDone = true
                 auto.marcar(item.id) // a atualização automática conta a partir do último carregamento
                 injectNoCopy(view)
+                view.evaluateJavascript(RegistroUso.ENTRADA_JS, null)
             }
 
             private fun injectNoCopy(view: WebView) {

@@ -413,7 +413,7 @@ private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = n
 }
 
 /** Ícone de um app instalado no aparelho (null se não estiver instalado ou não der para ler). */
-private fun iconeDoApp(ctx: android.content.Context, pacote: String): ImageBitmap? = runCatching {
+internal fun iconeDoApp(ctx: android.content.Context, pacote: String): ImageBitmap? = runCatching {
     val d = ctx.packageManager.getApplicationIcon(pacote)
     val w = d.intrinsicWidth.coerceIn(1, 256)
     val h = d.intrinsicHeight.coerceIn(1, 256)

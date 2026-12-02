@@ -186,15 +186,29 @@ class ConfigParseTest {
     }
 
     @Test fun appDoAparelho_pacote() {
-        val c = lista(app = """{"nome":"Chrome","pacote":"com.android.chrome","flutuante":true,"hub":false}""")
+        val c = lista(app = """{"nome":"Chrome","pacote":"com.android.chrome","hub":false}""")
         val i = c.items.single()
         assertEquals("com.android.chrome", i.pacote)
-        assertTrue(i.hub); assertFalse(i.flutuante) // sempre cartão do hub, nunca flutuante
+        assertTrue(i.hub); assertFalse(i.flutuante) // sem botão flutuante é sempre cartão do hub
         assertTrue(i.urlPermitida.isEmpty())
         // pacote inválido e sem urlInicial: ignorado
         assertTrue(lista(app = """{"nome":"X","pacote":"chrome"}""").items.isEmpty())
         // item normal não tem pacote
         assertNull(lista().items.single().pacote)
+    }
+
+    @Test fun appDoAparelho_flutuante() {
+        // só o botão flutuante
+        val so = lista(app = """{"nome":"Chrome","pacote":"com.android.chrome","flutuante":true,"hub":false,"flutuanteObrigatorio":true}""").items.single()
+        assertTrue(so.flutuante); assertFalse(so.hub); assertTrue(so.obrigatorio)
+        // cartão e botão
+        val dois = lista(app = """{"nome":"Chrome","pacote":"com.android.chrome","flutuante":true}""").items.single()
+        assertTrue(dois.flutuante); assertTrue(dois.hub)
+    }
+
+    @Test fun eventos_flutuantes() {
+        assertTrue(lista("\"eventos\":{}").eventos!!.flutuantes)
+        assertFalse(lista("\"eventos\":{\"flutuantes\":false}").eventos!!.flutuantes)
     }
 
     @Test fun paginasDoHub_eAutenticarPorItem() {

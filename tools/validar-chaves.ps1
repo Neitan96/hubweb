@@ -16,9 +16,10 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 
 # Chaves que o app lê, por bloco. "legado" = aceitas só por compatibilidade (não precisam estar no exemplo).
 $esperado = @{
-  'raiz'              = @('rotinas','autenticacao','seguranca','notificacoes','alertas','comandos','removerSerial','nomeDispositivo','desativado','mensagemDesativado','remover','desativarSemListaHoras','motorPadrao','webviewMinimo','atualizacaoAutoPadrao','abrirAoEntrar','novaConfigUrl','novoToken','timeoutInatividadeMinutos','sistemasAbertos','apps','fundoUrl','rodape','senhaSha256','senha','modoKiosk','aparencia','dicas','atualizacao','telemetria','eventos','calculadora')
+  'registroUso'       = @('ativo','url','token','batimentoSegundos','envioSegundos','ociosoSegundos','movimento','paradoSegundos','retencaoDias','hub')
+  'raiz'              = @('uso','rotinas','autenticacao','seguranca','notificacoes','alertas','comandos','removerSerial','nomeDispositivo','desativado','mensagemDesativado','remover','desativarSemListaHoras','motorPadrao','webviewMinimo','atualizacaoAutoPadrao','abrirAoEntrar','novaConfigUrl','novoToken','timeoutInatividadeMinutos','sistemasAbertos','apps','fundoUrl','rodape','senhaSha256','senha','modoKiosk','aparencia','dicas','atualizacao','telemetria','eventos','calculadora')
   'horarios'          = @('de','ate','dias','horaInicio','horaFim')
-  'apps[]'            = @('nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','horarios','permitirLimparCache','bloquearCaptura','pagina','pacote','avisoNaoInstalado','medirTempo','lembrarColaborador','atualizacaoAuto','autenticar','pin','pinSha256','pinValidadeMinutos','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
+  'apps[]'            = @('uso','nome','urlInicial','urlPermitida','icone','userAgent','permitirCopiarColar','permitirHttp','ordem','grupo','horarios','permitirLimparCache','bloquearCaptura','pagina','pacote','avisoNaoInstalado','medirTempo','lembrarColaborador','atualizacaoAuto','autenticar','pin','pinSha256','pinValidadeMinutos','orientacao','zoom','permitirCamera','permitirUpload','permitirDownload','leitorCamera','leitorSufixo','barra','usuario','hub','flutuante','flutuanteObrigatorio','flutuanteInicial','flutuanteTravado','flutuantePosicao','recarregarAoMudar','motor')
   'sistemasAbertos[]' = @('ramMinimaMb','quantidade')
   'abrirAoEntrar'     = @('sistema','url','quando')
   'barra'             = @('visivel','voltar','atualizar','inicio')
@@ -46,7 +47,7 @@ $esperado = @{
   'comandos[]'        = @('id','tipo','sistema','url','alvo')
   'rotinas[]'         = @('id','tipo','sistema','url','alvo','ativo','diario','dias','em','cadaMinutos','aoIniciar','de','ate','horarios','tolerarMinutos','somenteOcioso','ociosoSegundos')
   'telemetria'        = @('url','frequenciaSegundos','token','localizacao','excluir')
-  'eventos'           = @('url','token','ativo','erros')
+  'eventos'           = @('url','token','ativo','erros','flutuantes')
   'calculadora'       = @('habilitada','obrigatoria','inicial','travada','posicao')
   'posicao'           = @('x','y')
   'usuario'           = @('tipo','envio','limparNoTimeout','crachaObrigatorio','regex','url','metodo','campo','claim','seletor','atributo','nome','armazenamento','expressao','cabecalho','intervaloSegundos','repetir','iframes','sucesso','logout')
@@ -72,6 +73,8 @@ function Visita($o, [string]$bloco) {
     [void]$presentes[$bloco].Add($n)
     $filho = $o.$n
     switch ("$bloco|$n") {
+      'raiz|uso'          { Visita $filho 'registroUso' }
+      'apps[]|uso'        { Visita $filho 'registroUso' }
       'raiz|aparencia'    { Visita $filho 'aparencia' }
       'raiz|atualizacaoAutoPadrao' { Visita $filho 'atualizacaoAuto' }
       'apps[]|atualizacaoAuto' { Visita $filho 'atualizacaoAuto' }
