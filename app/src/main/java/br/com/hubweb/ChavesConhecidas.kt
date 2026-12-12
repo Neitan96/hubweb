@@ -13,7 +13,8 @@ object ChavesConhecidas {
     private val BLOCOS: Map<String, String> = mapOf(
         "raiz" to "configuracao servidor aparelho seguranca sistemas aparencia autenticacao notificacoes atualizacao automacao monitoramento variaveis conversa apps",
         "configuracao" to "versao novaUrl novoToken",
-        "conversa" to "ativo redeLocal servidor titulo respostasRapidas chamados som vibrar",
+        "conversa" to "ativo redeLocal servidor titulo respostasRapidas chamados som vibrar flutuante",
+        "conversa.flutuante" to "modo inicial travado posicao",
         "conversa.redeLocal" to "porta senhaSha256 variaveis origensPermitidas",
         "conversa.servidor" to "url token",
         "servidor" to "url token",
@@ -86,7 +87,7 @@ object ChavesConhecidas {
         "raiz|apps" to "apps[]", "raiz|flutuantes" to "apps[]", "raiz|telemetria" to "telemetria", "raiz|eventos" to "eventos",
         "raiz|calculadora" to "calculadora", "raiz|desativacao" to "desativacao", "raiz|remocao" to "remocao",
         "raiz|comandos" to "comandos[]", "raiz|rotinas" to "rotinas[]", "raiz|uso" to "registroUso",
-        "conversa|redeLocal" to "conversa.redeLocal", "conversa|servidor" to "conversa.servidor",
+        "conversa|redeLocal" to "conversa.redeLocal", "conversa|flutuante" to "conversa.flutuante", "conversa.flutuante|posicao" to "posicao", "conversa|servidor" to "conversa.servidor",
         "aparelho|desativacao" to "desativacao", "aparelho|remocao" to "remocao",
         "seguranca|telaConfiguracoes" to "seguranca.telaConfiguracoes", "seguranca|pinSistemas" to "seguranca.pinSistemas",
         "seguranca|redes" to "seguranca.redes", "seguranca.redes|permitidas" to "redes.permitidas[]",

@@ -1011,7 +1011,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         }
 
         /** "inferior-direita" (texto) ou {"canto": "..."} ou {"x": 0.9, "y": 0.8} (fração da área livre). */
-        private fun parsePosicao(v: Any?): PosicaoFab? = when (v) {
+        internal fun parsePosicao(v: Any?): PosicaoFab? = when (v) {
             is String -> v.trim().lowercase().takeIf { it in PosicaoFab.CANTOS }?.let { PosicaoFab(canto = it) }
             is JSONObject -> {
                 val canto = v.str("canto")?.trim()?.lowercase()?.takeIf { it in PosicaoFab.CANTOS }

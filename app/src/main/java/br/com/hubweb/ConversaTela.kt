@@ -104,6 +104,20 @@ fun BotaoConversa() {
     }
 }
 
+/** Ícone flutuante do chat, com o número de não lidas. */
+@Composable
+fun ConversaFab(prefs: Prefs, conversa: Conversa, slot: Int, userLocked: Boolean) {
+    val cfg = conversa.config ?: return
+    FloatingButton(
+        prefs, "chat", slot, onClick = { conversa.abrir() },
+        travado = cfg.flutuanteTravado, posicao = cfg.flutuantePosicao, userLocked = userLocked,
+    ) {
+        BadgedBox(badge = { if (conversa.naoLidas > 0) Badge { Text(conversa.naoLidas.toString()) } }) {
+            Icon(Icons.Default.Email, "Conversa", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+    }
+}
+
 @Composable
 private fun Rapidas(cfg: ConversaConfig, aoEscolher: (String) -> Unit) {
     if (cfg.respostasRapidas.isEmpty()) return

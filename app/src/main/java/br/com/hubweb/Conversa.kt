@@ -40,6 +40,12 @@ data class ConversaConfig(
     val variaveis: List<String> = emptyList(),
     /** Origens de páginas web (CORS) que podem chamar a API local; `*` = qualquer uma; vazia = nenhuma. */
     val origensPermitidas: List<String> = emptyList(),
+    /** Ícone flutuante do chat: "sem" (só o envelope do topo), "opcional" (o usuário liga) ou "obrigatorio". */
+    val flutuante: String = "sem",
+    /** Com o ícone opcional: ligado enquanto o usuário não escolher. */
+    val flutuanteInicial: Boolean = false,
+    val flutuanteTravado: Boolean = false,
+    val flutuantePosicao: PosicaoFab? = null,
 ) {
     /** O valor de `Access-Control-Allow-Origin` para quem veio de [origem]; null = sem CORS. */
     fun origemLiberada(origem: String?): String? = origem?.takeIf { o -> origensPermitidas.any { it == "*" || it.equals(o, ignoreCase = true) } }
@@ -70,6 +76,7 @@ data class ConversaConfig(
             fun textos(k: String) = o.optJSONArray(k)?.let { a ->
                 (0 until a.length()).map { a.optString(it).trim().take(80) }.filter { it.isNotEmpty() }.take(8)
             }
+            val fab = o.optJSONObject("flutuante")
             return ConversaConfig(
                 porta = (local?.optInt("porta", PORTA_PADRAO) ?: PORTA_PADRAO).takeIf { it in 1024..65535 } ?: PORTA_PADRAO,
                 senhaSha256 = senha,
@@ -86,6 +93,10 @@ data class ConversaConfig(
                 origensPermitidas = local?.optJSONArray("origensPermitidas")?.let { a ->
                     (0 until a.length()).map { a.optString(it).trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct().take(10)
                 }.orEmpty(),
+                flutuante = de(fab, "modo")?.lowercase()?.takeIf { it == "opcional" || it == "obrigatorio" } ?: "sem",
+                flutuanteInicial = fab?.optBoolean("inicial", false) ?: false,
+                flutuanteTravado = fab?.optBoolean("travado", false) ?: false,
+                flutuantePosicao = fab?.let { ConfigRepo.parsePosicao(it.opt("posicao")) },
             )
         }
     }

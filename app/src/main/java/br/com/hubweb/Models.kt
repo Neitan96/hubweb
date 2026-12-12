@@ -83,7 +83,7 @@ class Horario(
  * Onde um botão flutuante travado fica: um `canto` (inferior-direita, inferior-esquerda, superior-direita,
  * superior-esquerda, meio-direita, meio-esquerda) ou uma posição `x`/`y` em fração (0 a 1) da área livre da tela.
  */
-class PosicaoFab(val canto: String? = null, val x: Float? = null, val y: Float? = null) {
+data class PosicaoFab(val canto: String? = null, val x: Float? = null, val y: Float? = null) {
     companion object {
         val CANTOS = setOf(
             "inferior-direita", "inferior-esquerda", "superior-direita", "superior-esquerda",

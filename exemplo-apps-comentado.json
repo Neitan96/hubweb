@@ -380,6 +380,17 @@
     "respostasRapidas_doc": "Até 8 respostas de um toque para quem está com o coletor.",
     "chamados": ["Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"],
     "chamados_doc": "Até 8 motivos do \"Chamar\": um toque manda a mensagem em destaque, com toque mais forte na página. Lista vazia esconde.",
+    "flutuante": {
+      "_doc": "Ícone flutuante do chat (bloco conversa.flutuante).",
+      "modo": "opcional",
+      "modo_doc": "\"sem\" (padrão: só o envelope no topo), \"opcional\" (o usuário liga em Botões flutuantes) ou \"obrigatorio\" (sempre na tela).",
+      "inicial": false,
+      "inicial_doc": "Com modo \"opcional\": ícone ligado enquanto o usuário não escolher (padrão false).",
+      "travado": false,
+      "travado_doc": "true = o usuário não arrasta o ícone; ele fica em posicao (padrão false).",
+      "posicao": {"x": 0.9, "y": 0.6},
+      "posicao_doc": "Onde o ícone travado fica: \"inferior-direita\" e outros cantos, ou {\"x\": 0.9, \"y\": 0.8}."
+    },
     "som": true,
     "som_doc": "Toca o som de notificação quando chega mensagem (padrão true).",
     "vibrar": true,

@@ -7,6 +7,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.33] - 2026-12-12
+- **Ícone flutuante do chat**: `conversa.flutuante` (`modo` sem, opcional ou obrigatorio; `inicial`, `travado`, `posicao`).
+
 ## [1.0.32] - 2026-12-12
 - API do chat local pode ser chamada de **páginas web** (CORS) com `conversa.redeLocal.origensPermitidas`.
 - Chat local **sem senha**: `conversa.redeLocal.senhaSha256` em branco (`""`).

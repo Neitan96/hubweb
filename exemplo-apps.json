@@ -162,6 +162,7 @@
     "titulo": "Conversa",
     "respostasRapidas": ["Ok", "Já vou", "Não entendi"],
     "chamados": ["Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"],
+    "flutuante": {"modo": "opcional", "inicial": false, "travado": false, "posicao": {"x": 0.9, "y": 0.6}},
     "som": true,
     "vibrar": true
   },

@@ -318,6 +318,11 @@ fun FloatingButtonsDialog(
     /** A lista torna a calculadora obrigatória: sempre ligada, sem opção de desligar. */
     calcForced: Boolean,
     onCalc: (Boolean) -> Unit,
+    /** A lista oferece o ícone flutuante do chat (opcional ou obrigatório). */
+    chatAvailable: Boolean,
+    chatForced: Boolean,
+    chatEnabled: Boolean,
+    onChat: (Boolean) -> Unit,
     items: List<AppItem>,
     enabledIds: Set<String>,
     onToggle: (AppItem, Boolean) -> Unit,
@@ -345,6 +350,15 @@ fun FloatingButtonsDialog(
                         checked = calcForced || calcEnabled,
                         enabled = !calcForced,
                         onChange = onCalc,
+                    )
+                }
+                if (chatAvailable) {
+                    SwitchRow(
+                        label = "Conversa",
+                        note = if (chatForced) "Obrigatório (definido pela lista)" else null,
+                        checked = chatEnabled,
+                        enabled = !chatForced,
+                        onChange = onChat,
                     )
                 }
                 items.forEach { item ->

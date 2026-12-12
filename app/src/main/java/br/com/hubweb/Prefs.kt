@@ -109,6 +109,11 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putBoolean("calcButton", v).apply()
 
     /** Botões flutuantes da lista (não obrigatórios) que o usuário ligou, por id do item. */
+    /** Escolha do usuário para o ícone flutuante do chat (modo opcional); null = ainda não escolheu. */
+    var chatFab: Boolean?
+        get() = if (sp.contains("chatFab")) sp.getBoolean("chatFab", false) else null
+        set(v) = sp.edit().apply { if (v == null) remove("chatFab") else putBoolean("chatFab", v) }.apply()
+
     var fabsOn: Set<String>
         get() = sp.getStringSet("fabsOn", emptySet())?.toSet() ?: emptySet()
         set(v) = sp.edit().putStringSet("fabsOn", HashSet(v)).apply()

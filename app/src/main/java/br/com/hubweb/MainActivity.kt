@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
     private var autoEscolhas by mutableStateOf(0) // muda quando o usuário escolhe (redesenha o ícone e o diálogo)
     private var calcEnabled by mutableStateOf(false)
     private var fabsOn by mutableStateOf<Set<String>>(emptySet())
+    private var chatFab by mutableStateOf<Boolean?>(null)
     private var showFabDialog by mutableStateOf(false)
     private var fabsLocked by mutableStateOf(false)
     private var popupEntry by mutableStateOf<Entry?>(null)
@@ -348,6 +349,7 @@ class MainActivity : ComponentActivity() {
         tracker.telemetry = telemetry
         calcEnabled = prefs.calcButton
         fabsOn = prefs.fabsOn
+        chatFab = prefs.chatFab
         fabsLocked = prefs.fabsLocked
         applyFabDefaults() // lista já em cache
         if (!prefs.permsAsked) {
@@ -434,7 +436,7 @@ class MainActivity : ComponentActivity() {
                             tips = tips,
                             verify = prefs::verifyPassword,
                             hasPassword = { prefs.hasPassword },
-                            floatingOn = calcShown() || repo.floating.any { it.obrigatorio || it.id in fabsOn },
+                            floatingOn = calcShown() || chatFlutuante() || repo.floating.any { it.obrigatorio || it.id in fabsOn },
                             onFloating = { showFabDialog = true },
                             onOpen = ::openApp,
                             onLimparCache = ::limparCacheSistema,
@@ -502,6 +504,10 @@ class MainActivity : ComponentActivity() {
                             key(item.id) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
                         }
                     }
+                    // Ícone flutuante do chat (`conversa.flutuante`).
+                    if (screen != Screen.SETTINGS && !auth.exigeApp() && !conversa.aberta && chatFlutuante()) {
+                        ConversaFab(prefs, conversa, slot = repo.floating.size + 1, userLocked = fabsLocked)
+                    }
                     geckoPopup?.let { gi ->
                         MotorGecko.Popup(
                             gi, gi.startUrl(this@MainActivity), onClose = ::closePopup,
@@ -566,6 +572,10 @@ class MainActivity : ComponentActivity() {
                             calcAvailable = repo.calculadora.habilitada,
                             calcForced = repo.calculadora.obrigatoria,
                             onCalc = ::changeCalc,
+                            chatAvailable = conversa.config?.flutuante.let { it == "opcional" || it == "obrigatorio" },
+                            chatForced = conversa.config?.flutuante == "obrigatorio",
+                            chatEnabled = chatFlutuante(),
+                            onChat = { chatFab = it; prefs.chatFab = it },
                             items = repo.floating,
                             enabledIds = fabsOn,
                             onToggle = { item, on -> changeFab(item, on) },
@@ -858,6 +868,16 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A calculadora aparece: a lista a habilita e ela é obrigatória ou o usuário a ligou. */
+    /** O ícone flutuante do chat está ligado? Obrigatório pela lista, ou opcional e escolhido pelo usuário. */
+    private fun chatFlutuante(): Boolean {
+        val c = conversa.config ?: return false
+        return when (c.flutuante) {
+            "obrigatorio" -> true
+            "opcional" -> chatFab ?: c.flutuanteInicial
+            else -> false
+        }
+    }
+
     private fun calcShown(): Boolean {
         val c = repo.calculadora
         return !repo.bloqueado && c.habilitada && (c.obrigatoria || calcEnabled)

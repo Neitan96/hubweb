@@ -154,6 +154,16 @@ class ConversaTest {
         }
     }
 
+    @Test fun iconeFlutuante_modos() {
+        fun ler(fab: String) = ConversaConfig.parse(JSONObject("""{"redeLocal":{"senhaSha256":""},"flutuante":$fab}"""))!!
+        assertEquals("sem", ler("null").flutuante)
+        assertEquals("sem", ler("""{"modo":"qualquer"}""").flutuante)
+        assertEquals("obrigatorio", ler("""{"modo":"Obrigatorio"}""").flutuante)
+        val c = ler("""{"modo":"opcional","inicial":true,"travado":true,"posicao":"superior-esquerda"}""")
+        assertTrue(c.flutuanteInicial && c.flutuanteTravado)
+        assertEquals(PosicaoFab(canto = "superior-esquerda"), c.flutuantePosicao)
+    }
+
     @Test fun servidor_entraEnviaERecebe() {
         val recebidas = mutableListOf<String>()
         val servidor = ServidorConversa(cfg, core, { "<html>".toByteArray() }) { recebidas.add(it.texto) }
