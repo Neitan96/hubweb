@@ -16,7 +16,8 @@
       "tentativasMaximas": 5,
       "bloqueioMinutos": 5,
       "trancarAposMinutos": 10,
-      "exigirSenha": true
+      "exigirSenha": true,
+      "codigoSha256": null
     },
     "kiosk": null,
     "pinSistemas": {"tentativasMaximas": 5, "bloqueioMinutos": 5},

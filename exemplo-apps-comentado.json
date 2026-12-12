@@ -50,7 +50,9 @@
       "trancarAposMinutos": 10,
       "trancarAposMinutos_doc": "Fecha as Configurações sozinho depois deste tempo sem toque (0 a 1440; padrão 0 = não fecha); para abrir de novo, pede a senha.",
       "exigirSenha": true,
-      "exigirSenha_doc": "true = se a lista não trouxer senha (senha ou senhaSha256), as Configurações NÃO abrem. Padrão false (sem senha, ficam abertas)."
+      "exigirSenha_doc": "true = se a lista não trouxer senha (senha ou senhaSha256), as Configurações NÃO abrem. Padrão false (sem senha, ficam abertas).",
+      "codigoSha256": null,
+      "codigoSha256_doc": "SHA-256 (hex) de um código que, bipado no hub, abre as Configurações sem pedir a senha. O leitor precisa estar em modo teclado (Enter no fim) ou colar com Ctrl+V. null = não há."
     },
     "telaConfiguracoes_doc": "Veja acima.",
     "kiosk": null,

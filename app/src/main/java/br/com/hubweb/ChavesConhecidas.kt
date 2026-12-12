@@ -21,7 +21,7 @@ object ChavesConhecidas {
         "desativacao" to "ativo mensagem semConexaoHoras",
         "remocao" to "ativo serial",
         "seguranca" to "telaConfiguracoes kiosk pinSistemas redes cerca integridade bloquearCaptura",
-        "seguranca.telaConfiguracoes" to "senhaSha256 tentativasMaximas bloqueioMinutos trancarAposMinutos exigirSenha",
+        "seguranca.telaConfiguracoes" to "senhaSha256 tentativasMaximas bloqueioMinutos trancarAposMinutos exigirSenha codigoSha256",
         "seguranca.pinSistemas" to "tentativasMaximas bloqueioMinutos",
         "seguranca.redes" to "permitidas acao tolerarSegundos dadosMoveis ethernet semRede semLeitura",
         "redes.permitidas[]" to "ssid bssid",

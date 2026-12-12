@@ -7,6 +7,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.31] - 2026-12-12
+- **Código para abrir as Configurações**: bipado no hub, abre sem senha (`seguranca.telaConfiguracoes.codigoSha256`).
+
 ## [1.0.30] - 2026-12-12
 - **Só o APK com Gecko é publicado.** O anexo `-semgecko.apk.bin` passa a ser uma cópia dele, para os aparelhos na variante sem Gecko migrarem sozinhos.
 - **Aviso de chave desconhecida**: chaves da lista que o app não lê aparecem nas Configurações (aba Resumo) e no histórico.

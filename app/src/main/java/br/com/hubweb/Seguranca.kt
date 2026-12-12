@@ -116,6 +116,8 @@ class ProtecaoConfig(
     val trancarAposMinutos: Int,
     /** true = sem senha na lista, as Configurações não abrem. */
     val exigirSenha: Boolean,
+    /** SHA-256 do código que, lido no hub pelo leitor, abre as Configurações sem senha; null = não há. */
+    val codigoSha256: String? = null,
 )
 
 class SegurancaConfig(
@@ -184,6 +186,7 @@ class SegurancaConfig(
                 ProtecaoConfig(
                     c.optInt("tentativasMaximas", 5).coerceIn(1, 50), c.optInt("bloqueioMinutos", 5).coerceIn(1, 1_440),
                     c.optInt("trancarAposMinutos", 0).coerceIn(0, 1_440), c.bool("exigirSenha", false),
+                    c.str("codigoSha256")?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) },
                 )
             }
             val relogio = o.optJSONObject("relogio")?.optInt("alertarDesvioMinutos", 5)?.coerceIn(0, 1_440) ?: 5

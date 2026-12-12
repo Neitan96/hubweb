@@ -739,12 +739,49 @@ class MainActivity : ComponentActivity() {
                 "uni=${event.unicodeChar} chars=${event.characters} dev=${event.deviceId} src=${event.source} " +
                 "flags=${event.flags} meta=${event.metaState} rep=${event.repeatCount}")
         }
+        if (codigoDasConfiguracoes(event)) return true
         if (colarDoLeitor(event)) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("leitura")
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("tecla")
         return super.dispatchKeyEvent(event)
+    }
+
+    private val leituraNoHub = LeituraTeclado()
+
+    /**
+     * Bipar no hub o código de `seguranca.telaConfiguracoes.codigoSha256` abre as Configurações, sem senha. Vale para o
+     * leitor em modo teclado (com Enter ou Tab no fim) e para os que colam com Ctrl+V. true = era o código.
+     */
+    private fun codigoDasConfiguracoes(event: KeyEvent): Boolean {
+        val esperado = repo.seguranca?.configuracoes?.codigoSha256
+        if (esperado == null || screen != Screen.LAUNCHER || popupEntry != null || geckoPopup != null) {
+            leituraNoHub.limpar()
+            return false
+        }
+        val agora = SystemClock.elapsedRealtime()
+        val tecla = event.keyCode
+        val lido = when {
+            @Suppress("DEPRECATION")
+            (event.action == KeyEvent.ACTION_MULTIPLE && tecla == KeyEvent.KEYCODE_UNKNOWN) ->
+                @Suppress("DEPRECATION") leituraNoHub.caracteres(event.characters.orEmpty(), agora)
+            event.action != KeyEvent.ACTION_DOWN -> null
+            tecla == KeyEvent.KEYCODE_ENTER || tecla == KeyEvent.KEYCODE_NUMPAD_ENTER || tecla == KeyEvent.KEYCODE_TAB ->
+                leituraNoHub.fim(agora)
+            tecla == KeyEvent.KEYCODE_V && event.isCtrlPressed -> runCatching {
+                getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+            }.getOrNull()
+            else -> {
+                val c = event.unicodeChar
+                if (c != 0 && !event.isCtrlPressed) leituraNoHub.caracteres(c.toChar().toString(), agora) else null
+            }
+        }
+        if (lido == null || sha256Hex(lido.trim()) != esperado) return false
+        leituraNoHub.limpar()
+        AppLog.historico("configurações → abertas pelo código lido no hub")
+        screen = Screen.SETTINGS
+        return true
     }
 
     /**
