@@ -36,8 +36,19 @@ data class ConversaConfig(
     val vibrar: Boolean,
     /** Motivos do "Chamar": um toque manda a mensagem como chamado. Lista vazia esconde. */
     val chamados: List<String>,
+    /** Nomes das variáveis do coletor mostradas a quem está conectado pela rede local. */
+    val variaveis: List<String> = emptyList(),
+    /** Origens de páginas web (CORS) que podem chamar a API local; `*` = qualquer uma; vazia = nenhuma. */
+    val origensPermitidas: List<String> = emptyList(),
 ) {
+    /** O valor de `Access-Control-Allow-Origin` para quem veio de [origem]; null = sem CORS. */
+    fun origemLiberada(origem: String?): String? = origem?.takeIf { o -> origensPermitidas.any { it == "*" || it.equals(o, ignoreCase = true) } }
+
+    /** true = a rede local não pede senha (`redeLocal.senhaSha256` em branco). */
+    val semSenha: Boolean get() = senhaSha256 == SENHA_EM_BRANCO
+
     companion object {
+        private val SENHA_EM_BRANCO = sha256Hex("")
         const val PORTA_PADRAO = 8765
 
         /** null = desligada: sem o bloco, com `ativo: false` ou sem nenhum dos dois modos completo. */
@@ -47,7 +58,10 @@ data class ConversaConfig(
             val local = o.optJSONObject("redeLocal")
             val remoto = o.optJSONObject("servidor")
             fun de(b: JSONObject?, k: String) = b?.takeIf { !it.isNull(k) }?.optString(k)?.trim()?.takeIf { it.isNotEmpty() }
-            val senha = de(local, "senhaSha256")?.lowercase()?.takeIf { s -> s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' } }
+            // Escrita em branco ("") = sem senha; ausente, null ou inválida = sem o modo local.
+            val emBranco = (local?.opt("senhaSha256") as? String)?.isBlank() == true
+            val senha = if (emBranco) SENHA_EM_BRANCO
+                else de(local, "senhaSha256")?.lowercase()?.takeIf { s -> s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' } }
             // O token e as mensagens só saem criptografados.
             val url = de(remoto, "url")?.takeIf { it.startsWith("https://", true) || it.startsWith("wss://", true) }
             val token = de(remoto, "token")
@@ -66,6 +80,12 @@ data class ConversaConfig(
                 som = if (o.isNull("som")) true else o.optBoolean("som", true),
                 vibrar = if (o.isNull("vibrar")) true else o.optBoolean("vibrar", true),
                 chamados = textos("chamados") ?: listOf("Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"),
+                variaveis = local?.optJSONArray("variaveis")?.let { a ->
+                    (0 until a.length()).map { a.optString(it).trim().lowercase() }.filter { it.isNotEmpty() }.distinct().take(10)
+                }.orEmpty(),
+                origensPermitidas = local?.optJSONArray("origensPermitidas")?.let { a ->
+                    (0 until a.length()).map { a.optString(it).trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct().take(10)
+                }.orEmpty(),
             )
         }
     }
@@ -186,6 +206,8 @@ class ServidorConversa(
     private val config: ConversaConfig,
     private val core: ConversaCore,
     private val pagina: () -> ByteArray,
+    /** Valor de uma variável que pode sair do aparelho; null = não mostrar. */
+    private val variavel: (String) -> String? = { null },
     private val aoReceber: (Mensagem) -> Unit,
 ) {
     private var socket: ServerSocket? = null
@@ -234,7 +256,8 @@ class ServidorConversa(
             if (i > 0) cabecalhos[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
         }
         val tamanho = cabecalhos["content-length"]?.toIntOrNull() ?: 0
-        val (status, tipo, corpo) = if (tamanho !in 0..MAXIMO_CORPO) json(413, erro("Grande demais.")) else {
+        // Checagem prévia do navegador (CORS): não tem corpo nem chega às rotas.
+        val (status, tipo, corpo) = if (partes[0] == "OPTIONS") Triple(204, "text/plain", ByteArray(0)) else if (tamanho !in 0..MAXIMO_CORPO) json(413, erro("Grande demais.")) else {
             val dados = ByteArray(tamanho)
             var n = 0
             while (n < tamanho) {
@@ -247,12 +270,22 @@ class ServidorConversa(
         val cabeca = "HTTP/1.1 $status ${RAZOES[status] ?: "Erro"}\r\nContent-Type: $tipo\r\nContent-Length: ${corpo.size}\r\n" +
             "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
             "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; worker-src blob:\r\n" +
-            "Connection: close\r\n\r\n"
+            cors(cabecalhos["origin"]) + "Connection: close\r\n\r\n"
         cliente.getOutputStream().apply {
             write(cabeca.toByteArray(Charsets.US_ASCII))
             write(corpo)
             flush()
         }
+    }
+
+    private fun cors(origem: String?): String {
+        val liberada = config.origemLiberada(origem) ?: return "Vary: Origin\r\n"
+        return "Access-Control-Allow-Origin: $liberada\r\n" +
+            "Access-Control-Allow-Headers: Content-Type, X-Sessao\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
+            // O Chrome pede quando uma página pública chama um endereço da rede privada.
+            "Access-Control-Allow-Private-Network: true\r\n" +
+            "Access-Control-Max-Age: 600\r\nVary: Origin\r\n"
     }
 
     private fun responder(metodo: String, caminho: String, cabecalhos: Map<String, String>, corpo: String, origem: String): Triple<Int, String, ByteArray> {
@@ -261,7 +294,7 @@ class ServidorConversa(
         val pedido = { runCatching { JSONObject(corpo) }.getOrDefault(JSONObject()) }
         return when {
             metodo == "GET" && rota == "/" -> Triple(200, "text/html; charset=utf-8", pagina())
-            metodo == "GET" && rota == "/api/info" -> json(200, JSONObject().put("titulo", config.titulo))
+            metodo == "GET" && rota == "/api/info" -> json(200, JSONObject().put("titulo", config.titulo).put("senha", !config.semSenha))
             metodo == "POST" && rota == "/api/entrar" -> {
                 val o = pedido()
                 when (val r = core.entrar(config, origem, o.optString("nome"), o.optString("senha"))) {
@@ -287,6 +320,11 @@ class ServidorConversa(
                     JSONObject().put(
                         "mensagens",
                         JSONArray(novas.map { JSONObject().put("n", it.n).put("de", it.de).put("texto", it.texto).put("hora", it.hora).put("coletor", it.doColetor).put("chamado", it.chamado) }),
+                    ).put(
+                        "variaveis",
+                        JSONArray(config.variaveis.mapNotNull { nome ->
+                            variavel(nome)?.takeIf { it.isNotEmpty() }?.let { JSONObject().put("nome", nome).put("valor", it) }
+                        }),
                     ),
                 )
             }
@@ -313,7 +351,7 @@ class ServidorConversa(
 
     private companion object {
         const val MAXIMO_CORPO = 4_096
-        val RAZOES = mapOf(200 to "OK", 400 to "Bad Request", 401 to "Unauthorized", 404 to "Not Found", 413 to "Payload Too Large", 429 to "Too Many Requests")
+        val RAZOES = mapOf(200 to "OK", 204 to "No Content", 400 to "Bad Request", 401 to "Unauthorized", 404 to "Not Found", 413 to "Payload Too Large", 429 to "Too Many Requests")
     }
 }
 
@@ -326,6 +364,7 @@ class Conversa(
     private val naTela: (() -> Unit) -> Unit,
     private val depois: (Long, () -> Unit) -> Unit,
     private val chamarAtencao: (ConversaConfig) -> Unit,
+    private val variavel: (String) -> String? = { null },
 ) {
     private val core = ConversaCore()
     private var fila = FilaConversa()
@@ -360,7 +399,7 @@ class Conversa(
         erro = null
         if (cfg == null || !ligado) { atualizarEstado(); return }
         if (cfg.senhaSha256 != null) {
-            val s = ServidorConversa(cfg, core, pagina) { m -> naTela { chegou(m) } }
+            val s = ServidorConversa(cfg, core, pagina, variavel) { m -> naTela { chegou(m) } }
             try {
                 s.iniciar()
                 servidor = s

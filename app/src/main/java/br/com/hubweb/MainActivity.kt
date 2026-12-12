@@ -229,6 +229,7 @@ class MainActivity : ComponentActivity() {
             naTela = { acao -> handler.post(acao) },
             depois = { ms, acao -> handler.postDelayed(acao, ms) },
             chamarAtencao = ::chamarAtencao,
+            variavel = { nome -> tracker.valorExposto(nome) },
         )
         guarda = Guarda(this, prefs, repo)
         auth = Autenticacao(this, prefs, repo, telemetry, tracker)

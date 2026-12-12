@@ -6,6 +6,11 @@ e passa para a versão correspondente quando ela é compilada.
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem `versionName` (a tag do GitHub é `v<versão>`).
 
 ## [Não publicado]
+
+## [1.0.32] - 2026-12-12
+- API do chat local pode ser chamada de **páginas web** (CORS) com `conversa.redeLocal.origensPermitidas`.
+- Chat local **sem senha**: `conversa.redeLocal.senhaSha256` em branco (`""`).
+- Chat local mostra **variáveis do coletor** (`conversa.redeLocal.variaveis`).
 - Documentação da **API do chat local** (rotas, erros, limites e exemplo) em `docs/7. comandos.md`.
 
 ## [1.0.31] - 2026-12-12

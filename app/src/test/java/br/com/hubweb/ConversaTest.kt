@@ -122,6 +122,38 @@ class ConversaTest {
         assertTrue(entrar() is ConversaCore.Entrada.Ok)
     }
 
+    @Test fun senhaEmBranco_entraSemSenha() {
+        fun ler(local: String) = ConversaConfig.parse(JSONObject("""{"redeLocal":$local}"""))
+        val livre = ler("""{"senhaSha256":"","variaveis":[" Filial ","filial",""]}""")!!
+        assertTrue(livre.semSenha)
+        assertEquals(listOf("filial"), livre.variaveis)
+        assertTrue(ConversaCore().entrar(livre, "10.0.0.2", "Ana", "") is ConversaCore.Entrada.Ok)
+        assertEquals(null, ler("""{"senhaSha256":null}"""))
+        assertEquals(null, ler("""{"porta":8765}"""))
+        assertEquals(null, ler("""{"senhaSha256":"abc"}"""))
+    }
+
+    @Test fun servidor_corsSoParaAOrigemListada() {
+        val c = ConversaConfig.parse(JSONObject("""{"redeLocal":{"senhaSha256":"","origensPermitidas":["https://app.exemplo.com/"]}}"""))!!
+        val servidor = ServidorConversa(c, core, { "<html>".toByteArray() }) { }
+        val porta = servidor.iniciar(0)
+        // Socket direto: o HttpURLConnection descarta o cabeçalho Origin.
+        fun preflight(origem: String) = java.net.Socket("127.0.0.1", porta).use { s ->
+            s.getOutputStream().write("OPTIONS /api/enviar HTTP/1.1\r\nOrigin: $origem\r\n\r\n".toByteArray())
+            s.getInputStream().bufferedReader().readText()
+        }
+        try {
+            val sim = preflight("https://app.exemplo.com")
+            assertTrue(sim.startsWith("HTTP/1.1 204"))
+            assertTrue(sim.contains("Access-Control-Allow-Origin: https://app.exemplo.com\r\n"))
+            val nao = preflight("https://outro.exemplo.com")
+            assertTrue(nao.startsWith("HTTP/1.1 204"))
+            assertTrue(!nao.contains("Access-Control-Allow-Origin"))
+        } finally {
+            servidor.parar()
+        }
+    }
+
     @Test fun servidor_entraEnviaERecebe() {
         val recebidas = mutableListOf<String>()
         val servidor = ServidorConversa(cfg, core, { "<html>".toByteArray() }) { recebidas.add(it.texto) }

@@ -62,6 +62,12 @@ class Variaveis(private val prefs: Prefs) {
     fun valor(nome: String, sistema: String? = null): String =
         estado(nome, sistema)?.valor ?: if (sistema == null) fixas()[nome.trim().lowercase()].orEmpty() else ""
 
+    /** Como [valor], mas só o que pode sair do aparelho: valores locais (como o token) devolvem null. */
+    fun valorExposto(nome: String): String? {
+        val v = estado(nome)
+        return if (v == null) fixas()[nome.trim().lowercase()] else v.valor.takeIf { v.enviavel }
+    }
+
     /** O usuário identificado mais recentemente, entre os que podem sair do aparelho. */
     fun usuarioAtual(): ValorVariavel? = states.values.filter { it.variavel == USUARIO && it.enviavel }.maxByOrNull { it.desde }
 

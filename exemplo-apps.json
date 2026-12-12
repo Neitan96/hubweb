@@ -151,7 +151,9 @@
     "ativo": true,
     "redeLocal": {
       "porta": 8765,
-      "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac"
+      "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",
+      "variaveis": ["usuario", "filial"],
+      "origensPermitidas": ["https://app.exemplo.com"]
     },
     "servidor": {
       "url": "https://chat.exemplo.com/ws",

@@ -14,7 +14,7 @@ object ChavesConhecidas {
         "raiz" to "configuracao servidor aparelho seguranca sistemas aparencia autenticacao notificacoes atualizacao automacao monitoramento variaveis conversa apps",
         "configuracao" to "versao novaUrl novoToken",
         "conversa" to "ativo redeLocal servidor titulo respostasRapidas chamados som vibrar",
-        "conversa.redeLocal" to "porta senhaSha256",
+        "conversa.redeLocal" to "porta senhaSha256 variaveis origensPermitidas",
         "conversa.servidor" to "url token",
         "servidor" to "url token",
         "aparelho" to "nome desativacao remocao",
