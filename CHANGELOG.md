@@ -8,7 +8,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 ## [Não publicado]
 
 ## [1.0.30] - 2026-12-12
-- **Só o APK com Gecko é publicado.** Aparelhos na variante sem Gecko precisam de `"atualizacao": { "app": { "gecko": true } }` na lista para continuar recebendo versões.
+- **Só o APK com Gecko é publicado.** O anexo `-semgecko.apk.bin` passa a ser uma cópia dele, para os aparelhos na variante sem Gecko migrarem sozinhos.
 - **Aviso de chave desconhecida**: chaves da lista que o app não lê aparecem nas Configurações (aba Resumo) e no histórico.
 - **Chat com servidor próprio**: contêiner Docker em `servidor-conversa/` (WebSocket e painel com todos os coletores, sem dependências) e modo servidor no app (`conversa.servidor.url` e `.token`; o modo local fica em `conversa.redeLocal`). O modo de rede local continua. Nova dependência OkHttp.
 - **Chat: o coletor pode chamar**: motivos de um toque (`conversa.chamados`), mensagens sem destinatário esperam o primeiro que entrar, som e título piscando na página, e botão do chat nas barras dos sistemas.

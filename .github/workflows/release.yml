@@ -1,5 +1,7 @@
 # Gera o release assinado quando uma tag "vX.Y.Z" é enviada, e o publica no GitHub com o APK HubWeb-X.Y.Z.apk
 # (com o motor Gecko). A variante sem Gecko não é mais publicada; quem quiser a compila com -PsemGecko.
+# O anexo HubWeb-X.Y.Z-semgecko.apk.bin é uma CÓPIA do APK com Gecko: os aparelhos que ainda estão na variante sem
+# Gecko procuram esse nome e, ao instalá-lo, passam para a com Gecko. Retirar quando todos tiverem migrado.
 #
 # Segredos necessários (Settings > Secrets and variables > Actions):
 #   KEYSTORE_BASE64    o hubweb-release.jks em base64
@@ -64,6 +66,7 @@ jobs:
           VER="${{ steps.versao.outputs.ver }}"
           ./gradlew assembleRelease --no-daemon
           cp "app/build/outputs/apk/release/HubWeb $VER.apk" "HubWeb-$VER.apk"
+          cp "HubWeb-$VER.apk" "HubWeb-$VER-semgecko.apk.bin" # migração de quem está na variante sem Gecko
 
       - name: Conferir a assinatura e o conteúdo
         id: apk
@@ -87,6 +90,6 @@ jobs:
             echo "Link de download: $BASE/${{ steps.apk.outputs.apk }}"
             echo
           } > notas.md
-          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" \
+          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" "HubWeb-${{ steps.versao.outputs.ver }}-semgecko.apk.bin" \
             --title "HubWeb ${{ steps.versao.outputs.ver }}" \
             --notes-file notas.md --generate-notes
