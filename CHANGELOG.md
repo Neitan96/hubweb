@@ -6,6 +6,7 @@ e passa para a versão correspondente quando ela é compilada.
 Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões seguem `versionName` (a tag do GitHub é `v<versão>`).
 
 ## [Não publicado]
+- Documentação da **API do chat local** (rotas, erros, limites e exemplo) em `docs/7. comandos.md`.
 
 ## [1.0.31] - 2026-12-12
 - **Código para abrir as Configurações**: bipado no hub, abre sem senha (`seguranca.telaConfiguracoes.codigoSha256`).

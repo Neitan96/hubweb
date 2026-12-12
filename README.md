@@ -10,7 +10,7 @@ Launcher de URLs para Android (Kotlin + Compose). Lista de sistemas vinda de um 
 4. [4. usuario.md](docs/4.%20usuario.md): Usuário, variáveis e autenticação. Autenticação do colaborador; Capturas e variáveis; Identificação do usuário
 5. [5. seguranca.md](docs/5.%20seguranca.md): Segurança e kiosk. Segurança; Modo kiosk
 6. [6. atualizacao.md](docs/6.%20atualizacao.md): Atualização do app e da lista. Liberação da atualização em etapas; Atualização do próprio app; Atualização da lista e das dicas
-7. [7. comandos.md](docs/7.%20comandos.md): Comandos, rotinas e notificações. Comandos remotos; Rotinas programadas; Notificações; Notificações condicionais; Conversa na rede local e por servidor
+7. [7. comandos.md](docs/7.%20comandos.md): Comandos, rotinas e notificações. Comandos remotos; Rotinas programadas; Notificações; Notificações condicionais; Conversa na rede local e por servidor; API do chat local
 8. [8. telemetria.md](docs/8.%20telemetria.md): Telemetria, eventos e uso. Telemetria; Payloads: o que o app envia e recebe; Registro de uso; Alertas do aparelho; Eventos sem rede; Histórico do aparelho; Diagnóstico
 9. [9. chaves.md](docs/9.%20chaves.md): Todas as chaves. Cada chave do JSON, por bloco
 
