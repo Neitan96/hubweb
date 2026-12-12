@@ -7,7 +7,7 @@ import android.os.BatteryManager
 import android.os.StatFs
 
 /**
- * Condições do aparelho que viram o evento `alerta` (bloco `alertas` da lista): bateria abaixo do limite (e fora do
+ * Condições do aparelho que viram o evento `alerta` (bloco `alertas_servidor` da lista): bateria abaixo do limite (e fora do
  * carregador) e pouco armazenamento livre. Cada alerta sai uma vez e só se repete depois que a condição se normalizou.
  */
 object Alertas {

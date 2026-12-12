@@ -3,28 +3,37 @@ package br.com.hubweb
 import android.net.Uri
 
 /**
- * Bloco "usuario" de um item: como descobrir quem está logado naquele sistema.
- * `json` é o bloco original, repassado ao script de detecção da página; as demais propriedades são o que o app
- * nativo precisa saber.
+ * Uma captura de um item (`capturas`, ou o antigo `usuario`): o que ler da página e em qual variável guardar.
+ * `json` é o bloco original, repassado ao script da página; as demais propriedades são o que o app nativo precisa saber.
  */
-data class UsuarioConfig(
+data class CapturaConfig(
+    /** Nome da variável, em minúsculas; "usuario" é quem está logado no sistema. */
+    val variavel: String,
     /** endpoint, elemento, cookie, storage, js, url, titulo, resposta, formulario, requisicao ou cracha. */
     val tipo: String,
     val json: String,
-    /** cracha: desliga o usuário quando o timeout de inatividade volta ao launcher (aparelho compartilhado). */
+    /** Apaga o valor quando o timeout de inatividade volta ao launcher (aparelho compartilhado). */
     val limparNoTimeout: Boolean,
     /** cracha: sem identificação não abre o sistema. */
     val crachaObrigatorio: Boolean,
     /** cracha: formato aceito (expressão regular completa), ex.: ^\d{6}$ */
     val regex: String?,
     /**
-     * true = detecção por evento (login/logout vão para o endpoint "eventos" na hora);
-     * false = detecção contínua (o usuário só aparece na telemetria periódica).
+     * [IMEDIATO] (evento na hora), [PERIODICO] (o valor atual a cada [envioSegundos]), [LOCAL] (não sai do aparelho) ou
+     * [TELEMETRIA] (só o `usuario` antigo: vai na telemetria periódica).
      */
-    val envioEvento: Boolean,
+    val envio: String,
+    val envioSegundos: Int = 300,
+    /** O valor sobrevive ao reinício do aparelho. */
+    val manter: Boolean = false,
 ) {
     companion object {
-        /** Tipos que, por padrão, enviam evento; os de consulta contínua vão na telemetria. Dá para mudar com "envio". */
+        const val IMEDIATO = "imediato"
+        const val PERIODICO = "periodico"
+        const val LOCAL = "local"
+        const val TELEMETRIA = "telemetria"
+
+        /** `usuario` antigo: tipos que, por padrão, enviam evento; os de consulta contínua vão na telemetria. */
         val EVENTO_PADRAO = setOf("formulario", "requisicao", "resposta", "cracha")
 
         val TIPOS = setOf(
@@ -33,6 +42,9 @@ data class UsuarioConfig(
         )
     }
 }
+
+/** Uma entrada de `requer`: a variável exigida e a mensagem mostrada quando ela está vazia. */
+class Requisito(val variavel: String, val mensagem: String?)
 
 /**
  * Uma janela em que o sistema funciona (`horarios` do item). Todos os limites são opcionais e valem juntos:
@@ -99,7 +111,7 @@ data class AppItem(
     val permitirDownload: Boolean,
     val permitirCamera: Boolean,
     /** Como identificar o usuário logado neste sistema; pode haver várias detecções (vazio = não identifica). */
-    val usuarios: List<UsuarioConfig> = emptyList(),
+    val capturas: List<CapturaConfig> = emptyList(),
     /** Barra do sistema (launcher, voltar, atualizar, início): aparece já visível ao abrir? E quais botões ela tem. */
     val barraVisivel: Boolean = true,
     val barraVoltar: Boolean = true,
@@ -138,6 +150,16 @@ data class AppItem(
     val permitirLimparCache: Boolean = false,
     /** Impede captura de tela e gravação enquanto este sistema está aberto (FLAG_SECURE). */
     val bloquearCaptura: Boolean = false,
+    /** Grupo de cookies e armazenamento (veja [Sessoes]); null = o cofre comum a todos, "isolada" = só deste sistema. */
+    val sessao: String? = null,
+    /** Pasta do hub: itens com o mesmo nome de pasta ficam juntos num cartão só. */
+    val pasta: String? = null,
+    /** Teclado da tela: "livre", "bloqueado" ou "fixado" (veja [Teclado]). */
+    val teclado: String = "livre",
+    /** A barra ganha um botão para o usuário alternar o modo do teclado. */
+    val tecladoBotao: Boolean = false,
+    /** Variáveis que precisam estar preenchidas para o sistema abrir. */
+    val requer: List<Requisito> = emptyList(),
     /** Página do hub (1, 2, 3...) em que o cartão aparece; 0 = automático. Só vale com páginas ligadas (veja `aparencia.itensPorPagina`). */
     val pagina: Int = 0,
     /** Nome do pacote de um app instalado no aparelho (ex.: com.android.chrome): o cartão abre esse app em vez de uma URL. */

@@ -146,7 +146,13 @@ class AlertaNotificacao(
     fun vale(agora: Long) = (inicio == null || agora >= inicio) && (fim == null || agora <= fim)
 }
 
-class RespostaNotificacoes(val popups: List<PopupNotificacao>, val alertas: List<AlertaNotificacao>)
+/** [condicionais]: os itens que vieram com `quando`; [erros]: os com condição que o app não conseguiu ler. */
+class RespostaNotificacoes(
+    val popups: List<PopupNotificacao>,
+    val alertas: List<AlertaNotificacao>,
+    val condicionais: List<NotificacaoCondicional> = emptyList(),
+    val erros: List<String> = emptyList(),
+)
 
 // ===================================================================================================================
 // Leitura da resposta do servidor
@@ -164,7 +170,18 @@ object NotificacoesParser {
         if (t.isEmpty()) return VAZIA
         val popups = ArrayList<PopupNotificacao>()
         val alertas = ArrayList<AlertaNotificacao>()
+        val condicionais = ArrayList<NotificacaoCondicional>()
+        val erros = ArrayList<String>()
         fun item(o: JSONObject, forcado: String?) {
+            if (Condicionais.tem(o)) { // com condição nunca aparece direto: se não der para ler, fica de fora
+                if (condicionais.size >= Condicionais.MAXIMO) return
+                try {
+                    condicionais += Condicionais.regra(o, forcado, UrlVars::canonico)
+                } catch (e: Exception) {
+                    erros += "${o.optString("id").ifEmpty { "sem id" }.take(100)}: ${e.message ?: e.javaClass.simpleName}"
+                }
+                return
+            }
             val tipo = (forcado ?: o.optString("tipo")).trim().lowercase()
             when (tipo) {
                 "alerta" -> parseAlerta(o)?.let { alertas += it }
@@ -192,7 +209,7 @@ object NotificacoesParser {
                 item(raiz, null)
             }
         }
-        return RespostaNotificacoes(popups.distinctBy { it.id }, alertas.distinctBy { it.id })
+        return RespostaNotificacoes(popups.distinctBy { it.id }, alertas.distinctBy { it.id }, condicionais.distinctBy { it.chave }, erros)
     }
 
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).trim().takeIf { it.isNotEmpty() }
@@ -425,6 +442,9 @@ class Notificacoes(
     private val abrirSistema: (String, String?) -> String?,
 ) {
     private val handler = Handler(Looper.getMainLooper())
+    private val PREFIXO = Condicionais.PREFIXO
+    /** O id como o servidor o conhece (sem o prefixo interno das condicionais). */
+    private fun idPublico(id: String) = id.removePrefix(PREFIXO)
 
     /** Pop-up na tela agora (null = nenhum). */
     var popup by mutableStateOf<PopupNotificacao?>(null); private set
@@ -435,7 +455,12 @@ class Notificacoes(
     var status by mutableStateOf<String?>(null); private set
 
     private val fila = ArrayDeque<PopupNotificacao>()
-    private var alertas: List<AlertaNotificacao> = runCatching { NotificacoesParser.parse(prefs.notifAlertasJson).alertas }.getOrDefault(emptyList())
+    /** A última resposta com alertas ou condições fica guardada: continua valendo sem rede e depois de reabrir o app. */
+    private val guardado = runCatching { NotificacoesParser.parse(prefs.notifAlertasJson) }.getOrNull()
+    private var alertas: List<AlertaNotificacao> = guardado?.alertas.orEmpty()
+    private var regras: List<NotificacaoCondicional> = guardado?.condicionais.orEmpty()
+    /** Itens com condição que o app não conseguiu ler, na última resposta. */
+    var errosCondicionais by mutableStateOf(guardado?.erros.orEmpty()); private set
     private val proxima = HashMap<String, Long>()
     private var exibidoEm = 0L
     private val player = AudioNotificacaoPlayer(ctx)
@@ -448,6 +473,11 @@ class Notificacoes(
     private var consultadoEm = 0L
     private var ultimoErro: String? = null
     private var rodando = false
+
+    /** Notificações condicionais: o estado de cada regra e os alertas esperando a vez de aparecer. */
+    private val estados = HashMap<String, EstadoCondicional>()
+    private val alertasCondicionais = LinkedHashMap<String, AlertaNotificacao>()
+    private var segundos = 0
 
     /** Configuração em vigor: o bloco `notificacoes` da lista (precisa de `url` e de `ativo` ligado); null = não consulta. */
     fun config(): NotificacoesConfig? = repo.notificacoes?.takeIf { it.ativo && it.url != null }
@@ -462,6 +492,7 @@ class Notificacoes(
 
     private val segundo = object : Runnable {
         override fun run() {
+            if (segundos++ % 5 == 0) avancarCondicionais()
             avancarAlertas()
             handler.postDelayed(this, 1000)
         }
@@ -470,6 +501,7 @@ class Notificacoes(
     /** Liga a consulta e os alertas (app em primeiro plano). */
     fun iniciar() {
         rodando = true
+        segundos = 0
         handler.removeCallbacks(ciclo); handler.removeCallbacks(segundo)
         handler.post(ciclo); handler.post(segundo)
     }
@@ -543,18 +575,21 @@ class Notificacoes(
         ultimoErro = null
         // O servidor manda o conjunto de alertas valendo agora: o que não vier mais, sai.
         alertas = resp.alertas
-        prefs.notifAlertasJson = if (resp.alertas.isEmpty()) "" else texto
-        alerta?.let { a -> if (resp.alertas.none { it.id == a.id }) ocultarAlerta() }
+        regras = resp.condicionais
+        if (resp.erros != errosCondicionais) resp.erros.forEach { AppLog.historico("notificação condicional ignorada: ${it.take(150)}") }
+        errosCondicionais = resp.erros
+        prefs.notifAlertasJson = if (resp.alertas.isEmpty() && resp.condicionais.isEmpty()) "" else texto
+        alerta?.let { a -> if (!a.id.startsWith(PREFIXO) && resp.alertas.none { it.id == a.id }) ocultarAlerta() }
         val vistos = prefs.notifVistos.toSet()
         val agora = Relogio.agora() // hora do servidor
         for (p in resp.popups) {
-            if (p.id in vistos || p.id == popup?.id || fila.any { it.id == p.id }) continue
+            if (p.id.startsWith(PREFIXO) || p.id in vistos || p.id == popup?.id || fila.any { it.id == p.id }) continue
             if ((p.inicio != null && agora < p.inicio) || (p.fim != null && agora > p.fim)) continue
             fila.addLast(p)
         }
-        status = "Notificações: consultado às $hora (${resp.popups.size} pop-up, ${resp.alertas.size} alerta)"
+        status = "Notificações: consultado às $hora (${resp.popups.size} pop-up, ${resp.alertas.size} alerta, ${resp.condicionais.size} condicional)"
         guardarAudios(resp)
-        proximoPopup()
+        avancarCondicionais() // já avalia o que chegou e tira o que o servidor deixou de mandar
     }
 
     // ---------------------------------------------------------------- áudio
@@ -570,7 +605,7 @@ class Notificacoes(
     private fun guardarAudios(resp: RespostaNotificacoes) {
         val mb = (repo.notificacoes ?: return).audioCacheMb
         if (mb <= 0) return
-        (resp.popups.mapNotNull { it.audio } + resp.alertas.mapNotNull { it.audio }).filter { it.guardar }.distinctBy { it.url }.forEach { a ->
+        (resp.popups.mapNotNull { it.audio } + resp.alertas.mapNotNull { it.audio } + resp.condicionais.mapNotNull { it.audio }).filter { it.guardar }.distinctBy { it.url }.forEach { a ->
             cacheAudio.baixar(a.url, cabecalhosAudio(a.url), mb) { erro ->
                 handler.post { AppLog.historico("áudio de notificação → " + (if (erro == null) "guardado no aparelho" else "não guardado: $erro") + " (${a.url.substringBefore('?').takeLast(60)})") }
             }
@@ -599,7 +634,7 @@ class Notificacoes(
         if (p.registrarEvento) {
             telemetry.sendEvent(
                 "notificacao", "", "", "pop-up exibido", null, null,
-                JSONObject().put("id", p.id).put("titulo", p.titulo).put("tipo", "popup").put("acao", "exibido"),
+                JSONObject().put("id", idPublico(p.id)).put("titulo", p.titulo).put("tipo", "popup").put("acao", "exibido"),
             )
         }
     }
@@ -612,7 +647,8 @@ class Notificacoes(
         val p = popup ?: return
         popup = null
         pararAudio("popup:${p.id}")
-        prefs.notifVistos = prefs.notifVistos + p.id
+        if (p.id.startsWith(PREFIXO)) estados[p.id]?.fechar(SystemClock.elapsedRealtime())
+        else prefs.notifVistos = prefs.notifVistos + p.id
         var resumo = if (botao != null) "botão \"${botao.texto}\"" else if (motivo == "tempo") "fechou por tempo" else "fechado sem botão"
         if (botao?.acao == "abrirSistema") {
             val erro = abrirSistema(botao.sistema.orEmpty(), botao.urlSistema)
@@ -628,7 +664,7 @@ class Notificacoes(
             AppLog.historico("notificação ${p.id} → $resumo")
         }
         if (p.registrarEvento) {
-            val extra = JSONObject().put("id", p.id).put("titulo", p.titulo).put("acao", if (botao != null) "botao" else motivo)
+            val extra = JSONObject().put("id", idPublico(p.id)).put("titulo", p.titulo).put("acao", if (botao != null) "botao" else motivo)
             if (botao != null) extra.put("botao", botao.texto)
             if (botao?.confirma == true) extra.put("visto", true)
             if (texto.isNotEmpty()) extra.put("texto", texto)
@@ -638,7 +674,7 @@ class Notificacoes(
     }
 
     private fun payload(p: PopupNotificacao, botao: BotaoNotificacao?, texto: String, motivo: String) = JSONObject().apply {
-        put("id", p.id)
+        put("id", idPublico(p.id))
         put("tipo", "popup")
         put("titulo", p.titulo)
         put("acao", if (botao != null) "botao" else motivo)
@@ -652,6 +688,53 @@ class Notificacoes(
         put("dispositivo", runCatching { JSONObject(String(DeviceInfo.corpoPost(ctx), Charsets.UTF_8)).getJSONObject("dispositivo") }.getOrDefault(JSONObject()))
     }
 
+    // ---------------------------------------------------------------- condicionais
+
+    /** Avalia as condições com os valores atuais do aparelho: mostra as que passaram a valer e tira as que deixaram. */
+    private fun avancarCondicionais() {
+        val valendo = if (repo.removido || config() == null) emptyList() else regras
+        UrlVars.amostrarRede(ctx)
+        val chaves = valendo.map { it.chave }.toSet()
+        estados.keys.filter { it !in chaves }.forEach { estados.remove(it); retirar(it) }
+        val valor = { nome: String, arg: String? -> UrlVars.valorAtual(ctx, nome, arg) }
+        val agora = Relogio.agora()
+        for (r in valendo) {
+            val estado = estados.getOrPut(r.chave) { EstadoCondicional() }
+            val noPrazo = (r.inicio == null || agora >= r.inicio) && (r.fim == null || agora <= r.fim)
+            val relogio = SystemClock.elapsedRealtime()
+            val ativa = if (noPrazo) {
+                estado.avaliar(relogio, r.quando.verdadeira(valor), r.ate?.verdadeira(valor), r.duranteSegundos * 1000L)
+            } else {
+                estado.zerar(); false
+            }
+            if (!ativa) { retirar(r.chave); continue }
+            if (!estado.deveMostrar(relogio, r.repetirMinutos * 60_000L)) continue
+            val nova = r.montar { UrlVars.expandir(it, ctx, null, paraUrl = false) }
+            nova.popups.firstOrNull()?.let { p -> if (popup?.id != p.id && fila.none { it.id == p.id }) fila.addLast(p) }
+            nova.alertas.firstOrNull()?.let { alertasCondicionais[it.id] = it }
+            estado.mostrar()
+        }
+        proximoPopup()
+    }
+
+    /** A condição deixou de valer (ou a regra saiu da lista): tira a notificação da tela e das filas. */
+    private fun retirar(chave: String) {
+        fila.removeAll { it.id == chave }
+        alertasCondicionais.remove(chave)
+        if (alerta?.id == chave) ocultarAlerta("fim")
+        val p = popup?.takeIf { it.id == chave } ?: return
+        popup = null
+        pararAudio("popup:$chave")
+        AppLog.historico("notificação $chave → fechada: a condição deixou de valer")
+        if (p.registrarEvento) {
+            telemetry.sendEvent(
+                "notificacao", "", "", "pop-up fim", null, null,
+                JSONObject().put("id", idPublico(p.id)).put("titulo", p.titulo).put("tipo", "popup").put("acao", "fim"),
+            )
+        }
+        proximoPopup()
+    }
+
     // ---------------------------------------------------------------- alertas
 
     private fun avancarAlertas() {
@@ -663,10 +746,13 @@ class Notificacoes(
             return
         }
         val vistos = prefs.notifVistos
-        val a = alertas.firstOrNull { it.vale(agora) && (proxima[it.id] ?: 0L) <= SystemClock.elapsedRealtime() && "alerta:${it.id}" !in vistos } ?: return
+        val doServidor = alertas.firstOrNull { it.vale(agora) && (proxima[it.id] ?: 0L) <= SystemClock.elapsedRealtime() && "alerta:${it.id}" !in vistos }
+        val a = doServidor ?: alertasCondicionais.keys.firstOrNull()?.let { alertasCondicionais.remove(it) } ?: return
         alerta = a
         exibidoEm = SystemClock.elapsedRealtime()
-        if (a.intervaloSegundos > 0) {
+        if (a.id.startsWith(PREFIXO)) {
+            // quem decide quando um alerta condicional volta é a regra (avancarCondicionais)
+        } else if (a.intervaloSegundos > 0) {
             proxima[a.id] = exibidoEm + a.intervaloSegundos * 1000L
         } else {
             proxima[a.id] = Long.MAX_VALUE
@@ -681,7 +767,7 @@ class Notificacoes(
     private fun registrarAlerta(a: AlertaNotificacao, acao: String) {
         telemetry.sendEvent(
             "notificacao", "", "", "alerta $acao", null, null,
-            JSONObject().put("id", a.id).put("titulo", a.titulo.orEmpty()).put("tipo", "alerta").put("acao", acao),
+            JSONObject().put("id", idPublico(a.id)).put("titulo", a.titulo.orEmpty()).put("tipo", "alerta").put("acao", acao),
         )
     }
 
@@ -690,6 +776,7 @@ class Notificacoes(
         val a = alerta
         alerta = null; alturaReduzida = 0.dp
         if (a != null) pararAudio("alerta:${a.id}")
+        if (a != null && a.id.startsWith(PREFIXO)) estados[a.id]?.fechar(SystemClock.elapsedRealtime())
         if (motivo != null && a != null && a.registrarEvento) registrarAlerta(a, motivo)
     }
 
@@ -708,7 +795,10 @@ class Notificacoes(
             put("ultimaConsultaEm", if (consultadoEm > 0) DeviceStats.iso(consultadoEm) else nulo)
             put("erro", ultimoErro ?: nulo)
             put("alertasAtivos", alertas.count { it.vale(agora) })
-            put("popupNaTela", popup?.id ?: nulo)
+            put("condicionais", regras.size)
+            put("condicionaisAtivas", org.json.JSONArray(estados.filterValues { it.ativa }.keys.map { idPublico(it) }))
+            put("condicionaisComErro", org.json.JSONArray(errosCondicionais))
+            put("popupNaTela", popup?.id?.let { idPublico(it) } ?: nulo)
             put("popupsNaFila", fila.size)
             val (arqs, bytes) = cacheAudio.resumo()
             put("audioGuardado", JSONObject().put("arquivos", arqs).put("bytes", bytes).put("limiteMb", c?.audioCacheMb ?: NotificacoesConfig.CACHE_PADRAO_MB))

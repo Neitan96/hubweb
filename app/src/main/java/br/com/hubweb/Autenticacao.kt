@@ -91,7 +91,16 @@ class AutenticacaoConfig(
     val lembrar: Boolean = false,
     /** Ao reabrir com a identificação lembrada, conferir o código de novo na `url` (recusado = pede a identificação outra vez; servidor fora do ar = mantém). */
     val lembrarRevalidar: Boolean = false,
+    /** Pede senha além do código. Só vale com `url` ou `codigos`, que são quem pode conferi-la. */
+    val senha: Boolean = false,
+    val rotuloSenha: String = "Senha",
+    /** Código -> SHA-256 da senha, para conferir sem servidor. */
+    val senhas: Map<String, String> = emptyMap(),
+    /** Nome da variável -> caminho do valor na resposta da `url` (ex.: "token_api" -> "token"). */
+    val variaveis: Map<String, String> = emptyMap(),
 ) {
+    val pedeSenha: Boolean get() = senha && (url != null || codigos.isNotEmpty())
+
     fun exige(item: AppItem): Boolean = app || item.autenticar || item.nome.lowercase() in sistemas
 
     companion object {
@@ -100,11 +109,20 @@ class AutenticacaoConfig(
             fun str(k: String) = if (o.isNull(k)) null else o.optString(k).trim().takeIf { it.isNotEmpty() }
             val sist = o.optJSONArray("sistemas")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).trim().lowercase().takeIf { s -> s.isNotEmpty() } }.toSet() }.orEmpty()
             val codigos = LinkedHashMap<String, String>()
+            val senhas = HashMap<String, String>()
             o.optJSONArray("codigos")?.let { a ->
                 for (i in 0 until a.length()) {
                     val c = a.optJSONObject(i) ?: continue
                     val cod = c.optString("codigo").trim().takeIf { it.isNotEmpty() } ?: continue
                     codigos[cod] = c.optString("nome").trim().ifEmpty { cod }
+                    c.optString("senhaSha256").trim().lowercase().takeIf { it.length == 64 }?.let { senhas[cod] = it }
+                }
+            }
+            val variaveis = LinkedHashMap<String, String>()
+            o.optJSONObject("variaveis")?.let { v ->
+                for (k in v.keys()) {
+                    val nome = Variaveis.nomeValido(k) ?: continue
+                    v.optString(k).trim().takeIf { it.isNotEmpty() && !v.isNull(k) }?.let { variaveis[nome] = it }
                 }
             }
             return AutenticacaoConfig(
@@ -130,13 +148,21 @@ class AutenticacaoConfig(
                 teclado = if (str("teclado")?.lowercase() in listOf("numerico", "numérico", "numero")) "numerico" else "texto",
                 lembrar = if (o.isNull("lembrar")) false else o.optBoolean("lembrar", false),
                 lembrarRevalidar = if (o.isNull("lembrarRevalidar")) false else o.optBoolean("lembrarRevalidar", false),
+                senha = if (o.isNull("pedirSenha")) false else o.optBoolean("pedirSenha", false),
+                rotuloSenha = str("rotuloSenha")?.take(60) ?: "Senha",
+                senhas = senhas,
+                variaveis = variaveis,
             )
         }
     }
 }
 
 /** Quem está identificado: o código lido/digitado, o nome e o login (se o servidor mandou) e quando entrou (hora do servidor). */
-class Colaborador(val codigo: String, val nome: String, val login: String?, val desde: Long)
+class Colaborador(
+    val codigo: String, val nome: String, val login: String?, val desde: Long,
+    /** Quando o token que o servidor mandou vence (`expiraEmSegundos`); 0 = não vence. */
+    val expira: Long = 0,
+)
 
 /**
  * Controle da identificação. A entrada é conferida no servidor (se `url`), na lista local (`codigos`) ou aceita direto. O
@@ -149,7 +175,13 @@ class Autenticacao(
     private val prefs: Prefs,
     private val repo: ConfigRepo,
     private val telemetry: Telemetry,
+    private val variaveis: Variaveis,
 ) {
+    /** Código lido pela câmera quando ainda falta a senha: o campo o mostra e espera a senha. */
+    var codigoLido by mutableStateOf("")
+
+    val pedeSenha: Boolean get() = config?.pedeSenha == true
+
     private val main = Handler(Looper.getMainLooper())
 
     var colaborador by mutableStateOf<Colaborador?>(null); private set
@@ -160,7 +192,11 @@ class Autenticacao(
     private var restaurada = false
     private var restaurando = false
 
-    init { Autenticacao.atual = null }
+    init {
+        Autenticacao.atual = null
+        // Sem colaborador lembrado, o que a entrada anterior gravou (token) não vale mais.
+        if (prefs.colaboradorLembrado.isEmpty()) variaveis.limparAutenticacao()
+    }
 
     val config: AutenticacaoConfig? get() = repo.autenticacao
 
@@ -176,7 +212,7 @@ class Autenticacao(
      * Confere o [codigo] e, se valer, identifica o colaborador. [sistema] só entra no evento (null = entrada no app).
      * [aoTerminar] roda na tela principal com `true` se entrou.
      */
-    fun entrar(codigo: String, sistema: String?, aoTerminar: (Boolean) -> Unit = {}) {
+    fun entrar(codigo: String, sistema: String?, senha: String = "", aoTerminar: (Boolean) -> Unit = {}) {
         val c = config
         val cod = codigo.trim()
         if (c == null || cod.isEmpty() || validando) { aoTerminar(false); return }
@@ -185,38 +221,50 @@ class Autenticacao(
             erro = "Muitas tentativas. Aguarde ${(prefs.authBloqueadoAte - agora) / 60_000 + 1} min."
             aoTerminar(false); return
         }
+        if (c.pedeSenha && senha.isEmpty()) { erro = "Digite a senha."; aoTerminar(false); return }
+        // A senha nunca sai sem criptografia.
+        if (c.pedeSenha && c.url != null && !c.url.startsWith("https://", true)) {
+            erro = "A senha exige um endereço https."; aoTerminar(false); return
+        }
         erro = null
         validando = true
+        val senhaConfere = c.senhas[cod]?.let { it == sha256Hex(senha) } == true
         when {
             c.url != null -> thread(name = "hubweb-autenticacao") {
-                val r = consultar(c, c.url, cod, sistema)
-                main.post { concluir(c, cod, sistema, r, aoTerminar) }
+                val r = consultar(c, c.url, cod, sistema, senha.takeIf { c.pedeSenha })
+                main.post { concluir(c, cod, sistema, r, senhaConfere, aoTerminar) }
             }
             c.codigos.isNotEmpty() -> {
                 val nome = c.codigos[cod]
-                concluir(c, cod, sistema, if (nome != null) Resultado.Aceito(nome, null) else Resultado.Recusado("Código não reconhecido."), aoTerminar)
+                val ok = nome != null && (!c.pedeSenha || senhaConfere)
+                val recusa = if (c.pedeSenha) "Código ou senha não reconhecidos." else "Código não reconhecido."
+                concluir(c, cod, sistema, if (ok) Resultado.Aceito(nome!!, null) else Resultado.Recusado(recusa), senhaConfere, aoTerminar)
             }
-            else -> concluir(c, cod, sistema, Resultado.Aceito(cod, null), aoTerminar)
+            else -> concluir(c, cod, sistema, Resultado.Aceito(cod, null), senhaConfere, aoTerminar)
         }
     }
 
     private sealed class Resultado {
-        class Aceito(val nome: String, val login: String?) : Resultado()
+        class Aceito(val nome: String, val login: String?, val resposta: JSONObject? = null) : Resultado()
         class Recusado(val mensagem: String) : Resultado()
         class Falha(val motivo: String) : Resultado()
     }
 
-    private fun concluir(c: AutenticacaoConfig, codigo: String, sistema: String?, r: Resultado, aoTerminar: (Boolean) -> Unit) {
+    private fun concluir(c: AutenticacaoConfig, codigo: String, sistema: String?, r: Resultado, senhaConfere: Boolean, aoTerminar: (Boolean) -> Unit) {
         validando = false
-        val resultado = if (r is Resultado.Falha && c.semRede == "permitir") Resultado.Aceito(codigo, null) else r
+        // Com senha, `semRede: permitir` só vale para quem tem o hash em `codigos`: senão qualquer senha passaria sem rede.
+        val liberaSemRede = c.semRede == "permitir" && (!c.pedeSenha || senhaConfere)
+        val resultado = if (r is Resultado.Falha && liberaSemRede) Resultado.Aceito(c.codigos[codigo] ?: codigo, null) else r
         when (resultado) {
             is Resultado.Aceito -> {
                 prefs.authFalhas = 0
-                val col = Colaborador(codigo, resultado.nome.take(80), resultado.login?.take(80), Relogio.agora())
+                val col = Colaborador(codigo, resultado.nome.take(80), resultado.login?.take(80), Relogio.agora(), expiraEm(resultado.resposta))
                 colaborador = col
                 atual = col
                 restaurada = false
                 guardarLembranca(c, col, sistema)
+                variaveis.limparAutenticacao()
+                gravarVariaveis(c, resultado.resposta, deveLembrar(c, sistema))
                 AppLog.historico("autenticação → entrou: ${col.nome} ($codigo)" + (if (sistema != null) " em $sistema" else ""))
                 telemetry.sendEvent("entrada", sistema.orEmpty(), col.login ?: codigo, "autenticacao", null, null, null, dadosEvento(col))
                 aoTerminar(true)
@@ -248,10 +296,12 @@ class Autenticacao(
     }
 
     /** POST na `url` com os dados do aparelho e o `codigo`; resposta `{"ok": true, "nome": "...", "login": "..."}` ou `{"ok": false, "mensagem": "..."}`. */
-    private fun consultar(c: AutenticacaoConfig, url: String, codigo: String, sistema: String?): Resultado = try {
+    private fun consultar(c: AutenticacaoConfig, url: String, codigo: String, sistema: String?, senha: String?, revalidacao: Boolean = false): Resultado = try {
         val corpo = runCatching { JSONObject(String(DeviceInfo.corpoPost(ctx), Charsets.UTF_8)) }.getOrDefault(JSONObject())
         corpo.put("codigo", codigo)
         if (sistema != null) corpo.put("sistema", sistema)
+        if (senha != null) corpo.put("senha", senha)
+        if (revalidacao) corpo.put("revalidacao", true)
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000
@@ -274,6 +324,7 @@ class Autenticacao(
                     else Resultado.Aceito(
                         json?.optString("nome")?.trim()?.takeIf { it.isNotEmpty() } ?: codigo,
                         json?.optString("login")?.trim()?.takeIf { it.isNotEmpty() },
+                        json,
                     )
                 }
                 code in 400..499 -> Resultado.Recusado(mensagem)
@@ -284,6 +335,17 @@ class Autenticacao(
         }
     } catch (e: Exception) {
         Resultado.Falha(e.message ?: e.javaClass.simpleName)
+    }
+
+    /** Grava nas variáveis de `autenticacao.variaveis` o que veio na resposta (ex.: o token). Nunca saem do aparelho. */
+    private fun gravarVariaveis(c: AutenticacaoConfig, resposta: JSONObject?, manter: Boolean) {
+        if (resposta == null) return
+        c.variaveis.forEach { (nome, caminho) -> campo(resposta, caminho)?.let { variaveis.daAutenticacao(nome, it, manter) } }
+    }
+
+    private fun expiraEm(resposta: JSONObject?): Long {
+        val segundos = resposta?.optLong("expiraEmSegundos", 0) ?: 0
+        return if (segundos > 0) Relogio.agora() + segundos * 1000 else 0
     }
 
     /** Esta entrada deve ser lembrada? Entrada num sistema: vale o `lembrarColaborador` dele, senão o `lembrar` global. */
@@ -297,7 +359,7 @@ class Autenticacao(
 
     private fun guardarLembranca(c: AutenticacaoConfig, col: Colaborador, sistema: String?) {
         prefs.colaboradorLembrado = if (deveLembrar(c, sistema)) {
-            JSONObject().put("codigo", col.codigo).put("nome", col.nome).put("login", col.login ?: JSONObject.NULL).put("desde", col.desde).toString()
+            JSONObject().put("codigo", col.codigo).put("nome", col.nome).put("login", col.login ?: JSONObject.NULL).put("desde", col.desde).put("expira", col.expira).toString()
         } else ""
     }
 
@@ -313,18 +375,22 @@ class Autenticacao(
         val o = runCatching { JSONObject(guardado) }.getOrNull()
         val cod = o?.optString("codigo")?.takeIf { it.isNotEmpty() }
         if (o == null || cod == null || !lembrancaPermitida(c) ||
-            (c.sessaoMinutos > 0 && Relogio.agora() - o.optLong("desde") >= c.sessaoMinutos * 60_000L)
-        ) { prefs.colaboradorLembrado = ""; return }
-        val col = Colaborador(cod, o.optString("nome").ifEmpty { cod }, o.optString("login").takeIf { it.isNotEmpty() && !o.isNull("login") }, o.optLong("desde"))
+            (c.sessaoMinutos > 0 && Relogio.agora() - o.optLong("desde") >= c.sessaoMinutos * 60_000L) ||
+            (o.optLong("expira") > 0 && Relogio.agora() >= o.optLong("expira"))
+        ) { prefs.colaboradorLembrado = ""; variaveis.limparAutenticacao(); return }
+        val col = Colaborador(cod, o.optString("nome").ifEmpty { cod }, o.optString("login").takeIf { it.isNotEmpty() && !o.isNull("login") }, o.optLong("desde"), o.optLong("expira"))
         if (c.lembrarRevalidar && c.url != null) {
             restaurando = true
             thread(name = "hubweb-autenticacao") {
-                val r = consultar(c, c.url, cod, null)
+                val r = consultar(c, c.url, cod, null, null, revalidacao = true)
                 main.post {
                     restaurando = false
                     when (r) {
-                        is Resultado.Recusado -> { prefs.colaboradorLembrado = ""; AppLog.historico("autenticação → lembrança recusada pelo servidor ($cod)") }
-                        is Resultado.Aceito -> aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde), true)
+                        is Resultado.Recusado -> { prefs.colaboradorLembrado = ""; variaveis.limparAutenticacao(); AppLog.historico("autenticação → lembrança recusada pelo servidor ($cod)") }
+                        is Resultado.Aceito -> {
+                            gravarVariaveis(c, r.resposta, true) // token novo, se o servidor mandou
+                            aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde, expiraEm(r.resposta).takeIf { it > 0 } ?: col.expira), true)
+                        }
                         is Resultado.Falha -> aplicarLembranca(col, false) // servidor fora do ar: não tira o acesso de quem já estava identificado
                     }
                 }
@@ -349,6 +415,7 @@ class Autenticacao(
         erro = null
         restaurada = false
         prefs.colaboradorLembrado = "" // saiu: não lembra mais
+        variaveis.limparAutenticacao()
         AppLog.historico("autenticação → saiu: ${col.nome} ($motivo)")
         telemetry.sendEvent("saida", "", col.login ?: col.codigo, "autenticacao", null, null, null, dadosEvento(col).put("motivo", motivo))
     }
@@ -358,7 +425,8 @@ class Autenticacao(
         if (colaborador == null) { restaurar(); return false }
         val col = colaborador ?: return false
         val c = config
-        if (c == null) { colaborador = null; atual = null; return false } // a lista tirou o bloco: ninguém mais é exigido
+        if (c == null) { colaborador = null; atual = null; variaveis.limparAutenticacao(); return false } // a lista tirou o bloco: ninguém mais é exigido
+        if (col.expira > 0 && Relogio.agora() >= col.expira) { sair("token_vencido"); return true }
         if (c.sessaoMinutos > 0 && Relogio.agora() - col.desde >= c.sessaoMinutos * 60_000L) { sair("sessao"); return true }
         if (c.inatividadeMinutos > 0 && parado >= c.inatividadeMinutos * 60_000L) { sair("inatividade"); return true }
         return false
@@ -388,6 +456,13 @@ class Autenticacao(
     }
 
     companion object {
+        /** Valor de "a.b.c" no JSON; null se não existe ou é um objeto/lista. */
+        internal fun campo(o: JSONObject, caminho: String): String? {
+            var atual: Any? = o
+            for (parte in caminho.split('.')) atual = (atual as? JSONObject)?.opt(parte) ?: return null
+            return atual.takeIf { it != JSONObject.NULL && it !is JSONObject && it !is org.json.JSONArray }?.toString()
+        }
+
         /** Colaborador identificado agora, para as variáveis `{colaborador}` e `{cracha}` (UrlVars). */
         @Volatile var atual: Colaborador? = null
     }
@@ -399,12 +474,30 @@ class Autenticacao(
 
 /** Campo de matrícula/crachá com leitura pela câmera. O leitor físico do coletor digita o código e manda Enter. */
 @Composable
-private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (String) -> Unit) {
+private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (String, String) -> Unit) {
     val cfg = auth.config
     var texto by remember { mutableStateOf("") }
     val foco = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
-    val enviar = { if (texto.isNotBlank() && !auth.validando) { onEnviar(texto.trim()); texto = "" } }
+    var senha by remember { mutableStateOf("") }
+    val focoSenha = remember { FocusRequester() }
+    val pedeSenha = auth.pedeSenha
+    val completo = texto.isNotBlank() && (!pedeSenha || senha.isNotEmpty())
+    val enviar = {
+        if (completo && !auth.validando) {
+            onEnviar(texto.trim(), senha)
+            senha = ""
+            texto = ""
+        } else if (pedeSenha && texto.isNotBlank()) runCatching { focoSenha.requestFocus() }
+    }
+    // Código lido pela câmera com senha pedida: entra no campo e o foco vai para a senha.
+    LaunchedEffect(auth.codigoLido) {
+        if (auth.codigoLido.isNotEmpty()) {
+            texto = auth.codigoLido
+            auth.codigoLido = ""
+            runCatching { focoSenha.requestFocus() }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = texto, onValueChange = { texto = it; auth.limparErro() },
@@ -412,8 +505,16 @@ private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (Stri
             label = { Text(auth.erro ?: cfg?.rotulo ?: "Matrícula ou crachá") }, isError = auth.erro != null,
             keyboardOptions = KeyboardOptions(
                 keyboardType = if (cfg?.teclado == "numerico") androidx.compose.ui.text.input.KeyboardType.Number else androidx.compose.ui.text.input.KeyboardType.Text,
-                imeAction = ImeAction.Done,
+                imeAction = if (pedeSenha) ImeAction.Next else ImeAction.Done,
             ),
+            keyboardActions = KeyboardActions(onDone = { enviar() }, onNext = { enviar() }),
+        )
+        if (pedeSenha) OutlinedTextField(
+            value = senha, onValueChange = { senha = it; auth.limparErro() },
+            modifier = Modifier.fillMaxWidth().focusRequester(focoSenha), singleLine = true,
+            label = { Text(cfg?.rotuloSenha ?: "Senha") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { enviar() }),
         )
         if (cfg?.botaoCamera != false) OutlinedButton(onClick = onScan, modifier = Modifier.fillMaxWidth(), enabled = !auth.validando) {
@@ -424,7 +525,7 @@ private fun CampoEntrada(auth: Autenticacao, onScan: () -> Unit, onEnviar: (Stri
         if (auth.validando) {
             CircularProgressIndicator(Modifier.size(24.dp).align(Alignment.CenterHorizontally), strokeWidth = 2.dp)
         } else {
-            Button(onClick = enviar, enabled = texto.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(cfg?.textoEntrar ?: "Entrar") }
+            Button(onClick = { enviar() }, enabled = completo, modifier = Modifier.fillMaxWidth()) { Text(cfg?.textoEntrar ?: "Entrar") }
         }
     }
 }
@@ -435,7 +536,7 @@ fun EntradaScreen(
     repo: ConfigRepo,
     auth: Autenticacao,
     onScan: () -> Unit,
-    onEntrar: (String) -> Unit,
+    onEntrar: (String, String) -> Unit,
     verify: (String) -> String?,
     hasPassword: () -> Boolean,
     onSettings: () -> Unit,
@@ -493,7 +594,7 @@ fun EntradaScreen(
 
 /** Janela de entrada para um sistema que exige identificação (`autenticar` / `autenticacao.sistemas`). */
 @Composable
-fun EntradaDialog(sistema: String, auth: Autenticacao, onScan: () -> Unit, onEntrar: (String) -> Unit, onCancel: () -> Unit) {
+fun EntradaDialog(sistema: String, auth: Autenticacao, onScan: () -> Unit, onEntrar: (String, String) -> Unit, onCancel: () -> Unit) {
     AlertDialog(
         onDismissRequest = onCancel,
         title = { Text(auth.config?.titulo ?: "Identificação") },

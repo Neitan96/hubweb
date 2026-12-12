@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
@@ -44,12 +43,12 @@ class Entry(val item: AppItem) {
 
 /**
  * Mantém até `prefs.maxAlive` WebViews vivos (o menos recente é descartado primeiro).
- * Todos compartilham o mesmo CookieManager, então as sessões valem entre os sistemas.
+ * Compartilham o mesmo CookieManager, então as sessões valem entre os sistemas, salvo os de grupo separado (veja [Sessoes]).
  */
 class WebPool(
     private val activity: MainActivity,
     private val prefs: Prefs,
-    private val tracker: UserTracker,
+    private val tracker: Variaveis,
 ) {
     private val entries = LinkedHashMap<String, Entry>() // mais antigo primeiro
 
@@ -172,9 +171,9 @@ class WebPool(
      */
     fun limparSistema(item: AppItem) {
         val vistos = listOfNotNull(entries[item.id], popups[item.id])
-        val wv = vistos.firstOrNull()?.webView ?: WebView(activity)
+        val wv = vistos.firstOrNull()?.webView ?: WebView(activity).also { Sessoes.aplicar(it, item) } // o cache é do perfil
         runCatching { wv.clearCache(true) }
-        val cm = CookieManager.getInstance()
+        val cm = Sessoes.cookies(item)
         for (host in item.hosts()) {
             for (esquema in listOf("https", "http")) {
                 val base = "$esquema://$host"
@@ -185,7 +184,7 @@ class WebPool(
                         cm.setCookie(base, "$nome=; Max-Age=0; Path=/; Domain=.$host")
                     }
                 }
-                runCatching { android.webkit.WebStorage.getInstance().deleteOrigin(base) }
+                runCatching { Sessoes.armazenamento(item).deleteOrigin(base) }
             }
         }
         runCatching { cm.flush() }
@@ -215,7 +214,8 @@ class WebPool(
     @SuppressLint("SetJavaScriptEnabled")
     private fun create(item: AppItem, abrirEm: String? = null): Entry {
         val entry = Entry(item)
-        val wv = WebView(activity)
+        val wv = HubWebView(activity, item)
+        Sessoes.aplicar(wv, item) // antes de qualquer outro uso do WebView
         entry.webView = wv
 
         wv.settings.apply {
@@ -229,8 +229,8 @@ class WebPool(
             textZoom = item.zoom
             item.userAgent?.let { userAgentString = it }
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        Sessoes.cookies(item).setAcceptCookie(true)
+        Sessoes.cookies(item).setAcceptThirdPartyCookies(wv, true)
 
         if (!item.permitirCopiarColar) {
             wv.isLongClickable = false
@@ -248,7 +248,7 @@ class WebPool(
 
         // Identificação do usuário por script na página (todos os tipos, menos "cracha", que é feito pelo app).
         // Um script por detecção (um sistema pode ter várias); cada um carrega o seu bloco e o seu índice.
-        val userJs: List<String> = item.usuarios.filter { it.tipo != "cracha" }
+        val userJs: List<String> = item.capturas.filter { it.tipo != "cracha" }
             .map { esperaPonte(userScript.replace("__CFG__", it.json)) }
         if (userJs.isNotEmpty()) {
             wv.addJavascriptInterface(UserBridge(item, tracker, main), "HubWebUser")
@@ -396,7 +396,7 @@ class WebPool(
             try {
                 val req = DownloadManager.Request(uri).apply {
                     setMimeType(mime)
-                    addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
+                    addRequestHeader("Cookie", Sessoes.cookies(item).getCookie(url) ?: "")
                     addRequestHeader("User-Agent", userAgent)
                     setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     setDestinationInExternalPublicDir(

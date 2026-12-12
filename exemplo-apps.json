@@ -1,184 +1,132 @@
 {
-  "_doc": "EXEMPLO COMPLETO E DOCUMENTADO. Convenção: ao lado de cada chave existe a chave 'NOME_doc' com a explicação; o app ignora toda chave terminada em _doc. A documentação de uma chave aparece na primeira vez que ela é usada neste arquivo (os itens seguintes de 'apps' não a repetem). Chaves _doc sem a chave correspondente documentam opções que este exemplo não liga de propósito (modoKiosk, senhaSha256, senha, icone, userAgent). O servidor pode tirar todas as chaves _doc antes de responder, para o JSON ficar menor.",
-
-  "versao": 1,
-  "versao_doc": "Versão do formato do JSON. Só informativo: o app não usa.",
-
-  "fundoUrl": "https://exemplo.com/hubweb/fundo.png",
-  "fundoUrl_doc": "Imagem de plano de fundo do hub (URL http ou https; PNG, JPG ou WebP; até 15 MB). Fica centralizada e nunca é ampliada. É baixada uma vez e guardada no aparelho; só baixa de novo se a URL mudar. Sem esta chave, o fundo é removido.",
-
-  "novaConfigUrl": "https://exemplo.com/hubweb/apps-novo.json",
-  "novaConfigUrl_doc": "OPCIONAL. Troca a URL da lista guardada no aparelho (http ou https). Útil para mudar o endereço do JSON sem mexer em cada aparelho: deixe este campo na lista antiga até todos migrarem. O app só adota a URL nova se a lista abrir nela e for um JSON válido; senão continua na atual. Não vale para a URL definida pelo MDM (configuração gerenciada). Retire o campo depois que todos trocarem.",
-  "novoToken": "token-novo",
-  "novoToken_doc": "OPCIONAL. Troca o token Bearer da lista guardado no aparelho. Pode vir sozinho (mantém a URL) ou junto de novaConfigUrl; o app testa a lista com o token novo antes de adotar. \"\" apaga o token. Não vale para o token definido pelo MDM.",
-
-  "nomeDispositivo": "COLETOR-07",
-  "nomeDispositivo_doc": "OPCIONAL. Dá um nome ao aparelho dentro do HubWeb (até 60 caracteres): vai em dispositivo.nomeApp na telemetria, no POST e nos eventos, e na variável {nomeApp}. O nome do Android continua indo em dispositivo.nome e em {nome}. removerSerial, comandos[].alvo e rollout.somente aceitam os dois nomes. Como a lista é buscada por POST, o servidor pode devolver um nome por aparelho. Vale mais que o nome digitado nas Configurações (o campo fica travado lá). Sem o campo, vale o das Configurações; sem nenhum dos dois, nomeApp vai null. Não muda o nome do aparelho no Android.",
-  "alertas": {
-    "bateriaPercentual": 15,
-    "bateriaPercentual_doc": "Avisa (evento 'alerta', fonte 'bateria_baixa') quando a bateria cai a este valor ou menos fora do carregador. Só repete depois que a bateria subir 5 pontos ou o aparelho for carregado. 0 desliga.",
-    "armazenamentoMb": 500,
-    "armazenamentoMb_doc": "Avisa (evento 'alerta', fonte 'armazenamento_baixo') quando o armazenamento livre cai abaixo deste valor em MB. 0 desliga."
+  "configuracao": {"versao": 1, "novaUrl": "https://exemplo.com/hubweb/apps-novo.json", "novoToken": "token-novo"},
+  "servidor": {"url": "https://api.exemplo.com/hubweb", "token": "token-do-servidor"},
+  "aparelho": {
+    "nome": "COLETOR-07",
+    "desativacao": {
+      "ativo": false,
+      "mensagem": "Aparelho desativado. Entre em contato com a TI.",
+      "semConexaoHoras": 72
+    },
+    "remocao": {"ativo": false, "serial": "7C1E94B0A25D3F68"}
   },
-  "alertas_doc": "OPCIONAL. Condições do aparelho que viram o evento 'alerta' para o servidor agir antes de o aparelho parar. Usam o mesmo destino dos eventos (bloco 'eventos' ou telemetria).",
-  "rotinas": [
-    {
-      "id": "limpar-noite",
-      "tipo": "limparDados",
-      "sistema": null,
-      "url": null,
-      "alvo": null,
-      "ativo": true,
-      "diario": ["23:30", "05:00"],
-      "dias": "seg-sab",
-      "em": ["2026-12-31 22:00"],
-      "cadaMinutos": 240,
-      "aoIniciar": false,
-      "de": "2026-12-01",
-      "ate": "2027-12-31",
-      "horarios": [{ "horaInicio": "05:00", "horaFim": "23:59" }],
-      "tolerarMinutos": 15,
-      "somenteOcioso": true,
-      "ociosoSegundos": 60,
-      "_doc": "Exemplo que usa TODAS as chaves ao mesmo tempo (na prática use só o que precisar). Limpa os dados dos sistemas às 23:30 e às 05:00, de segunda a sábado; também uma vez em 31/12/2026 às 22:00; e a cada 4 horas (240 min) contados desde a última execução. Só entre 01/12/2026 e 31/12/2027, só nas janelas de 'horarios', só com o aparelho parado há 1 minuto.",
-      "id_doc": "OBRIGATÓRIO. Nome da rotina (até 80 caracteres), único na lista. O aparelho guarda por ele quando a rotina rodou pela última vez; troque o id e ela recomeça do zero. Vai no evento 'comando' como 'fonte'.",
-      "tipo_doc": "OBRIGATÓRIO. O comando a executar, os mesmos de 'comandos': reiniciarApp, limparDados, atualizarApp, abrirSistema (com 'sistema' e 'url' opcional) ou voltarAoHub. 'abrirSistema' só funciona com o aparelho no hub; se ele estiver em uso, tenta de novo até acabar a tolerância.",
-      "sistema_doc": "Para 'abrirSistema': nome do sistema da lista.",
-      "url_doc": "Para 'abrirSistema': página em que ele abre (precisa estar na urlPermitida dele).",
-      "alvo_doc": "OPCIONAL. Só o aparelho com este nome, id ou serial executa; sem ele, todos.",
-      "ativo_doc": "false desliga a rotina sem apagá-la (padrão true).",
-      "diario_doc": "Horário(s) 'HH:mm' em que roda TODO DIA (um texto ou uma lista). Hora local do aparelho.",
-      "dias_doc": "Dias da semana do 'diario': lista ou texto ('seg,qua' ou 'seg-sex'; 'dom' a 'sab'). Sem isto, todos os dias.",
-      "em_doc": "Data e hora FIXAS ('2026-12-31 22:00', hora local; um texto ou uma lista), cada uma roda uma vez. Uma data que já passou quando o aparelho viu a rotina não roda.",
-      "cadaMinutos_doc": "Intervalo FIXO em minutos (1 a 10080) desde a última execução. A primeira vez conta desde que o aparelho viu a rotina (ou roda logo, com 'aoIniciar').",
-      "aoIniciar_doc": "Com 'cadaMinutos': true roda já na primeira vez que o aparelho vê a rotina, em vez de esperar o primeiro intervalo (padrão false).",
-      "de_doc": "A rotina só vale a partir desta data ('2026-12-01' ou '2026-12-01 08:00').",
-      "ate_doc": "A rotina só vale até esta data (sem hora, até o fim do dia).",
-      "horarios_doc": "OPCIONAL. Janelas em que a rotina pode rodar, no mesmo formato de 'horarios' de um sistema (de, ate, dias, horaInicio, horaFim). Vazio = a qualquer hora.",
-      "tolerarMinutos_doc": "Até quanto tempo depois do horário marcado ainda executa (0 a 1440; padrão 15): cobre o app fechado ou o aparelho em uso. Passou disso, perde a vez.",
-      "somenteOcioso_doc": "true espera o aparelho ficar 'ociosoSegundos' sem toque antes de executar (dentro da tolerância). Padrão false (executa na hora marcada).",
-      "ociosoSegundos_doc": "Segundos sem toque exigidos por 'somenteOcioso' (0 a 3600; padrão 60)."
-    }
-  ],
-  "rotinas_doc": "OPCIONAL. Rotinas programadas: comandos que o PRÓPRIO aparelho executa sozinho, todo dia num horário ('diario'), numa data e hora fixas ('em') ou com intervalo fixo ('cadaMinutos'); os três podem ser combinados. Só rodam com o app aberto em primeiro plano (a tolerância cobre quem estava fechado). Cada execução volta como evento 'comando' com categoria 'rotina' e 'agendadoPara'. Veja o README, 'Rotinas programadas'.",
-  "comandos": [
-    {
-      "id": "2026-12-05-limpar",
-      "id_doc": "Identificador do comando. Cada id roda UMA vez em cada aparelho; troque o id para rodar de novo. O resultado volta como evento 'comando'.",
-      "tipo": "limparDados",
-      "tipo_doc": "reiniciarApp (recria a tela e solta os sistemas da memória), limparDados (cookies, armazenamento e cache dos sistemas; desloga os usuários), atualizarApp (verifica e instala a versão nova), abrirSistema (abre o 'sistema' no hub, se o aparelho estiver livre) ou voltarAoHub.",
+  "seguranca": {
+    "telaConfiguracoes": {
+      "senhaSha256": null,
+      "tentativasMaximas": 5,
+      "bloqueioMinutos": 5,
+      "trancarAposMinutos": 10,
+      "exigirSenha": true
+    },
+    "kiosk": null,
+    "pinSistemas": {"tentativasMaximas": 5, "bloqueioMinutos": 5},
+    "redes": {
+      "permitidas": [{"ssid": "EMPRESA-WIFI", "bssid": ["aa:bb:cc:*"]}],
+      "acao": "bloquear",
+      "tolerarSegundos": 30,
+      "dadosMoveis": false,
+      "ethernet": true,
+      "semRede": "permitir",
+      "semLeitura": "permitir"
+    },
+    "cerca": {
+      "locais": [{"nome": "Matriz", "latitude": -23.55052, "longitude": -46.633308, "raioMetros": 300}],
+      "acao": "bloquear",
+      "tolerarSegundos": 60,
+      "semLocalizacao": "permitir",
+      "idadeMaximaMinutos": 15
+    },
+    "integridade": {
+      "acao": "avisar",
+      "verificar": ["root", "emulador", "depuracaoUsb", "opcoesDesenvolvedor", "proxy", "vpn", "assinatura"],
+      "assinaturaSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "bloquearCaptura": false
+  },
+  "sistemas": {
+    "teclado": "livre",
+    "tecladoBotao": false,
+    "motor": "webview",
+    "webviewMinimo": 80,
+    "atualizacaoAuto": {"ativo": false, "minutos": 30},
+    "abrirAoEntrar": {
       "sistema": "Webmail",
-      "sistema_doc": "Para abrirSistema: o 'nome' do item de apps.",
-      "url": "https://mail.exemplo.com/caixa-de-entrada",
-      "url_doc": "Para abrirSistema: página em que abre (precisa estar em urlPermitida); sem ela, a urlInicial.",
-      "alvo": "COLETOR-07",
-      "alvo_doc": "OPCIONAL. Só o aparelho com este nome (do Android ou do app), id ou serial obedece. Como a lista é buscada por POST, o servidor também pode mandar comandos só para quem pede."
-    }
-  ],
-  "comandos_doc": "OPCIONAL. Comandos remotos para o aparelho, executados quando a lista chega. Veja o README (Comandos remotos).",
-  "removerSerial": "7C1E94B0A25D3F68",
-  "removerSerial_doc": "OPCIONAL. Com 'remover', só o aparelho com este nome (do Android ou do app), id ou serial se reseta. Além disso, o app só se reseta na SEGUNDA busca seguida da lista com 'remover': true, para um JSON errado não apagar a frota de uma vez.",
-  "desativado": false,
-  "desativado_doc": "OPCIONAL. true desativa o aparelho: some a logo, o fundo, todos os sistemas, os botões flutuantes e a calculadora, e nada abre. O app continua consultando a lista; false (ou sem o campo) reativa. Use para aparelhos que não serão mais usados.",
-  "mensagemDesativado": "Aparelho desativado. Entre em contato com a TI.",
-  "mensagemDesativado_doc": "OPCIONAL. Texto mostrado no lugar dos sistemas quando o aparelho está desativado. Padrão: 'Aparelho desativado.'",
-  "remover": false,
-  "remover_doc": "OPCIONAL. CUIDADO, NÃO TEM VOLTA: true faz o app se resetar ao receber a lista (apaga URL, token, senha, escolhas, cache, cookies e dados dos sistemas; mantém só o serial) e voltar ao estado de recém-instalado. Sem URL, o aparelho não consulta mais a lista. Se a URL vem do MDM, retire-a do MDM também.",
-  "desativarSemListaHoras": 72,
-  "desativarSemListaHoras_doc": "OPCIONAL. Horas sem conseguir baixar a lista até o app se desativar sozinho (some a logo e todos os sistemas, como em 'desativado'). Volta ao normal quando uma lista for baixada de novo. Conta desde o último download bem-sucedido. 0 ou sem o campo desliga.",
-
-  "motorPadrao": "webview",
-  "motorPadrao_doc": "OPCIONAL. Motor de navegação de todos os apps que não definem 'motor': 'webview' (padrão, o do Android), 'gecko' (Firefox embutido; na build sem Gecko, compilada com -PsemGecko, abre no webview) ou 'auto' (usa o Gecko só nos aparelhos cujo WebView é mais antigo que 'webviewMinimo'). Cada app pode mudar o seu com o campo 'motor'.",
-  "webviewMinimo": 80,
-  "webviewMinimo_doc": "OPCIONAL. Com motor 'auto': versão principal mínima do WebView (a do Chrome, ex.: 80). Abaixo dela o sistema abre no Gecko. Padrão 80. A versão de cada aparelho vai na telemetria, em dispositivo.webview.",
-  "atualizacaoAutoPadrao": {
-    "ativo": false,
-    "minutos": 30,
-    "ativo_doc": "OPCIONAL. Valores padrão da atualização automática de TODOS os sistemas que não definem o próprio 'atualizacaoAuto' (ou que definem só parte das chaves: o que faltar vem daqui). Mesmas chaves do 'atualizacaoAuto' de cada app; veja a explicação completa lá. Sem este bloco, o padrão é desligada."
-  },
-  "atualizacaoAutoPadrao_doc": "OPCIONAL. Atualização automática padrão dos sistemas (veja 'atualizacaoAuto' em cada app). Aceita também a forma curta: um número (liga, a cada tantos minutos), true ou false.",
-  "abrirAoEntrar": {
-    "sistema": "Webmail",
-    "sistema_doc": "OPCIONAL. Nome (o 'nome' de um item de 'apps') do sistema que o app abre sozinho ao entrar. Sem este bloco, o app fica no hub. Também aceita só o nome: \"abrirAoEntrar\": \"Webmail\". Se o nome não existir na lista, nada é aberto.",
-    "url": "https://mail.exemplo.com/caixa-de-entrada?usuario={usuario}",
-    "url_doc": "OPCIONAL. Página em que o sistema abre, no lugar da urlInicial (http ou https; aceita as mesmas variáveis da urlInicial). Só vale se casar com o urlPermitida do sistema; senão abre na urlInicial. Se o sistema já estava aberto, vai para esta página.",
-    "quando": "iniciar",
-    "quando_doc": "\"iniciar\" (padrão): só quando o app é aberto. \"sempre\": toda vez que o app volta ao primeiro plano (ex.: depois de a tela apagar ou de trocar de app). Só age quando o app está no hub; não tira o usuário das Configurações nem de um sistema aberto."
-  },
-  "abrirAoEntrar_doc": "OPCIONAL. Abre um sistema automaticamente ao entrar no app, em vez de parar no hub. O botão Voltar (ou o timeout de inatividade) leva ao hub, e ele não abre de novo até a próxima entrada. Sistemas com identificação por crachá obrigatória pedem o crachá, como ao abrir pelo hub.",
-
-  "timeoutInatividadeMinutos": 30,
-  "timeoutInatividadeMinutos_doc": "Minutos sem toque nem tecla (o leitor em modo teclado conta) até o app voltar ao launcher; também desliga os usuários por crachá. 0 desliga o timeout. De 0 a 1440; padrão 30 quando a chave não existe.",
-
-  "sistemasAbertos": [
-    {
-      "ramMinimaMb": 0,
-      "ramMinimaMb_doc": "RAM total mínima do aparelho (em MB) para valer esta faixa. O app usa a faixa de MAIOR ramMinimaMb que o aparelho atinge. O Android informa a RAM um pouco abaixo da nominal (um aparelho de 4 GB aparece com cerca de 3700 MB; um de 3 GB, cerca de 2800 MB): deixe uma folga. Um aparelho com menos RAM que todas as faixas usa 1. A tela de Configurações mostra a RAM detectada.",
-      "quantidade": 1,
-      "quantidade_doc": "Quantos sistemas ficam abertos ao mesmo tempo nesta faixa, de 1 a 6. Os demais são fechados (o menos recente primeiro) e recarregam ao abrir de novo; os botões flutuantes não contam."
+      "url": "https://mail.exemplo.com/caixa-de-entrada?usuario={usuario}",
+      "quando": "iniciar"
     },
-    { "ramMinimaMb": 1800, "quantidade": 2 },
-    { "ramMinimaMb": 3500, "quantidade": 4 }
-  ],
-  "sistemasAbertos_doc": "Lista de faixas de RAM para a quantidade de sistemas mantidos abertos (cada um guarda a sessão e a página). Também aceita só um número (ex.: 2) para todos os aparelhos. Sem esta chave, vale 2.",
-
-  "rodape": "{nome} · {ip}",
-  "rodape_doc": "Texto fixo no rodapé do hub. Aceita as variáveis {nome} (nome do aparelho no Android), {nomeApp} (nome dado no app, vazio se não houver), {ip} (IPv4 local), {modelo}, {android}, {app} (versão do HubWeb), {id} (Android ID), {serial} (serial próprio do HubWeb) e {atualizacao} (hora da última lista recebida); use \\n para quebrar linha (até 3 linhas). Atualiza a cada 10 s. Sem esta chave, ou com texto vazio, nada é mostrado.",
-
+    "abertos": [
+      {"ramMinimaMb": 0, "quantidade": 1},
+      {"ramMinimaMb": 1800, "quantidade": 2},
+      {"ramMinimaMb": 3500, "quantidade": 4}
+    ],
+    "inatividadeMinutos": 30
+  },
   "aparencia": {
-    "_doc": "Personalização do cabeçalho do hub.",
     "nome": "Minha Empresa",
-    "nome_doc": "Título mostrado no cabeçalho do hub (padrão: HubWeb). Só muda o texto dentro do app; o nome embaixo do ícone no Android não muda.",
+    "fundoUrl": "https://exemplo.com/hubweb/fundo.png",
+    "rodape": "{nome} · {ip}",
     "logoUrl": "https://exemplo.com/hubweb/logo.png",
-    "logoUrl_doc": "Logo mostrada no cabeçalho NO LUGAR do nome, alinhada à esquerda (URL http ou https; até 15 MB). Baixada uma vez e guardada no aparelho; só baixa de novo se a URL mudar. Sem esta chave, volta o nome.",
     "logoAltura": 32,
-    "logoAltura_doc": "Altura da logo em dp, de 16 a 96 (padrão 32). A largura acompanha a proporção da imagem.",
     "ocultarAtualizar": false,
-    "ocultarAtualizar_doc": "true esconde o botão de recarregar a lista no cabeçalho (padrão false). Para esconder só a seta sem mexer no resto, veja atualizacao.lista.botaoNoHub.",
     "ocultarConfiguracoes": false,
-    "ocultarConfiguracoes_doc": "true esconde a engrenagem (padrão false). Para entrar nas configurações, toque várias vezes seguidas no título ou na logo (veja toquesSecreto). Se a lista tem senha de administração, ela continua sendo pedida.",
-    "ocultarAvisoLista": false,
-    "ocultarAvisoLista_doc": "true esconde o aviso de que a lista não pôde ser obtida ('Sem acesso à lista — usando cache de ...' e 'Falha ao carregar a lista'). Padrão false. O app segue usando o cache; o erro continua nas Configurações e na telemetria (app.lista.erro).",
+    "ocultarAvisoSemConexao": false,
     "ocultarUltimaAtualizacao": false,
-    "ocultarUltimaAtualizacao_doc": "true esconde a linha 'Lista atualizada em ...' (padrão false). Os avisos de problema (sem acesso à lista, falha ao carregar) continuam aparecendo.",
     "toquesSecreto": 7,
-    "toquesSecreto_doc": "Quantos toques rápidos (cada um a menos de 1,5 s do anterior) no título ou na logo abrem as configurações. De 3 a 20; padrão 7. Funciona também com a engrenagem visível.",
     "colunas": 0,
-    "colunas_doc": "Quantas colunas o grid do hub tem, de 1 a 8. 0 (padrão) ou ausente = automático: o número de colunas depende da largura da tela. Com valor fixo, os cartões se ajustam à largura (muitas colunas em tela estreita deixam o nome do sistema cortado).",
-    "indicadorPaginas": true,
-    "indicadorPaginas_doc": "Mostra as bolinhas que indicam a página do hub quando há páginas (padrão true).",
-    "itensPorPagina": 0,
-    "itensPorPagina_doc": "OPCIONAL (padrão 0). Divide o hub em páginas, que o usuário troca deslizando para os lados (com bolinhas indicando a página). É o número de cartões por página (1 a 200), na ordem de grupo, ordem e nome; 0 ou ausente = tudo numa tela só. Se algum item tem 'pagina', vale ela e este número é ignorado."
-  },
-  "aparencia_doc": "Bloco opcional. Sem ele, o hub usa o nome HubWeb e todos os botões.",
-
-  "dicas": {
-    "_doc": "Endpoint de dicas das telas de carregamento (o app só baixa; GET).",
-    "url": "https://api.exemplo.com/hubweb/dicas",
-    "url_doc": "Endereço (http ou https) do JSON de dicas. Veja exemplo-dicas.json para o formato. Endereço novo baixa na hora; senão vale a regra de atualizacao.dicas. Sem o bloco 'dicas', não há dicas e o cache é apagado.",
-    "token": null,
-    "token_doc": "Token opcional (Authorization: Bearer) só deste endpoint. Sem ele, vale o token da lista, se for o mesmo servidor. O token só vai por https. Aqui vale null (sem token próprio)."
-  },
-
-  "atualizacao": {
-    "_doc": "Com que frequência o app busca a lista e as dicas. Importante com muitos aparelhos.",
-    "lista": {
-      "intervaloMinimoSegundos": 300,
-      "intervaloMinimoSegundos_doc": "Tempo mínimo entre duas buscas AUTOMÁTICAS, de 10 a 86400 (padrão 60). Conta desde a última tentativa (sucesso ou falha) e fica guardado no aparelho: fechar e abrir o app não zera. O botão de atualizar ignora este intervalo.",
-      "quando": ["abrir", "hub"],
-      "quando_doc": "O que dispara uma busca automática: 'abrir' (o app foi aberto ou trazido para a frente) e/ou 'hub' (o usuário voltou ao launcher). Padrão: ['abrir']. Lista vazia = nenhuma busca automática, só o botão.",
-      "espalharSegundos": 30,
-      "espalharSegundos_doc": "Cada busca automática espera um tempo aleatório de 0 a N segundos (máx. 600) antes de sair, para muitos aparelhos não consultarem o servidor no mesmo instante. Padrão 0 (sem espera). O botão não espera.",
-      "ativo": true,
-      "ativo_doc": "false desliga a busca AUTOMÁTICA (padrão true). O botão de atualizar e o 'Atualizar agora' das configurações continuam buscando. Vale também para 'dicas' e 'app'.",
-      "segundoPlanoHoras": 6,
-      "segundoPlanoHoras_doc": "Só na regra da 'lista': de quantas em quantas horas o app busca a lista com o app FECHADO (0 a 168; padrão 6; 0 = não busca). O Android escolhe o momento (mínimo 15 min, só com rede) e o aparelho também busca ao ligar e depois de o app ser atualizado. Só funciona depois de o app ter sido aberto uma vez. Em segundo plano o app só baixa e guarda a lista: comandos e a remoção completa só são executados quando o app é aberto.",
-      "somenteConfiguracoes": false,
-      "botaoNoHub": true,
-      "botaoNoHub_doc": "OPCIONAL, só na regra 'lista'. true mostra a seta de atualizar no hub; false esconde. Sem o campo, a seta aparece, exceto quando somenteConfiguracoes é true. aparencia.ocultarAtualizar esconde de qualquer jeito. A seta busca na hora, mesmo com somenteConfiguracoes.",
-      "somenteConfiguracoes_doc": "OPCIONAL (padrão false). true = esta regra só atualiza pelas Configurações do app (botão 'Atualizar agora' e 'Salvar'): nenhuma busca automática, nem em segundo plano, e o botão de atualizar do hub some. Na regra 'app', some também o aviso de versão nova no hub e a instalação automática do device owner: quem atualiza é o administrador, nas Configurações ('Verificar atualização do app'). Sem lista em cache, a primeira busca acontece mesmo assim. Vale para 'lista', 'dicas' e 'app'."
+    "paginas": {"itens": 0, "mostrarIndicador": true},
+    "calculadora": {
+      "habilitada": true,
+      "obrigatoria": false,
+      "inicial": false,
+      "travada": false,
+      "posicao": {"x": 0.85, "y": 0.6}
     },
-    "lista_doc": "Regra de atualização da lista (este JSON).",
+    "dicas": {"url": "/dicas", "token": null}
+  },
+  "autenticacao": {
+    "app": true,
+    "sistemas": ["ERP"],
+    "url": "/entrada",
+    "pedirSenha": false,
+    "rotuloSenha": "Senha",
+    "variaveis": {"token_api": "token"},
+    "codigos": [{"codigo": "1001", "nome": "Maria Silva", "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac"}],
+    "semRede": "negar",
+    "sessaoMinutos": 480,
+    "inatividadeMinutos": 10,
+    "tentativasMaximas": 5,
+    "bloqueioMinutos": 5,
+    "mensagem": "Passe o crachá ou digite a matrícula.",
+    "titulo": "Identificação",
+    "rotulo": "Matrícula ou crachá",
+    "textoEntrar": "Entrar",
+    "botaoCamera": true,
+    "textoCamera": "Ler crachá com a câmera",
+    "teclado": "texto",
+    "mostrarNome": true,
+    "permitirSair": true,
+    "lembrar": false,
+    "lembrarRevalidar": false,
+    "textoSair": "Sair",
+    "token": null
+  },
+  "notificacoes": {
+    "url": "/notificacoes",
+    "frequenciaSegundos": 60,
+    "ativo": true,
+    "audioCacheMb": 50,
+    "token": null
+  },
+  "atualizacao": {
+    "sistemas": {
+      "intervaloMinimoSegundos": 300,
+      "quando": ["abrir", "hub"],
+      "espalharSegundos": 30,
+      "ativo": true,
+      "segundoPlanoHoras": 6,
+      "somenteConfiguracoes": false,
+      "botaoNoHub": true
+    },
     "dicas": {
       "intervaloMinimoSegundos": 900,
       "quando": ["abrir"],
@@ -186,7 +134,6 @@
       "ativo": true,
       "somenteConfiguracoes": false
     },
-    "dicas_doc": "Regra de atualização das dicas; mesmos campos da regra da lista (veja acima).",
     "app": {
       "intervaloMinimoSegundos": 21600,
       "quando": ["abrir", "hub"],
@@ -194,338 +141,125 @@
       "ativo": true,
       "somenteConfiguracoes": false,
       "gecko": true,
-      "gecko_doc": "OPCIONAL. Variante do app neste aparelho: true = com o motor Gecko (Firefox, APK de cerca de 90 MB), false = sem (cerca de 8 MB; os sistemas 'gecko' abrem no webview). Se a instalada for a outra, o app baixa e instala a pedida, mesmo sem versão nova (precisa de um Release a partir da 1.0.29, igual ou acima da instalada e dentro de versaoMaxima). Sem o campo, o aparelho fica com a variante que já tem. A lista é a mesma para quem a baixa: para variar por aparelho, entregue um JSON diferente a cada um.",
       "versaoMaxima": "1.0.30",
       "versaoMinima": "1.0.20",
-      "versaoMinima_doc": "OPCIONAL. Versão MÍNIMA permitida do app: o aparelho com versão menor fica BLOQUEADO (some a logo e todos os sistemas, com a mensagem 'atualize o app') até atualizar. Para isso o app oferece a atualização mesmo fora da etapa (rollout), com 'ativo' false ou com 'somenteConfiguracoes'. Se a versaoMinima for maior que a versaoMaxima, vale a mínima. Use ao corrigir uma falha de segurança.",
-      "versaoMaxima_doc": "OPCIONAL. O app só atualiza ATÉ esta versão (inclusive): oferece a maior versão publicada que não passa dela e ignora as mais novas. Suba o número (ou retire o campo) quando quiser liberar a próxima. Quem já está acima não volta atrás. Sem o campo, vale sempre a mais nova.",
-      "rollout": {
-        "percentual": 25,
-        "percentual_doc": "Porcentagem dos aparelhos que já recebem a versão nova (0 a 100; padrão 100). O sorteio é fixo por aparelho (pelo serial): quem entra com 25% continua dentro ao subir para 50%.",
-        "apartirDe": "2026-12-05 08:00",
-        "apartirDe_doc": "OPCIONAL. Só libera a versão nova depois desta data/hora local (\"2026-12-05\" ou \"2026-12-05 08:00\").",
-        "somente": ["COLETOR-07"],
-        "somente_doc": "OPCIONAL. Aparelhos (nome do Android ou do app, id ou serial) que recebem sempre, mesmo fora da porcentagem: o grupo de teste."
-      },
-      "rollout_doc": "OPCIONAL. Liberação em etapas da versão nova do app: o aparelho fora da etapa não vê nem baixa a atualização. Sem este bloco, todos recebem."
-    },
-    "app_doc": "Verificação de versão nova do HubWeb, sem a Play Store: o app consulta o último Release do repositório do projeto no GitHub (o endereço fica dentro do app, não vem deste JSON). Mesmos campos da regra da lista; padrão: a cada 6 h (21600), ao abrir e ao voltar ao hub. 'ativo': false desliga a verificação por completo (sem aviso e sem botão nas configurações). Se houver versão nova, aparece um aviso no hub; aparelho comum pede a confirmação do usuário e a permissão 'Instalar apps desconhecidos'; device owner instala sozinho. Não use em versão publicada na Play Store."
+      "rollout": {"percentual": 25, "apartirDe": "2026-12-05 08:00", "somente": ["COLETOR-07"]}
+    }
   },
-  "atualizacao_doc": "Bloco opcional. Sem ele, valem os padrões: buscar ao abrir o app, no mínimo a cada 60 s. A regra vem do último JSON recebido (em cache).",
-
-  "notificacoes": {
-    "_doc": "Notificações do servidor para o aparelho (pop-up e alerta). O app faz POST na URL de tempos em tempos, com os dados do aparelho (o mesmo corpo da busca da lista), e mostra o que o servidor devolver. Veja o formato da resposta no README (seção 'Notificações').",
-    "url": "https://api.exemplo.com/hubweb/notificacoes",
-    "url_doc": "Endereço consultado (http ou https). Sem ele, o app não consulta (as notificações só são definidas pela lista; as Configurações do app só mostram o estado).",
-    "token": null,
-    "token_doc": "Token opcional (Authorization: Bearer; só viaja por https). Sem ele, a consulta vai sem token.",
-    "frequenciaSegundos": 60,
-    "frequenciaSegundos_doc": "De quantos em quantos segundos consultar, de 15 a 86400 (padrão 60). Só consulta com o app aberto em primeiro plano.",
+  "conversa": {
     "ativo": true,
-    "ativo_doc": "false desliga as notificações (padrão true).",
-    "audioCacheMb": 50,
-    "audioCacheMb_doc": "OPCIONAL. Espaço máximo, em MB, dos áudios das notificações guardados no aparelho (0 a 1000; padrão 50). O áudio é baixado quando a notificação chega e toca sem rede; passando do limite, saem os menos usados. 0 = não guarda nada (sempre toca pela rede). Para um áudio específico não ser guardado, 'audio.guardar: false' na notificação."
+    "redeLocal": {
+      "porta": 8765,
+      "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac"
+    },
+    "servidor": {
+      "url": "https://chat.exemplo.com/ws",
+      "token": "troque-pelo-TOKEN_COLETOR"
+    },
+    "titulo": "Conversa",
+    "respostasRapidas": ["Ok", "Já vou", "Não entendi"],
+    "chamados": ["Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"],
+    "som": true,
+    "vibrar": true
   },
-  "notificacoes_doc": "OPCIONAL. Resposta do servidor: vazia, 204 ou {} = nada a mostrar.",
-
-  "autenticacao": {
-    "_doc": "OPCIONAL. Identificação do colaborador para usar o app ou certos sistemas: ele digita a matrícula, lê o crachá (câmera ou leitor do coletor) e o app mostra o nome dele no hub. O nome e o crachá vão na telemetria (colaborador), em todo evento e nas variáveis {colaborador} e {cracha}. A identificação fica só na memória: fechar o app, 'Sair', o prazo ou a inatividade a encerram.",
-    "app": true,
-    "app_doc": "true pede a identificação ao abrir o app: no lugar do hub aparece a tela de entrada (padrão false). As Configurações continuam com a senha de administração.",
-    "sistemas": ["ERP"],
-    "sistemas_doc": "Nomes dos sistemas que só abrem depois da identificação (também vale 'autenticar: true' no item). Com 'app: true' a identificação já vale para tudo.",
-    "url": "https://api.exemplo.com/hubweb/entrada",
-    "url_doc": "Endereço que confere o código (http ou https). O app faz POST com os dados do aparelho mais 'codigo' (e 'sistema', se for para abrir um) e espera {\"ok\": true, \"nome\": \"Maria\", \"login\": \"maria.silva\"} ou {\"ok\": false, \"mensagem\": \"Crachá não cadastrado\"}. HTTP 2xx sem 'ok' vale como aceito; 4xx é recusa; erro 5xx ou sem rede segue 'semRede'. Sem 'url', vale 'codigos'; sem os dois, qualquer código identifica.",
-    "token": null,
-    "token_doc": "Token opcional (Authorization: Bearer; só viaja por https).",
-    "codigos": [
+  "automacao": {
+    "comandos": [
       {
-        "codigo": "1001",
-        "codigo_doc": "Matrícula ou código do crachá.",
-        "nome": "Maria Silva",
-        "nome_doc": "Nome mostrado no hub. Sem ele, mostra o código."
+        "id": "2026-12-05-limpar",
+        "tipo": "limparDados",
+        "sistema": "Webmail",
+        "url": "https://mail.exemplo.com/caixa-de-entrada",
+        "alvo": "COLETOR-07"
+      },
+      {
+        "id": "turno-0412",
+        "tipo": "definirVariavel",
+        "variavel": "turno",
+        "valor": "noite",
+        "manter": true,
+        "envio": "imediato",
+        "envioSegundos": 300,
+        "alvo": "COLETOR-07"
       }
     ],
-    "codigos_doc": "Lista local de códigos aceitos (para conferir sem servidor). Só vale sem 'url'. Evite deixar crachás de verdade em um JSON público.",
-    "semRede": "negar",
-    "semRede_doc": "Servidor da 'url' fora do ar ou sem rede: 'negar' (padrão, ninguém entra) ou 'permitir' (aceita o código e usa o próprio código como nome).",
-    "sessaoMinutos": 480,
-    "sessaoMinutos_doc": "A identificação vale por este tempo, de 0 a 1440 minutos; depois o app sai e fecha os sistemas. 0 (padrão) = sem prazo.",
-    "inatividadeMinutos": 10,
-    "inatividadeMinutos_doc": "Sai sozinho depois de tanto tempo sem toque na tela, de 0 a 1440 minutos. 0 (padrão) = não sai por inatividade.",
-    "tentativasMaximas": 5,
-    "tentativasMaximas_doc": "Códigos recusados em seguida até bloquear a entrada (1 a 50; padrão 5). Só conta recusa do servidor ou da lista, não falta de rede.",
-    "bloqueioMinutos": 5,
-    "bloqueioMinutos_doc": "Por quanto tempo a entrada fica bloqueada depois das tentativas (1 a 1440; padrão 5). Gera o alerta 'autenticacao_bloqueada'.",
-    "mensagem": "Passe o crachá ou digite a matrícula.",
-    "mensagem_doc": "Texto da tela de entrada (padrão: 'Identifique-se para usar o aplicativo.').",
-    "titulo": "Identificação",
-    "titulo_doc": "Título da janela de entrada de um sistema (padrão 'Identificação').",
-    "rotulo": "Matrícula ou crachá",
-    "rotulo_doc": "Rótulo do campo de digitação (padrão 'Matrícula ou crachá').",
-    "textoEntrar": "Entrar",
-    "textoEntrar_doc": "Texto do botão de confirmar (padrão 'Entrar').",
-    "botaoCamera": true,
-    "botaoCamera_doc": "Mostra o botão de ler o crachá pela câmera (padrão true). false deixa só o campo (o leitor do coletor continua digitando nele).",
-    "textoCamera": "Ler crachá com a câmera",
-    "textoCamera_doc": "Texto do botão da câmera (padrão 'Ler crachá com a câmera').",
-    "teclado": "texto",
-    "teclado_doc": "Teclado do campo: 'texto' (padrão) ou 'numerico' (para matrículas só com números).",
-    "mostrarNome": true,
-    "mostrarNome_doc": "Mostra o nome do colaborador no cabeçalho do hub (padrão true).",
-    "permitirSair": true,
-    "permitirSair_doc": "Mostra o botão Sair no cabeçalho do hub (padrão true). false deixa a saída só por 'sessaoMinutos' e 'inatividadeMinutos'.",
-    "lembrar": false,
-    "lembrar_doc": "OPCIONAL. true grava a identificação no aparelho e a mantém ao fechar e abrir o app (ou reiniciar o aparelho), em vez de pedir a matrícula de novo. Continuam valendo 'sessaoMinutos' e 'inatividadeMinutos'; o botão Sair apaga a lembrança. Padrão false (só memória). Cada sistema pode mudar isto com 'lembrarColaborador'. Em aparelho compartilhado, deixe desligado: o próximo usuário apareceria como o anterior.",
-    "lembrarRevalidar": false,
-    "lembrarRevalidar_doc": "OPCIONAL. Com 'lembrar' e 'url': ao reabrir o app, confere o código lembrado de novo no servidor. Recusado = pede a identificação outra vez; servidor fora do ar ou sem rede = mantém a lembrança (não tira o acesso por falta de rede). Padrão false.",
-    "textoSair": "Sair",
-    "textoSair_doc": "Texto do botão Sair (padrão 'Sair')."
+    "rotinas": [
+      {
+        "id": "limpar-noite",
+        "tipo": "limparDados",
+        "sistema": null,
+        "url": null,
+        "alvo": null,
+        "ativo": true,
+        "diario": ["23:30", "05:00"],
+        "dias": "seg-sab",
+        "em": ["2026-12-31 22:00"],
+        "cadaMinutos": 240,
+        "aoIniciar": false,
+        "de": "2026-12-01",
+        "ate": "2027-12-31",
+        "horarios": [{"horaInicio": "05:00", "horaFim": "23:59"}],
+        "tolerarMinutos": 15,
+        "somenteOcioso": true,
+        "ociosoSegundos": 60
+      }
+    ]
   },
-  "autenticacao_doc": "OPCIONAL. Veja o README (seção 'Autenticação do colaborador').",
-  "seguranca": {
-    "_doc": "Regras de segurança. Cada parte é opcional e independente. Quando uma regra manda BLOQUEAR, o aparelho se comporta como 'desativado' (some a logo e todos os sistemas, com uma mensagem), mas a telemetria, os eventos, as notificações e a busca da lista continuam funcionando.",
-    "redes": {
-      "_doc": "Rede permitida: o aparelho só usa os sistemas conectado a uma destas redes Wi-Fi. Sem nenhuma rede em 'permitidas' o bloco fica inativo.",
-      "permitidas": [
-        {
-          "ssid": "EMPRESA-WIFI",
-          "ssid_doc": "Nome da rede (diferencia maiúsculas; aceita * como curinga, ex.: 'EMPRESA-*').",
-          "bssid": ["aa:bb:cc:*"],
-          "bssid_doc": "OPCIONAL. Endereço(s) do roteador (aceita * no fim). O nome da rede qualquer um copia montando um ponto de acesso falso; com o BSSID só os seus roteadores valem. Sem o campo, vale qualquer roteador com esse nome."
-        }
-      ],
-      "permitidas_doc": "Lista de redes. Aceita também só o nome, como texto: [\"EMPRESA-WIFI\"].",
-      "acao": "bloquear",
-      "acao_doc": "'bloquear' (padrão) esconde os sistemas fora das redes permitidas; 'avisar' só manda o evento 'alerta' (categoria rede_nao_permitida).",
-      "tolerarSegundos": 30,
-      "tolerarSegundos_doc": "Só age depois de ficar fora da regra por este tempo, de 0 a 3600 (padrão 30). Evita bloquear numa oscilação do sinal ou na troca de ponto de acesso.",
-      "dadosMoveis": false,
-      "dadosMoveis_doc": "true libera o uso por dados móveis (padrão false: fora do Wi-Fi permitido, bloqueia).",
-      "ethernet": true,
-      "ethernet_doc": "true (padrão) libera o uso por cabo (Ethernet, sem nome de rede para conferir).",
-      "semRede": "permitir",
-      "semRede_doc": "O que fazer sem nenhuma rede: 'permitir' (padrão; o aparelho segue com a lista em cache) ou 'bloquear'.",
-      "semLeitura": "permitir",
-      "semLeitura_doc": "O Android só informa o nome (e o BSSID) do Wi-Fi com a permissão de localização concedida e a localização do aparelho ligada. Sem isso: 'permitir' ou 'bloquear'. Se este campo faltar, vale a escolha feita nas Configurações do app (padrão: permitir); se existir, a lista decide e a chave das Configurações fica travada."
+  "monitoramento": {
+    "telemetria": {
+      "url": "/telemetria",
+      "frequenciaSegundos": 60,
+      "localizacao": true,
+      "excluir": ["permissoes"],
+      "token": null
     },
-    "redes_doc": "Veja acima. Evento ao sair da regra: 'alerta' com categoria rede_nao_permitida.",
-    "cerca": {
-      "_doc": "Cerca geográfica: o aparelho só usa os sistemas dentro de um dos círculos. Usa a localização do aparelho (permissão de localização). Sem nenhum local o bloco fica inativo.",
-      "locais": [
-        {
-          "nome": "Matriz",
-          "nome_doc": "Nome do local (só para você).",
-          "latitude": -23.55052,
-          "latitude_doc": "Latitude do centro do círculo (-90 a 90).",
-          "longitude": -46.633308,
-          "longitude_doc": "Longitude do centro do círculo (-180 a 180).",
-          "raioMetros": 300,
-          "raioMetros_doc": "Raio do círculo em metros, de 10 a 200000 (padrão 200). A imprecisão da posição conta a favor do aparelho."
-        }
-      ],
-      "locais_doc": "Um ou mais círculos permitidos.",
-      "acao": "bloquear",
-      "acao_doc": "'bloquear' (padrão) ou 'avisar' (só o evento 'alerta', categoria fora_da_area).",
-      "tolerarSegundos": 60,
-      "tolerarSegundos_doc": "Só age depois de ficar fora da área por este tempo (0 a 3600; padrão 60), por causa da imprecisão do GPS.",
-      "semLocalizacao": "permitir",
-      "semLocalizacao_doc": "Sem como conferir (sem permissão, localização desligada ou posição velha): 'permitir' ou 'bloquear'. Sem este campo vale a escolha das Configurações do app (padrão: permitir).",
-      "idadeMaximaMinutos": 15,
-      "idadeMaximaMinutos_doc": "Uma posição mais velha que isto (1 a 1440 min; padrão 15) não vale."
+    "eventos": {"ativo": true, "erros": true, "flutuantes": true, "url": "/eventos", "token": null},
+    "uso": {
+      "ativo": true,
+      "url": "/uso",
+      "batimentoSegundos": 10,
+      "envioSegundos": 300,
+      "ociosoSegundos": 60,
+      "movimento": true,
+      "paradoSegundos": 30,
+      "retencaoDias": 30,
+      "hub": true,
+      "token": null
     },
-    "cerca_doc": "Veja acima.",
-    "adulterado": {
-      "_doc": "Detecção de aparelho adulterado ou fora do padrão. É um indício, não uma prova: quem tem root pode esconder os sinais.",
-      "acao": "avisar",
-      "acao_doc": "'avisar' (padrão neste bloco) manda o evento 'alerta' (categoria aparelho_adulterado, com os sinais achados) e mostra na telemetria; 'bloquear' também esconde os sistemas.",
-      "verificar": ["root", "emulador", "depuracaoUsb", "opcoesDesenvolvedor", "proxy", "vpn", "assinatura"],
-      "verificar_doc": "Quais sinais conferir. root (arquivo su, build de teste), emulador, depuracaoUsb (ADB ligado), opcoesDesenvolvedor, proxy (proxy configurado no Android), vpn (alguma VPN ativa) e assinatura (o certificado do APK difere de assinaturaSha256: app reempacotado). Sem o campo valem root, emulador, depuracaoUsb e assinatura.",
-      "assinaturaSha256": "0000000000000000000000000000000000000000000000000000000000000000",
-      "assinaturaSha256_doc": "SHA-256 (64 hex, com ou sem ':') do certificado que assina o seu APK, para a conferência 'assinatura'. Sem ele essa conferência não faz nada. Para obter: keytool -list -v -keystore seu.jks (SHA256)."
-    },
-    "adulterado_doc": "Veja acima.",
-    "configuracoes": {
-      "_doc": "Proteção das Configurações do app (tela aberta pela engrenagem).",
-      "tentativasMaximas": 5,
-      "tentativasMaximas_doc": "Senhas erradas seguidas até bloquear as Configurações (1 a 50; padrão 5). Cada erro gera o evento 'alerta' (senha_incorreta) e o bloqueio gera configuracoes_bloqueadas.",
-      "bloqueioMinutos": 5,
-      "bloqueioMinutos_doc": "Tempo do bloqueio depois de errar demais (1 a 1440 min; padrão 5). Conta pela hora do servidor: mudar a data do aparelho não adianta.",
-      "trancarAposMinutos": 10,
-      "trancarAposMinutos_doc": "Fecha as Configurações sozinho depois deste tempo sem toque (0 a 1440; padrão 0 = não fecha); para abrir de novo, pede a senha.",
-      "exigirSenha": true,
-      "exigirSenha_doc": "true = se a lista não trouxer senha (senha ou senhaSha256), as Configurações NÃO abrem. Padrão false (sem senha, ficam abertas)."
-    },
-    "configuracoes_doc": "Veja acima.",
-    "relogio": {
-      "alertarDesvioMinutos": 5,
-      "alertarDesvioMinutos_doc": "Manda o evento 'alerta' (categoria relogio_desajustado) quando o relógio do aparelho difere do do servidor por mais que isto (0 a 1440 min; padrão 5; 0 = sem alerta). Independente do alerta, o app SEMPRE usa a hora do servidor para as programações (horários dos sistemas, desativarSemListaHoras, janelas dos alertas e pop-ups, rollout, bloqueio da senha): ele aprende a diferença com o cabeçalho Date de cada resposta do servidor e a soma ao relógio do aparelho."
-    },
-    "relogio_doc": "Veja acima.",
-    "bloquearCapturaTela": false,
-    "pin": {
-      "tentativasMaximas": 5,
-      "tentativasMaximas_doc": "PINs errados seguidos (de qualquer sistema com 'pinSha256') até bloquear todos os PINs (1 a 50; padrão 5).",
-      "bloqueioMinutos": 5,
-      "bloqueioMinutos_doc": "Por quanto tempo os PINs ficam bloqueados (1 a 1440; padrão 5)."
-    },
-    "pin_doc": "OPCIONAL. Limite de erros do PIN por sistema.",
-    "bloquearCapturaTela_doc": "true impede captura de tela e gravação em todo o app. Para só alguns sistemas, use 'bloquearCaptura' no item de apps."
+    "alertas": {"bateriaPercentual": 15, "armazenamentoMb": 500, "desvioRelogioMinutos": 5}
   },
-  "seguranca_doc": "OPCIONAL. Todas as partes são opcionais.",
-
-  "uso": {
-    "_doc": "OPCIONAL. Registro detalhado de uso: um registro por período (o que estava na tela, início, fim, tempo ativo e parado, usuário), gravado no aparelho e enviado ao servidor com tipo 'uso'. Sem este bloco, nada é registrado. O texto digitado nunca é guardado.",
-    "ativo": true,
-    "ativo_doc": "false desliga o registro (padrão true).",
-    "url": null,
-    "url_doc": "Destino próprio (só https). null = o endereço da telemetria ou, sem ela, o dos eventos. O servidor precisa gravar o tipo 'uso' antes de responder 200: o aparelho apaga o que foi confirmado.",
-    "token": null,
-    "token_doc": "Token próprio (Authorization: Bearer). null = o mesmo do destino ou o da lista (mesmo servidor).",
-    "batimentoSegundos": 10,
-    "batimentoSegundos_doc": "De quantos em quantos segundos o período em andamento é gravado no aparelho, de 5 a 300 (padrão 10). É o máximo que se perde se o app for encerrado.",
-    "envioSegundos": 300,
-    "envioSegundos_doc": "Intervalo do envio, de 30 a 86400 (padrão 300). Também envia ao abrir o app.",
-    "ociosoSegundos": 60,
-    "ociosoSegundos_doc": "Sem toque, tecla ou digitação por mais que isso, o tempo deixa de contar como ativo (5 a 3600; padrão 60).",
-    "movimento": true,
-    "movimento_doc": "Usa o acelerômetro para medir o tempo em que o aparelho ficou parado (padrão true).",
-    "paradoSegundos": 30,
-    "paradoSegundos_doc": "Sem se mexer por mais que isso, o aparelho conta como parado (5 a 3600; padrão 30).",
-    "retencaoDias": 30,
-    "retencaoDias_doc": "Dias que um registro não enviado é guardado (1 a 365; padrão 30).",
-    "hub": true,
-    "hub_doc": "Registra também o tempo na tela do hub (padrão true)."
-  },
-
-  "telemetria": {
-    "_doc": "Envio periódico de dados do aparelho (POST), só com o app aberto em primeiro plano.",
-    "url": "https://api.exemplo.com/hubweb/telemetria",
-    "url_doc": "Destino do POST. Só https (o pacote leva localização). Todo POST do app tem o formato {tipo, payload}; este é do tipo 'telemetria'. Sem esta chave, não há telemetria.",
-    "frequenciaSegundos": 60,
-    "frequenciaSegundos_doc": "Intervalo entre envios, de 10 a 86400 (padrão 60). Além disso, uma telemetria sai na hora em que o app é aberto.",
-    "token": null,
-    "token_doc": "Token opcional (Authorization: Bearer). Sem ele, vale o token da lista, se a URL for do mesmo servidor. Aqui vale null (sem token próprio).",
-    "localizacao": true,
-    "localizacao_doc": "false não pede nem envia a localização (padrão true). Com true, o Android pede a permissão ao usuário na primeira abertura.",
-    "excluir": ["permissoes"],
-    "excluir_doc": "OPCIONAL. Blocos que o app NÃO manda na telemetria, para reduzir o tamanho do envio: hardware, seguranca, uso, usuarios, usuarioAtual, localizacao, rede, bateria, app, lista, dicas, politicas, relogio, configuracoes, atualizacao, segundoPlano, notificacoes, autenticacao, colaborador, comandos, permissoes. 'timestamp' e 'dispositivo' sempre vão. Cuidado com 'uso': o que ele acumula é descartado depois de cada envio."
-  },
-  "telemetria_doc": "Bloco opcional.",
-
-  "eventos": {
-    "ativo": true,
-    "ativo_doc": "false desliga todos os eventos (login/logout e erros; padrão true).",
-    "erros": true,
-    "erros_doc": "false desliga só os eventos de erro/falha do app (rede, certificado, URL bloqueada, crash...); os de login/logout continuam (padrão true).",
-    "flutuantes": true,
-    "flutuantes_doc": "Cada abertura de um botão flutuante (sistema, app do aparelho ou calculadora) manda o evento 'flutuante_aberto' (padrão true). false desliga.",
-    "url": null,
-    "url_doc": "Endereço próprio para os eventos (tipo 'evento'). Sem ele, os eventos vão para a telemetria.url, com tipo 'evento'. Só https. Aqui vale null (usa o endereço da telemetria); para um endereço próprio, ponha por exemplo https://api.exemplo.com/hubweb/eventos.",
-    "token": null,
-    "token_doc": "Token opcional só dos eventos. Sem ele, vale o da telemetria (mesmo endereço) ou o da lista (mesmo servidor). Aqui vale null (sem token próprio)."
-  },
-  "eventos_doc": "Para onde vão, na hora, os logins/logouts das detecções por evento (formulario, requisicao, resposta, cracha). Bloco opcional: sem ele os eventos usam o endereço da telemetria.",
-
-  "calculadora": {
-    "habilitada": true,
-    "habilitada_doc": "false tira a calculadora de vez: sem botão e sem a opção na lista de escolha (padrão true).",
-    "obrigatoria": false,
-    "obrigatoria_doc": "true deixa o botão sempre ligado, sem opção de desligar (padrão false).",
-    "inicial": false,
-    "inicial_doc": "Só vale se for opcional: true já vem ligada na primeira vez que a lista chega, false desligada. Depois manda a escolha do usuário.",
-    "travada": false,
-    "travada_doc": "true trava a posição do botão: o usuário não consegue arrastar (padrão false).",
-    "posicao": {
-      "x": 0.85,
-      "x_doc": "Posição horizontal, de 0 (esquerda) a 1 (direita), em fração da área livre da tela.",
-      "y": 0.6,
-      "y_doc": "Posição vertical, de 0 (topo) a 1 (base), em fração da área livre da tela."
-    },
-    "posicao_doc": "Onde o botão travado fica: um canto ('inferior-direita' é o padrão; também 'inferior-esquerda', 'superior-direita', 'superior-esquerda', 'meio-direita', 'meio-esquerda') ou {x, y} em fração da área livre da tela, de 0 a 1 (também aceita {canto: '...'}). Só vale com travada."
-  },
-  "calculadora_doc": "Controle do botão flutuante da calculadora. Bloco opcional: sem ele, a calculadora fica disponível, opcional e desligada.",
-
-  "modoKiosk": null,
-  "modoKiosk_doc": "true ou false OBRIGA o modo kiosk e trava a chave nas configurações do app; sem a chave (ou null) a escolha fica com o app (padrão). Sem device owner, o kiosk só esconde as barras do sistema e bloqueia o Voltar. Aqui vale null (não define), para não forçar o kiosk em quem copiar o arquivo; troque por true ou false para obrigar.",
-  "senhaSha256": null,
-  "senhaSha256_doc": "Senha de administração (pede-se ao abrir as configurações), como SHA-256 em hexadecimal minúsculo (64 caracteres). Recomendado em vez de 'senha'. O app guarda só o hash. Se uma lista vier sem senha, vale a última recebida. Aqui vale null (sem senha); troque pelo hash para definir uma.",
-  "senha": null,
-  "senha_doc": "Senha de administração em texto (o app a transforma em hash e não guarda o texto). Prefira senhaSha256. Aqui vale null (sem senha).",
-
+  "variaveis": {"filial": "012"},
   "apps": [
     {
-      "_doc": "Item COMPLETO (este é o Webmail): traz todas as chaves que um item de 'apps' aceita, cada uma com a sua explicação. Quando uma opção não é usada, a chave fica com o valor padrão ou null, e os itens seguintes mostram as opções em uso (botão flutuante, crachá, endpoint, tipos de detecção de usuário...).",
       "nome": "Webmail",
-      "nome_doc": "Nome do sistema: aparece no cartão do hub, na barra e nos eventos de usuário (obrigatório).",
+      "teclado": "bloqueado",
+      "tecladoBotao": true,
+      "pasta": "Operação",
+      "sessao": "operacao",
       "urlInicial": "https://mail.exemplo.com/?dispositivo={nome}&ip={ip}",
-      "urlInicial_doc": "Primeira página do sistema (obrigatória). Aceita as variáveis do aparelho {nome}, {nomeApp}, {ip}, {modelo}, {android}, {app}, {id} e {serial}, já codificadas para URL; elas valem só na primeira carga. Também aceita {usuario} (login atual neste sistema), {usuario:Nome do sistema} (o de outro sistema), {usuarioDesde}, {fabricante}, {bateria}, {carregando}, {ssid}, {redeTipo}, {sinalDbm}, {ramLivreMb}, {armazenamentoLivreMb}, {versaoLista}, {sistemaAnterior}, {hora}, {data}, {deviceOwner}, {kiosk}, {lat} e {lon}; o que o app não souber vira vazio. Tudo na URL aparece em logs de servidor: use HTTPS e só o que precisar.",
       "urlPermitida": ["mail.exemplo.com/*", "login.exemplo.com/*"],
-      "urlPermitida_doc": "Endereços em que o sistema pode navegar: texto ou lista, no formato host/caminho com * (qualquer coisa) e ? (um caractere), sem a query. Qualquer navegação fora é bloqueada, e o aviso mostra o endereço bloqueado. Sem esta chave, vale o host da urlInicial.",
       "permitirCopiarColar": false,
-      "permitirCopiarColar_doc": "true libera seleção, copiar, recortar e colar na página (padrão false: bloqueado).",
       "permitirHttp": false,
-      "permitirHttp_doc": "true aceita endereços http:// (padrão false: só https).",
       "ordem": 1,
-      "ordem_doc": "Ordem no hub dentro do grupo (menor primeiro); empate desempata pelo nome.",
       "grupo": "Trabalho",
-      "grupo_doc": "Agrupa os cartões do hub sob um cabeçalho com este nome. Itens sem grupo vêm primeiro.",
       "pagina": 1,
-      "pagina_doc": "OPCIONAL (padrão 0 = automática). Número da página do hub (1, 2, 3...) em que o cartão aparece, quando o hub tem páginas. Se algum item tiver 'pagina', as páginas seguem esses números e o item sem 'pagina' vai para a 1. Veja aparencia.itensPorPagina.",
       "autenticar": false,
-      "autenticar_doc": "OPCIONAL (padrão false). true faz o sistema só abrir depois de o colaborador se identificar (matrícula ou crachá), pelo bloco 'autenticacao' da raiz. Sem o bloco, não faz nada.",
       "bloquearCaptura": true,
-      "bloquearCaptura_doc": "OPCIONAL (padrão false). true impede captura de tela e gravação (e esconde a miniatura nos recentes) enquanto este sistema está aberto. Para o app todo, use seguranca.bloquearCapturaTela.",
       "permitirLimparCache": true,
-      "permitirLimparCache_doc": "OPCIONAL (padrão false). true deixa o usuário segurar o cartão deste sistema no hub por 3 segundos para apagar o cache e os dados dele (cookies e armazenamento dos endereços do sistema, cache do navegador e a sessão na memória). Quem estava logado é deslogado. Toque curto continua abrindo o sistema.",
       "pinSha256": "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8",
-      "pinSha256_doc": "OPCIONAL. SHA-256 (hex) do PIN pedido ao abrir este sistema (o exemplo é o hash de 'password'). Alternativa: 'pin' com o texto (o app só guarda o hash). 5 erros bloqueiam os PINs por 5 minutos.",
       "pin": "",
-      "pin_doc": "Alternativa ao pinSha256: o PIN em texto (o app só guarda o hash). Vazio = não usa. Prefira o pinSha256, para o PIN não ficar legível no JSON.",
       "pinValidadeMinutos": 0,
-      "pinValidadeMinutos_doc": "Minutos em que um PIN digitado vale (0 = pede a cada abertura). O timeout de inatividade (timeoutInatividadeMinutos) cancela os PINs liberados.",
       "horarios": [
-        {
-          "dias": "seg-sex",
-          "dias_doc": "Dias da semana: lista ([\"seg\",\"ter\"]) ou texto (\"seg,ter\", \"seg-sex\"). Nomes: dom, seg, ter, qua, qui, sex, sab; números 1 (segunda) a 7 (domingo). Vazio = todos.",
-          "horaInicio": "08:00",
-          "horaInicio_doc": "Hora a partir da qual funciona (\"HH:mm\", inclusive). Início maior que o fim atravessa a meia-noite.",
-          "horaFim": "18:00",
-          "horaFim_doc": "Hora em que deixa de funcionar (\"HH:mm\"; este minuto já não vale)."
-        },
-        {
-          "de": "2026-12-01",
-          "de_doc": "Início do período: \"2026-12-01\" ou \"2026-12-01 18:30\" (hora local).",
-          "ate": "2026-12-31",
-          "ate_doc": "Fim do período, inclusive. Só com a data, vale até o fim desse dia."
-        }
+        {"dias": "seg-sex", "horaInicio": "08:00", "horaFim": "18:00"},
+        {"de": "2026-12-01", "ate": "2026-12-31"}
       ],
-      "horarios_doc": "OPCIONAL. Janelas em que o sistema funciona; fora delas ele some do hub e dos botões flutuantes (e, se estiver aberto, o app volta ao hub). Um objeto ou uma lista: basta uma janela valer. Cada janela aceita (todos opcionais, valem juntos): 'de' e 'ate' (\"2026-12-01\" ou \"2026-12-01 18:30\", hora local; 'ate' só com data vale até o fim do dia), 'dias' (lista ou texto: \"seg-sex\", [\"sab\",\"dom\"]; números 1=segunda a 7=domingo), 'horaInicio' e 'horaFim' (\"HH:mm\"; o fim não vale; início maior que o fim atravessa a meia-noite). Usa o relógio e o fuso do aparelho. Sem 'horarios', sempre disponível.",
       "orientacao": "retrato",
-      "orientacao_doc": "'auto' (padrão), 'retrato' ou 'paisagem': trava a tela nessa orientação enquanto o sistema está aberto, sem girar nem ficar de cabeça para baixo. 'retrato-sensor' e 'paisagem-sensor' mantêm o eixo mas deixam girar 180° conforme o aparelho. Vale no WebView e no Gecko.",
-      "barra": {
-        "visivel": true,
-        "visivel_doc": "true (padrão): a barra já abre visível quando o usuário entra no sistema; false: abre oculta e só um botãozinho no canto a mostra.",
-        "voltar": true,
-        "voltar_doc": "Botão de voltar na página (padrão true).",
-        "atualizar": true,
-        "atualizar_doc": "Botão de atualizar a página (padrão true).",
-        "inicio": false,
-        "inicio_doc": "Botão de página inicial (padrão true). Aqui está escondido de propósito, para mostrar o efeito."
-      },
-      "barra_doc": "Barra de cima do sistema. 'visivel': a barra já abre visível (true) ou oculta (false); oculta, só um botãozinho no canto a mostra. 'voltar', 'atualizar' e 'inicio' escondem esses botões (todos true por padrão). Os botões do launcher, do leitor e de trocar usuário não se escondem.",
+      "barra": {"visivel": true, "voltar": true, "atualizar": true, "inicio": false},
       "zoom": 100,
-      "zoom_doc": "Zoom do texto em % (50 a 300; padrão 100).",
       "permitirCamera": true,
-      "permitirCamera_doc": "true libera a câmera para a própria página (padrão false). É independente do leitor de código do app (leitorCamera).",
       "leitorCamera": true,
-      "leitorCamera_doc": "true põe na barra um botão que lê código de barras ou QR pela câmera e digita o código no campo focado da página, como um teclado (padrão false).",
       "leitorSufixo": "enter",
-      "leitorSufixo_doc": "O que enviar depois do código lido: 'enter' (padrão), 'tab' ou '' (nada).",
       "motor": "webview",
-      "motor_doc": "OPCIONAL. Motor deste app: 'webview', 'gecko' (Firefox embutido, nas builds -PsemGecko abre no webview) ou 'auto' (Gecko só se o WebView do aparelho for mais antigo que 'webviewMinimo' da raiz). Vale mais que o 'motorPadrao' da raiz; sem ele vale o 'motorPadrao' (senão 'webview').",
       "recarregarAoMudar": true,
-      "recarregarAoMudar_doc": "Se a urlInicial tem variáveis, volta a ela quando alguma mudar (usuário, rede, nome...). Ignora as que variam sempre (bateria, sinal, hora, posição...). Padrão true; false desliga.",
       "atualizacaoAuto": {
         "ativo": true,
         "minutos": 30,
@@ -539,67 +273,49 @@
         "titulo": "Atualização automática",
         "rotulo": "Atualizar sozinho",
         "textoOpcao": "A cada {min} min",
-        "textoFechar": "Fechar",
-        "ativo_doc": "Liga a atualização automática deste sistema (padrão false, ou o do 'atualizacaoAutoPadrao' da raiz). O usuário só consegue mudar isto se 'usuarioPode' for true; a escolha dele vale sobre 'ativo' e 'minutos'.",
-        "minutos_doc": "Intervalo, em minutos, desde o último carregamento da página (1 a 1440; padrão 30). A página que o usuário abre ou navega zera a contagem.",
-        "somenteOcioso_doc": "true (padrão): só recarrega se o aparelho estiver sem toque, tecla ou leitura de código há 'ociosoSegundos'; se o usuário está usando, espera e tenta de novo a cada 15 s. false recarrega na hora marcada. Só vale para o sistema que está na tela.",
-        "ociosoSegundos_doc": "Segundos sem toque exigidos por 'somenteOcioso' (0 a 3600; padrão 60).",
-        "paginaInicial_doc": "false (padrão): recarrega a página em que o usuário está. true: volta à urlInicial (com as variáveis atuais).",
-        "naoSeEditando_doc": "true (padrão): não recarrega enquanto o foco está num campo de texto da página, para não perder o que foi digitado. Só no WebView (o Gecko não informa).",
-        "segundoPlano_doc": "false (padrão): só recarrega o sistema que está na tela. true: também recarrega os que estão abertos na memória mas escondidos (só WebView).",
-        "usuarioPode_doc": "true põe na barra do sistema um botão para o usuário ligar/desligar a atualização e escolher o intervalo entre 'opcoesMinutos' (sem senha). A escolha fica no aparelho. Padrão false.",
-        "opcoesMinutos_doc": "Intervalos oferecidos ao usuário, em minutos (1 a 1440; até 12; padrão [5, 10, 15, 30, 60]).",
-        "titulo_doc": "Título do diálogo do usuário e texto do botão da barra (padrão 'Atualização automática').",
-        "rotulo_doc": "Texto da chave liga/desliga do diálogo (padrão 'Atualizar sozinho').",
-        "textoOpcao_doc": "Texto de cada intervalo no diálogo; {min} vira o número (padrão 'A cada {min} min').",
-        "textoFechar_doc": "Texto do botão que fecha o diálogo (padrão 'Fechar')."
+        "textoFechar": "Fechar"
       },
-      "atualizacaoAuto_doc": "OPCIONAL. Recarrega a página do sistema sozinha de tempos em tempos (desligada por padrão). Forma curta: um número (liga, a cada tantos minutos), true ou false. Vale para WebView e Gecko; não vale para apps do celular ('pacote') nem para botões flutuantes.",
-      "uso": {
-        "ativo": true,
-        "ociosoSegundos": 300,
-        "movimento": false
-      },
-      "uso_doc": "OPCIONAL. Registro de uso deste sistema (bloco 'uso' da raiz): false não registra; um objeto muda 'ativo', 'ociosoSegundos' e 'movimento' só para ele (útil em painéis, que são mais lidos que tocados).",
+      "uso": {"ativo": true, "ociosoSegundos": 300, "movimento": false},
       "lembrarColaborador": true,
-      "lembrarColaborador_doc": "OPCIONAL. Lembrar ou não o colaborador que se identificou para abrir ESTE sistema (veja 'autenticacao.lembrar'), valendo sobre o padrão global: true lembra, false não lembra, ausente segue 'autenticacao.lembrar'. A identificação é uma só por aparelho: lembrada, vale para tudo.",
       "permitirUpload": false,
-      "permitirUpload_doc": "true libera o seletor de arquivos para envio (padrão false).",
       "permitirDownload": false,
-      "permitirDownload_doc": "true libera downloads, apenas de endereços permitidos (padrão false).",
       "hub": true,
-      "hub_doc": "true (padrão) mostra o item como cartão no hub; false o esconde do hub (útil para um item só flutuante, como o 'Manual' mais abaixo).",
       "flutuante": false,
-      "flutuante_doc": "true também (ou só, com hub: false) cria um botão flutuante que abre este sistema num popup (padrão false). As quatro chaves seguintes só valem com flutuante: true; aqui ficam com os valores padrão, e o item 'Consulta de preço' as mostra em uso.",
       "flutuanteObrigatorio": false,
-      "flutuanteObrigatorio_doc": "Com flutuante: true deixa o botão sempre ligado, sem opção de desligar; false (padrão) deixa o usuário escolher na lista de botões flutuantes.",
       "flutuanteInicial": false,
-      "flutuanteInicial_doc": "Com flutuante opcional: true faz o botão já vir ligado na primeira vez que o item aparece na lista (padrão false). Depois manda a escolha do usuário; mudar o JSON não religa nem desliga o que ele escolheu.",
       "flutuanteTravado": false,
-      "flutuanteTravado_doc": "Com flutuante: true trava a posição do botão, sem arrastar (padrão false). A posição salva pelo usuário é ignorada.",
       "flutuantePosicao": "inferior-direita",
-      "flutuantePosicao_doc": "Onde o botão travado fica: um canto ('inferior-direita' padrão, 'inferior-esquerda', 'superior-direita', 'superior-esquerda', 'meio-direita', 'meio-esquerda'), também como objeto {canto: '...'}, ou {x, y} em fração (0 a 1). Só vale com flutuanteTravado.",
       "icone": null,
-      "icone_doc": "Imagem do cartão do hub e do botão flutuante, em base64 (PNG ou JPG; com ou sem o prefixo data:image/png;base64,). Sem ela, o cartão mostra a inicial do nome. Fica grande: se o servidor montar o JSON, ele pode ler o base64 de um arquivo e preenchê-lo. Aqui vale null (sem ícone).",
       "userAgent": null,
-      "userAgent_doc": "User-Agent próprio para este sistema (padrão: o do WebView). Aqui vale null (usa o do WebView).",
-      "usuario": {
-        "_doc": "Detecção de usuário por FORMULÁRIO: guarda o login digitado e só o confirma se a regra de sucesso passar. A senha nunca é lida.",
-        "tipo": "formulario",
-        "tipo_doc": "Tipo da detecção: endpoint, elemento, cookie, storage, js, url, titulo, resposta, formulario, requisicao ou cracha. 'usuario' pode ser um objeto ou uma LISTA de objetos (várias detecções no mesmo sistema).",
-        "seletor": "#nomeusuario",
-        "seletor_doc": "Seletor CSS do campo de usuário (opcional: sem ele o app procura o campo antes do campo de senha). Nunca aponte para a senha.",
-        "sucesso": {
-          "tipo": "url",
-          "regex": "/mail/(inbox|home)",
-          "espera": 15,
-          "espera_doc": "Segundos aguardando o sucesso antes de descartar a tentativa (padrão 10). Vale também quando o login recarrega a página."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "formulario",
+          "seletor": "#nomeusuario",
+          "sucesso": {"tipo": "url", "regex": "/mail/(inbox|home)", "espera": 15},
+          "logout": {"tipo": "url", "regex": "/mail/login\\.html"},
+          "envio": "imediato"
         },
-        "sucesso_doc": "Como saber que o login deu certo. 'tipo': 'senhaSumiu' (padrão: o campo de senha saiu da tela), 'url' (a página casa com 'regex'), 'elemento' (existe o 'seletor') ou 'endpoint' ('url' e 'campo' devolvem um valor). 'espera': segundos aguardando o sucesso antes de descartar a tentativa (padrão 10).",
-        "logout": { "tipo": "url", "regex": "/mail/login\\.html" },
-        "logout_doc": "Quando a página casa, é a tela de login/saída: ninguém está logado e o app registra o logout. 'tipo': 'url' (regex sobre o endereço) ou 'elemento' (seletor). Opcional."
-      },
-      "usuario_doc": "Cada login confirmado por formulario, requisicao ou cracha gera um evento 'login', mesmo que seja o mesmo usuário de antes."
+        {
+          "variavel": "setor",
+          "tipo": "elemento",
+          "seletor": "#cabecalho .setor",
+          "observar": true,
+          "manter": true,
+          "envio": "periodico",
+          "envioSegundos": 300
+        },
+        {
+          "variavel": "pedidos",
+          "tipo": "elemento",
+          "seletor": "[data-pedido]",
+          "atributo": "data-pedido",
+          "pagina": "mail.exemplo.com/pedidos/*",
+          "todos": true,
+          "separador": ";",
+          "envio": "local"
+        }
+      ]
     },
     {
       "nome": "Sistema legado",
@@ -609,16 +325,17 @@
       "permitirHttp": true,
       "ordem": 2,
       "grupo": "Trabalho",
-      "usuario": {
-        "tipo": "cracha",
-        "regex": "^\\d{6}$",
-        "regex_doc": "Formato aceito para a matrícula (expressão regular completa). Nos tipos de leitura é um filtro aplicado ao valor lido (usa o grupo 1, se houver).",
-        "crachaObrigatorio": true,
-        "crachaObrigatorio_doc": "true (padrão): sem identificação não abre o sistema. false permite pular.",
-        "limparNoTimeout": true,
-        "limparNoTimeout_doc": "true (padrão): quando o timeout de inatividade volta ao launcher, o usuário é desligado (aparelho compartilhado) e sai um evento de logout."
-      },
-      "usuario_doc": "Identificação por CRACHÁ: o app pergunta a matrícula (digitada ou lida pela câmera) ao abrir o sistema. A barra ganha um botão de pessoa para trocar de usuário."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "cracha",
+          "regex": "^\\d{6}$",
+          "crachaObrigatorio": true,
+          "limparNoTimeout": true,
+          "envio": "imediato"
+        }
+      ],
+      "requer": [{"variavel": "filial", "mensagem": "Este aparelho ainda não tem filial definida."}]
     },
     {
       "nome": "Consulta de preço",
@@ -627,29 +344,22 @@
       "ordem": 3,
       "grupo": "Trabalho",
       "hub": true,
-      "hub_doc": "true (padrão) mostra o item como cartão no hub; false o esconde do hub (útil para um item só flutuante).",
       "flutuante": true,
-      "flutuante_doc": "true também (ou só) cria um botão flutuante que abre o sistema num popup (padrão false).",
       "flutuanteObrigatorio": true,
-      "flutuanteObrigatorio_doc": "Com flutuante: true deixa o botão sempre ligado; false (padrão) deixa o usuário escolher na lista de botões flutuantes.",
       "flutuanteTravado": true,
-      "flutuanteTravado_doc": "Com flutuante: true trava a posição do botão, sem arrastar (padrão false). A posição salva pelo usuário é ignorada.",
       "flutuantePosicao": "inferior-direita",
-      "flutuantePosicao_doc": "Onde o botão travado fica: um canto ('inferior-direita' padrão, 'inferior-esquerda', 'superior-direita', 'superior-esquerda', 'meio-direita', 'meio-esquerda') ou {x, y} em fração (0 a 1). Vários botões travados sem posição se empilham no canto inferior direito.",
-      "usuario": {
-        "tipo": "endpoint",
-        "url": "/api/me",
-        "url_doc": "Endereço consultado com a sessão do usuário (relativo ao sistema ou completo). Sem sessão devolve 401/vazio, e então ninguém está logado. Em 'resposta' e 'requisicao' é um glob de host/caminho da chamada observada.",
-        "metodo": "GET",
-        "metodo_doc": "Método HTTP da consulta (padrão GET). Em 'requisicao' o padrão é POST.",
-        "campo": "login",
-        "campo_doc": "Caminho do login dentro do JSON, como a.b[0].c. Em 'requisicao' é o nome do campo de usuário no corpo enviado.",
-        "intervaloSegundos": 30,
-        "intervaloSegundos_doc": "Releitura periódica dos tipos de consulta (endpoint, elemento, cookie, storage, js, url, titulo), em segundos (padrão 15; 0 desliga). Além disso, relê logo depois de cliques e de Enter.",
-        "claim_doc": "Quando o valor lido é um JWT, o nome da informação dentro dele (ex.: preferred_username, email, sub). O token nunca sai da página. Chave não usada neste item.",
-        "envio_doc": "Para onde vai o resultado: 'evento' (na hora, como login/logout) ou 'telemetria' (só no ciclo da telemetria). Muda o padrão do tipo: formulario, requisicao, resposta e cracha são 'evento'; os de consulta contínua são 'telemetria'. Chave não usada neste item."
-      },
-      "usuario_doc": "Detecção por ENDPOINT: consulta o sistema com a sessão do usuário e extrai o login do JSON. É contínua: aparece na telemetria."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "endpoint",
+          "url": "/api/me",
+          "metodo": "GET",
+          "campo": "login",
+          "intervaloSegundos": 30,
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Manual",
@@ -658,28 +368,31 @@
       "hub": false,
       "flutuante": true,
       "flutuanteObrigatorio": false,
-      "flutuanteInicial": true,
-      "flutuanteInicial_doc": "Com flutuante opcional: true faz o botão já vir ligado na primeira vez que o item aparece na lista (padrão false). Depois manda a escolha do usuário; mudar o JSON não religa nem desliga o que ele escolheu."
+      "flutuanteInicial": true
     },
     {
       "nome": "Câmera",
       "pacote": "com.android.camera2",
       "avisoNaoInstalado": "A câmera não está disponível neste aparelho.",
-      "avisoNaoInstalado_doc": "OPCIONAL. Texto do aviso quando o app do 'pacote' não está instalado (padrão: '<nome>: app não instalado neste aparelho.').",
-      "medirTempo": true,
-      "medirTempo_doc": "OPCIONAL, só para apps do aparelho ('pacote'). true (padrão): conta o tempo que o usuário fica fora do HubWeb depois de abrir o app, até voltar, junto do uso dos sistemas na telemetria (bloco 'uso', pelo nome do item), e manda o evento 'app_fechado' com os segundos. false desliga a contagem (o evento 'app_aberto' continua).",
-      "pacote_doc": "OPCIONAL. Nome do pacote de um APP INSTALADO NO APARELHO (ex.: com.android.chrome). O cartão aparece no hub e abre esse app no lugar de uma URL (não precisa de urlInicial). Ícone: o do próprio app, ou o 'icone' em base64. Vale 'horarios', 'pin', 'autenticar' e o bloqueio do aparelho. Se o app não estiver instalado, mostra um aviso. No kiosk com device owner o pacote é liberado para abrir. O app abre fora do HubWeb: sai o evento 'app_aberto' e o tempo fora é contado (veja 'medirTempo'). Também aceita 'flutuante' (e 'flutuanteObrigatorio', 'flutuanteInicial', 'flutuanteTravado', 'flutuantePosicao'): o botão é um atalho que abre o app em tela cheia e só aparece dentro do HubWeb; com 'hub': false fica só o botão. Sem 'flutuante', é sempre cartão do hub."
+      "medirTempo": true
     },
-
     {
-      "_doc": "Itens de exemplo de cada tipo de detecção de usuário. Todos usam urlPermitida exemplo.com/*.",
       "nome": "Usuário: endpoint (JWT)",
       "urlInicial": "https://exemplo.com/endpoint/",
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 10,
-      "usuario": { "tipo": "endpoint", "url": "/api/auth/token", "campo": "token", "claim": "preferred_username" },
-      "usuario_doc": "O endpoint devolve {token: JWT}; 'campo' pega o token e 'claim' extrai o login de dentro dele."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "endpoint",
+          "url": "/api/auth/token",
+          "campo": "token",
+          "claim": "preferred_username",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: elemento",
@@ -687,13 +400,16 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 11,
-      "usuario": {
-        "tipo": "elemento",
-        "seletor": "#nome-usuario",
-        "atributo": "data-login",
-        "atributo_doc": "Em vez do texto do elemento, lê este atributo dele (opcional)."
-      },
-      "usuario_doc": "Lê um elemento da tela (seletor CSS). Sem 'atributo', usa o texto do elemento."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "elemento",
+          "seletor": "#nome-usuario",
+          "atributo": "data-login",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: cookie (JWT)",
@@ -701,13 +417,16 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 12,
-      "usuario": {
-        "tipo": "cookie",
-        "nome": "token",
-        "nome_doc": "Nome do cookie (ou da chave, em 'storage'). O app lê também cookies HttpOnly, que a página não enxerga.",
-        "claim": "email"
-      },
-      "usuario_doc": "Lê o cookie 'nome' e extrai o login de dentro do JWT ('claim')."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "cookie",
+          "nome": "token",
+          "claim": "email",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: storage",
@@ -715,14 +434,17 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 13,
-      "usuario": {
-        "tipo": "storage",
-        "armazenamento": "local",
-        "armazenamento_doc": "'local' (localStorage, padrão) ou 'sessao' (sessionStorage).",
-        "nome": "auth",
-        "campo": "user.login"
-      },
-      "usuario_doc": "Lê a chave 'nome' do armazenamento do navegador; 'campo' entra no JSON guardado nela."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "storage",
+          "armazenamento": "local",
+          "nome": "auth",
+          "campo": "user.login",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: js",
@@ -730,12 +452,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 14,
-      "usuario": {
-        "tipo": "js",
-        "expressao": "window.APP && window.APP.user && window.APP.user.login",
-        "expressao_doc": "Expressão JavaScript avaliada na página; deve devolver o login. Executa código vindo do JSON (o JSON precisa ser confiável) e não funciona em páginas cuja política de segurança (CSP) bloqueia eval."
-      },
-      "usuario_doc": "Lê uma variável da própria página."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "js",
+          "expressao": "window.APP && window.APP.user && window.APP.user.login",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: url",
@@ -743,8 +468,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 15,
-      "usuario": { "tipo": "url", "regex": "/u/([^/]+)/" },
-      "usuario_doc": "Extrai o login do endereço da página: o grupo 1 da expressão regular."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "url",
+          "regex": "/u/([^/]+)/",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: título",
@@ -752,8 +484,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 16,
-      "usuario": { "tipo": "titulo", "regex": "^Painel de (.+)$" },
-      "usuario_doc": "Extrai o login do título da página: o grupo 1 da expressão regular."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "titulo",
+          "regex": "^Painel de (.+)$",
+          "envio": "periodico",
+          "envioSegundos": 300
+        }
+      ]
     },
     {
       "nome": "Usuário: resposta (corpo)",
@@ -761,13 +500,16 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 17,
-      "usuario": {
-        "tipo": "resposta",
-        "url": "exemplo.com/api/me",
-        "metodo": "GET",
-        "campo": "usuario.login"
-      },
-      "usuario_doc": "Observa uma chamada que a página já faz (fetch/XHR) e extrai o login da resposta. Gera evento."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "resposta",
+          "url": "exemplo.com/api/me",
+          "metodo": "GET",
+          "campo": "usuario.login",
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: resposta (chamada de login)",
@@ -775,15 +517,17 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 17,
-      "usuario": {
-        "tipo": "resposta",
-        "url": "exemplo.com/api/login",
-        "metodo": "POST",
-        "campo": "usuario.login",
-        "repetir": true,
-        "repetir_doc": "true diz que a chamada observada É a de login: cada resposta conta como um novo login, mesmo do mesmo usuário, e gera um evento (padrão false). Só vale em 'resposta'. Sem isso, a 'resposta' não repete o evento enquanto o login for o mesmo."
-      },
-      "usuario_doc": "Igual ao anterior, mas observa a chamada de LOGIN e repete o evento a cada login."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "resposta",
+          "url": "exemplo.com/api/login",
+          "metodo": "POST",
+          "campo": "usuario.login",
+          "repetir": true,
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: resposta (cabeçalho)",
@@ -791,13 +535,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 18,
-      "usuario": {
-        "tipo": "resposta",
-        "url": "exemplo.com/api/*",
-        "cabecalho": "X-Usuario",
-        "cabecalho_doc": "Lê o login deste cabeçalho da resposta, em vez do corpo (só em 'resposta')."
-      },
-      "usuario_doc": "Igual ao anterior, mas o login vem num cabeçalho de resposta."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "resposta",
+          "url": "exemplo.com/api/*",
+          "cabecalho": "X-Usuario",
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: formulário (por URL)",
@@ -805,12 +551,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 19,
-      "usuario": {
-        "tipo": "formulario",
-        "seletor": "#login",
-        "sucesso": { "tipo": "url", "regex": "/home", "espera": 10 }
-      },
-      "usuario_doc": "Formulário com sucesso confirmado quando a página vai para /home."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "formulario",
+          "seletor": "#login",
+          "sucesso": {"tipo": "url", "regex": "/home", "espera": 10},
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: formulário (por elemento)",
@@ -818,16 +567,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 20,
-      "usuario": {
-        "tipo": "formulario",
-        "sucesso": { "tipo": "elemento", "seletor": "#menu-principal", "espera": 10 },
-        "logout": {
-          "tipo": "elemento",
-          "seletor": "#tela-login",
-          "seletor_doc": "Em logout do tipo 'elemento': seletor CSS de um elemento que só existe na tela de login/saída. Quando ele aparece, o app registra o logout."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "formulario",
+          "sucesso": {"tipo": "elemento", "seletor": "#menu-principal", "espera": 10},
+          "logout": {"tipo": "elemento", "seletor": "#tela-login"},
+          "envio": "imediato"
         }
-      },
-      "usuario_doc": "Formulário (campo de usuário detectado sozinho) com sucesso confirmado quando aparece o elemento #menu-principal e logout quando aparece o elemento #tela-login."
+      ]
     },
     {
       "nome": "Usuário: formulário (confirma por endpoint)",
@@ -835,11 +583,14 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 21,
-      "usuario": {
-        "tipo": "formulario",
-        "sucesso": { "tipo": "endpoint", "url": "/api/me", "campo": "login", "espera": 10 }
-      },
-      "usuario_doc": "Formulário com sucesso confirmado quando /api/me passa a devolver um login."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "formulario",
+          "sucesso": {"tipo": "endpoint", "url": "/api/me", "campo": "login", "espera": 10},
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: requisição de login",
@@ -847,32 +598,26 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 22,
-      "usuario": {
-        "tipo": "requisicao",
-        "url": "exemplo.com/api/login",
-        "metodo": "POST",
-        "campo": "username",
-        "iframes": true,
-        "iframes_doc": "OPCIONAL (padrão true). A detecção também roda dentro de iframes cujo endereço está em 'urlPermitida' (sistemas embutidos em outra página). false limita à página principal. Um iframe que não vê ninguém não gera logout.",
-        "sucesso": {
-          "status": [200],
-          "status_doc": "Códigos HTTP aceitos como login bem-sucedido (padrão: qualquer 2xx).",
-          "campo": "token",
-          "campo_doc": "Caminho JSON da resposta que precisa existir e não ser vazio/false. Com 'valor', precisa ser igual a ele.",
-          "valor": ["ok", "autenticado"],
-          "valor_doc": "OPCIONAL. Valor(es) aceitos para 'campo' (ex.: true, 'ok'). Sem 'valor', basta o campo existir.",
-          "erro": "erro",
-          "erro_doc": "OPCIONAL. Caminho JSON que NÃO pode existir na resposta (nem vazio/false/0): para APIs que devolvem 200 com {\"erro\": \"...\"}.",
-          "contem": "bem-vindo",
-          "contem_doc": "OPCIONAL. Texto (ou lista) que o corpo da resposta precisa ter.",
-          "naoContem": "senha inválida",
-          "naoContem_doc": "OPCIONAL. Texto (ou lista) que o corpo da resposta NÃO pode ter.",
-          "regex": "\"logado\"\\s*:\\s*true",
-          "regex_doc": "OPCIONAL. Expressão que o corpo da resposta precisa casar."
-        },
-        "sucesso_doc": "Vale em 'requisicao', 'resposta' e 'tipo': 'endpoint': o app confere o corpo da resposta, não só o código. Todas as condições presentes precisam valer."
-      },
-      "usuario_doc": "Intercepta a chamada de login (fetch/XHR) e lê só o campo 'username' do corpo enviado; a senha é descartada. O login só vale se a resposta confirmar."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "requisicao",
+          "url": "exemplo.com/api/login",
+          "metodo": "POST",
+          "campo": "username",
+          "iframes": true,
+          "sucesso": {
+            "status": [200],
+            "campo": "token",
+            "valor": ["ok", "autenticado"],
+            "erro": "erro",
+            "contem": "bem-vindo",
+            "naoContem": "senha inválida",
+            "regex": "\"logado\"\\s*:\\s*true"
+          },
+          "envio": "imediato"
+        }
+      ]
     },
     {
       "nome": "Usuário: várias detecções",
@@ -880,12 +625,24 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 24,
-      "usuario": [
-        { "tipo": "formulario", "seletor": "#usuario", "sucesso": { "tipo": "senhaSumiu", "espera": 10 } },
-        { "tipo": "cookie", "nome": "token", "claim": "email" },
-        { "tipo": "elemento", "seletor": "#nome-usuario", "envio": "evento" }
-      ],
-      "usuario_doc": "VÁRIAS detecções no mesmo sistema: 'usuario' é uma lista. Cada uma funciona sozinha e tem o seu usuário. A terceira usa 'envio': 'evento' para mandar evento mesmo sendo uma detecção de consulta."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "formulario",
+          "seletor": "#usuario",
+          "sucesso": {"tipo": "senhaSumiu", "espera": 10},
+          "envio": "imediato"
+        },
+        {
+          "variavel": "usuario",
+          "tipo": "cookie",
+          "nome": "token",
+          "claim": "email",
+          "envio": "periodico",
+          "envioSegundos": 300
+        },
+        {"variavel": "usuario", "tipo": "elemento", "seletor": "#nome-usuario", "envio": "imediato"}
+      ]
     },
     {
       "nome": "Usuário: crachá (opcional)",
@@ -893,9 +650,15 @@
       "urlPermitida": "exemplo.com/*",
       "grupo": "Exemplos de detecção de usuário",
       "ordem": 25,
-      "usuario": { "tipo": "cracha", "crachaObrigatorio": false, "limparNoTimeout": false },
-      "usuario_doc": "Crachá opcional (dá para pular) e que não é desligado pelo timeout."
+      "capturas": [
+        {
+          "variavel": "usuario",
+          "tipo": "cracha",
+          "crachaObrigatorio": false,
+          "limparNoTimeout": false,
+          "envio": "imediato"
+        }
+      ]
     }
-  ],
-  "apps_doc": "Lista de sistemas. Cada item tem nome e urlInicial (obrigatórios); todo o resto é opcional. Aparece no hub (hub, padrão true) e/ou como botão flutuante (flutuante)."
+  ]
 }

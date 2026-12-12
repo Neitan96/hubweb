@@ -1,7 +1,8 @@
 /*
- * Detecção do usuário logado (HubWeb). Injetado só em páginas permitidas do item; __CFG__ é o bloco "usuario" do JSON.
+ * Captura de informações da página (HubWeb): o usuário logado e outras variáveis. Injetado só em páginas permitidas do
+ * item; __CFG__ é um bloco de "capturas" (ou o antigo "usuario") do JSON.
  * Nunca lê campos de senha: só observa que algo foi digitado neles (evento "input"), sem tocar no valor.
- * Reporta ao app por HubWebUser.report(login, fonte, href); login vazio = "ninguém logado".
+ * Reporta ao app por HubWebUser.report(valor, fonte, href); valor vazio = "nada" (ex.: ninguém logado).
  * Roda também dentro de iframes (sistemas embutidos em outra página), a menos que o bloco tenha "iframes": false.
  */
 (function (cfg) {
@@ -71,7 +72,7 @@
 
   /** `novo` = uma ação de login confirmada (formulário, requisição): vale mesmo que seja o mesmo usuário de antes. */
   function report(user, fonte, novo) {
-    user = str(user).slice(0, 200);
+    user = str(user).slice(0, 500);
     // Um iframe que não vê ninguém não prova que ninguém está logado (o usuário pode estar em outro quadro): só a página
     // principal e a regra "logout" registram saída.
     if (user === '' && EM_QUADRO) return;
@@ -98,16 +99,33 @@
     try { var a = new URL(u, location.href); return a.host + a.pathname; } catch (e) { return String(u); }
   }
 
+  /** `pagina`: a captura só vale nos endereços que casam (com `*`); fora deles o valor guardado fica como está. */
+  var rePagina = null;
+  function naPagina() {
+    if (!cfg.pagina) return true;
+    if (!rePagina) rePagina = glob2re(cfg.pagina);
+    return rePagina.test(hostPath(location.href));
+  }
+
+  function lerElemento(el) {
+    if (!el || isPassword(el)) return '';
+    if (cfg.atributo) return el.getAttribute(cfg.atributo);
+    return (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ? el.value : el.textContent;
+  }
+
   // ---------------------------------------------------------------- modos de leitura (consulta periódica)
 
   /** Uma leitura; pode devolver valor ou Promise. */
   function once() {
     switch (TIPO) {
       case 'elemento': {
-        var el = cfg.seletor ? document.querySelector(cfg.seletor) : null;
-        if (!el || isPassword(el)) return '';
-        if (cfg.atributo) return el.getAttribute(cfg.atributo);
-        return (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') ? el.value : el.textContent;
+        if (!cfg.seletor) return '';
+        if (cfg.todos) {
+          return Array.prototype.map.call(document.querySelectorAll(cfg.seletor), function (el) { return str(lerElemento(el)); })
+            .filter(function (t) { return t !== ''; })
+            .join(cfg.separador != null ? String(cfg.separador) : ', ');
+        }
+        return lerElemento(document.querySelector(cfg.seletor));
       }
       case 'cookie': {
         var c = B.cookie(location.href, cfg.nome);
@@ -134,6 +152,7 @@
   }
 
   function runCheck() {
+    if (!naPagina()) return;
     var v;
     try { v = once(); } catch (e) { v = ''; }
     Promise.resolve(v).then(function (raw) {
@@ -159,6 +178,18 @@
     }
     document.addEventListener('click', schedule, true);
     document.addEventListener('keydown', function (e) { if (e.key === 'Enter') schedule(); }, true);
+    // "observar": captura assim que a página muda, sem esperar o intervalo (no máximo uma leitura a cada 300 ms).
+    if (cfg.observar) {
+      var pendente = false;
+      var logo = function () {
+        if (pendente) return;
+        pendente = true;
+        setTimeout(function () { pendente = false; runCheck(); }, 300);
+      };
+      new MutationObserver(logo).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
+      document.addEventListener('input', logo, true); // o valor de um campo muda sem mudar a página
+      document.addEventListener('change', logo, true);
+    }
   }
 
   // ---------------------------------------------------------------- chamadas HTTP (resposta / requisicao)
@@ -226,6 +257,7 @@
   }
 
   function handleHttp(status, text, header, candidate) {
+    if (!naPagina()) return;
     if (TIPO === 'requisicao') {
       if (candidate && httpOk(status, text)) report(candidate, 'requisicao', true);
     } else { // resposta: o usuário vem da própria resposta (corpo ou cabeçalho)
@@ -341,7 +373,7 @@
   }
 
   function attempt() {
-    if (!pwTyped) return;
+    if (!pwTyped || !naPagina()) return;
     var f = userField();
     if (!f) return;
     var u = str(f.value);     // só o campo de usuário é lido

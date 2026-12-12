@@ -55,10 +55,15 @@ if (gecko) {
 }
 fun String.paraBuildConfig() = "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-// Documentação exibida no app (Configurações → Documentação / Exemplo de JSON): copia o README e o
-// exemplo do projeto para os assets, para o app mostrar sempre o mesmo texto do repositório.
+// Documentação exibida no app (Configurações → Documentação): copia o README, docs/ e os exemplos do projeto
+// para os assets, para o app mostrar sempre o mesmo texto do repositório.
 val copyDocs by tasks.registering(Copy::class) {
-    from(rootProject.file("README.md"), rootProject.file("exemplo-apps.json"), rootProject.file("exemplo-dicas.json"))
+    from(
+        rootProject.file("README.md"), rootProject.file("exemplo-apps.json"),
+        rootProject.file("exemplo-minimo.json"), rootProject.file("exemplo-dicas.json"),
+        rootProject.file("exemplo-apps-comentado.json"), rootProject.file("exemplo-dicas-comentado.json"),
+    )
+    from(rootProject.file("docs")) { into("docs") }
     into(layout.projectDirectory.dir("src/main/assets"))
 }
 // Os assets só são montados depois da cópia.
@@ -80,8 +85,8 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 24
         targetSdk = 36
-        versionCode = 30
-        versionName = "1.0.29"
+        versionCode = 31
+        versionName = "1.0.30"
         // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
         buildConfigField("boolean", "GECKO", gecko.toString())
         buildConfigField("String", "EMPRESA_URL", (empProps.getProperty("configUrl") ?: "").trim().paraBuildConfig())
@@ -159,9 +164,12 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     // Busca da lista com o app fechado (SegundoPlano.kt)
     implementation("androidx.work:work-runtime:2.9.1")
+    // WebSocket do chat no modo servidor (ConversaServidor.kt; Apache 2.0)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Motor Firefox (some com -PsemGecko). Só arm64-v8a por enquanto (os coletores e celulares atuais); mantém o APK menor.
     // Testes automatizados (app/src/test): lógica pura e leitura da lista
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     if (gecko) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:139.0.20250609112858")
 }

@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -150,7 +153,10 @@ fun LauncherScreen(
     var lastTap by remember { mutableStateOf(0L) }
     // O hub mostra só os itens com hub = true; os apenas-flutuantes não viram cartão.
     val hubItems = remember(repo.items) { repo.items.filter { it.hub } }
-    val paginas = remember(hubItems, ap.itensPorPagina) { dividirPaginas(hubItems, ap.itensPorPagina) }
+    // Uma pasta vale um cartão: na ordem, nas páginas e nos grupos.
+    val (cartoes, pastas) = remember(hubItems) { agruparPastas(hubItems) }
+    var pastaAberta by remember { mutableStateOf<String?>(null) }
+    val paginas = remember(cartoes, ap.itensPorPagina) { dividirPaginas(cartoes, ap.itensPorPagina) }
     val linhasPorPagina = remember(paginas) { paginas.map { buildRows(it) } }
     // Tamanho do nome nos cartões: recomeça quando muda a lista, o número de colunas ou a largura da tela.
     val larguraTela = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
@@ -196,6 +202,7 @@ fun LauncherScreen(
                 Text(colaborador, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
                 if (onSair != null) TextButton(onClick = onSair) { Text(textoSair) }
             }
+            BotaoConversa()
             // Escolha dos botões flutuantes (calculadora e URLs da lista); aceso = há algum ligado.
             IconButton(onClick = onFloating) {
                 Icon(
@@ -229,12 +236,12 @@ fun LauncherScreen(
             }
         } else {
             if (paginas.size <= 1) {
-                HubGrade(linhasPorPagina.firstOrNull().orEmpty(), ap.colunas, ajusteNome, onOpen, onLimparCache, Modifier.weight(1f))
+                HubGrade(linhasPorPagina.firstOrNull().orEmpty(), ap.colunas, ajusteNome, pastas, { pastaAberta = it }, onOpen, onLimparCache, Modifier.weight(1f))
             } else {
                 // Várias páginas: o usuário troca deslizando para os lados; as bolinhas mostram em qual está.
                 val pager = rememberPagerState(pageCount = { paginas.size })
                 HorizontalPager(pager, Modifier.weight(1f)) { i ->
-                    HubGrade(linhasPorPagina[i], ap.colunas, ajusteNome, onOpen, onLimparCache, Modifier.fillMaxSize())
+                    HubGrade(linhasPorPagina[i], ap.colunas, ajusteNome, pastas, { pastaAberta = it }, onOpen, onLimparCache, Modifier.fillMaxSize())
                 }
                 if (ap.indicadorPaginas) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center) {
                     repeat(paginas.size) { i ->
@@ -252,6 +259,16 @@ fun LauncherScreen(
         TipBanner(tips) // caixa de dica logo acima do rodapé
         DeviceFooter(repo.rodape, repo.lastUpdate)
     }
+    // Se a lista mudar e a pasta sumir, ela fecha sozinha.
+    pastaAberta?.let { id ->
+        val itens = pastas[id] ?: return@let
+        PastaAberta(
+            cartoes.first { it.id == id }.nome, itens, ajusteNome,
+            onFechar = { pastaAberta = null },
+            onOpen = { pastaAberta = null; onOpen(it) },
+            onLimparCache = onLimparCache,
+        )
+    }
     }
 
     if (askPassword) {
@@ -267,7 +284,8 @@ fun LauncherScreen(
 /** Uma página do hub: grupos com cabeçalho e os cartões em grade. */
 @Composable
 private fun HubGrade(
-    rows: List<Any>, colunas: Int, ajusteNome: AjusteNome, onOpen: (AppItem) -> Unit, onLimparCache: (AppItem) -> Unit, modifier: Modifier,
+    rows: List<Any>, colunas: Int, ajusteNome: AjusteNome, pastas: Map<String, List<AppItem>>, onPasta: (String) -> Unit,
+    onOpen: (AppItem) -> Unit, onLimparCache: (AppItem) -> Unit, modifier: Modifier,
 ) {
     LazyVerticalGrid(
         modifier = modifier,
@@ -282,10 +300,94 @@ private fun HubGrade(
                     Text(r, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 8.dp))
                 }
-                is AppItem -> item { AppTile(r, ajusteNome, onHold = if (r.permitirLimparCache) ({ onLimparCache(r) }) else null) { onOpen(r) } }
+                is AppItem -> item {
+                    val dentro = pastas[r.id]
+                    if (dentro != null) PastaTile(r.nome, dentro, ajusteNome) { onPasta(r.id) }
+                    else AppTile(r, ajusteNome, onHold = if (r.permitirLimparCache) ({ onLimparCache(r) }) else null) { onOpen(r) }
+                }
             }
         }
     }
+}
+
+/** Cartão de uma pasta: miniaturas dos 4 primeiros sistemas e o nome dela. */
+@Composable
+private fun PastaTile(nome: String, itens: List<AppItem>, ajuste: AjusteNome, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Column(
+            Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            itens.take(4).chunked(2).forEach { linha ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { linha.forEach { IconeSistema(it, 22.dp) } }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        NomeCartao(nome, ajuste)
+    }
+}
+
+/** A pasta aberta, por cima do hub (na própria janela, para o toque continuar contando como uso do aparelho). */
+@Composable
+private fun PastaAberta(
+    nome: String, itens: List<AppItem>, ajuste: AjusteNome, onFechar: () -> Unit, onOpen: (AppItem) -> Unit,
+    onLimparCache: (AppItem) -> Unit,
+) {
+    BackHandler(onBack = onFechar)
+    Box(
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onFechar),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.padding(24.dp).widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colorScheme.surface)
+                // Toque dentro da pasta não fecha.
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(nome, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(itens.size) { i ->
+                    val item = itens[i]
+                    AppTile(item, ajuste, onHold = if (item.permitirLimparCache) ({ onLimparCache(item) }) else null) { onOpen(item) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Junta os itens com a mesma `pasta` (sem diferenciar maiúsculas) num cartão só. Devolve os cartões do hub e, pelo id do
+ * cartão de cada pasta, os sistemas dela em ordem de `ordem` e nome. A pasta fica com a `ordem` e o `grupo` do primeiro
+ * (o de menor `ordem`) e, havendo `pagina`, com a menor delas.
+ */
+internal fun agruparPastas(items: List<AppItem>): Pair<List<AppItem>, Map<String, List<AppItem>>> {
+    val cartoes = items.filter { it.pasta == null }.toMutableList()
+    val pastas = LinkedHashMap<String, List<AppItem>>()
+    items.filter { it.pasta != null }.groupBy { it.pasta!!.lowercase() }.forEach { (chave, soltos) ->
+        val dentro = soltos.sortedWith(compareBy({ it.ordem }, { it.nome.lowercase() }))
+        val primeiro = dentro.first()
+        val cartao = primeiro.copy(
+            nome = primeiro.pasta!!, urlInicial = "pasta:$chave",
+            pagina = dentro.map { it.pagina }.filter { it > 0 }.minOrNull() ?: 0,
+        )
+        cartoes += cartao
+        pastas[cartao.id] = dentro
+    }
+    return cartoes to pastas
 }
 
 /**
@@ -313,7 +415,7 @@ private fun buildRows(items: List<AppItem>): List<Any> {
 }
 
 /** Descrição curta de uma regra de atualização, para as configurações. */
-private fun regraTexto(r: RegraAtualizacao): String {
+internal fun regraTexto(r: RegraAtualizacao): String {
     if (!r.ativo) return "desativada"
     if (r.somenteConfiguracoes) return "só pelas Configurações do app"
     if (r.quando.isEmpty()) return "só pelo botão"
@@ -361,8 +463,6 @@ private class AjusteNome {
 
 @Composable
 private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = null, onClick: () -> Unit) {
-    val ctx = LocalContext.current
-    val icon = remember(item.icone, item.pacote) { decodeIcon(item.icone) ?: item.pacote?.let { iconeDoApp(ctx, it) } }
     val atual by androidx.compose.runtime.rememberUpdatedState(onClick)
     val segurado by androidx.compose.runtime.rememberUpdatedState(onHold)
     // Com `permitirLimparCache`: toque curto abre; segurar 3 s apaga o cache do sistema (sem abrir).
@@ -390,26 +490,40 @@ private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = n
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (icon != null) {
-            Image(icon, null, Modifier.size(56.dp))
-        } else {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary), Alignment.Center) {
-                Text(item.nome.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimary,
-                    style = MaterialTheme.typography.titleLarge)
-            }
-        }
+        IconeSistema(item, 56.dp)
         Spacer(Modifier.height(8.dp))
-        Text(
-            item.nome, maxLines = 2, minLines = ajuste.linhas, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = ajuste.tamanho.sp),
-            onTextLayout = { r ->
-                if (r.lineCount > 1) {
-                    if (ajuste.tamanho > AjusteNome.MINIMO) ajuste.tamanho = maxOf(AjusteNome.MINIMO, ajuste.tamanho - 1f)
-                    else if (ajuste.linhas < 2) ajuste.linhas = 2 // não coube nem no menor tamanho: todos ficam com 2 linhas
-                }
-            },
-        )
+        NomeCartao(item.nome, ajuste)
     }
+}
+
+/** Ícone do sistema (ou do app instalado); sem ícone, a inicial num círculo. */
+@Composable
+private fun IconeSistema(item: AppItem, tamanho: Dp) {
+    val ctx = LocalContext.current
+    val icon = remember(item.icone, item.pacote) { decodeIcon(item.icone) ?: item.pacote?.let { iconeDoApp(ctx, it) } }
+    if (icon != null) {
+        Image(icon, null, Modifier.size(tamanho))
+    } else {
+        Box(Modifier.size(tamanho).clip(CircleShape).background(MaterialTheme.colorScheme.primary), Alignment.Center) {
+            Text(item.nome.take(1).uppercase(), color = MaterialTheme.colorScheme.onPrimary,
+                style = if (tamanho < 40.dp) MaterialTheme.typography.labelSmall else MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+/** Nome embaixo do cartão, no tamanho combinado entre todos (veja [AjusteNome]). */
+@Composable
+private fun NomeCartao(nome: String, ajuste: AjusteNome) {
+    Text(
+        nome, maxLines = 2, minLines = ajuste.linhas, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.bodyMedium.copy(fontSize = ajuste.tamanho.sp),
+        onTextLayout = { r ->
+            if (r.lineCount > 1) {
+                if (ajuste.tamanho > AjusteNome.MINIMO) ajuste.tamanho = maxOf(AjusteNome.MINIMO, ajuste.tamanho - 1f)
+                else if (ajuste.linhas < 2) ajuste.linhas = 2 // não coube nem no menor tamanho: todos ficam com 2 linhas
+            }
+        },
+    )
 }
 
 /** Ícone de um app instalado no aparelho (null se não estiver instalado ou não der para ler). */
@@ -531,6 +645,8 @@ fun TelaComBarra(
                             tint = if (a.ativo) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                     }
                 }
+                BotaoTeclado(item)
+                BotaoConversa()
                 Text(item.nome, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 IconButton(onClick = { barVisible = false }) {
@@ -553,339 +669,4 @@ fun TelaComBarra(
         }
         if (embaixo) barra()
     }
-}
-
-// ---------------------------------------------------------------- Configurações
-
-@Composable
-fun SettingsScreen(
-    prefs: Prefs,
-    repo: ConfigRepo,
-    telemetry: Telemetry,
-    tracker: UserTracker,
-    tips: TipsRepo,
-    updater: AppUpdater,
-    notif: Notificacoes,
-    guarda: Guarda,
-    onSaved: () -> Unit,
-    onRefresh: () -> Unit,
-    onClose: () -> Unit,
-    onExitApp: () -> Unit,
-) {
-    var url by remember { mutableStateOf(prefs.configUrl) }
-    var token by remember { mutableStateOf(prefs.token) }
-    var nome by remember { mutableStateOf(prefs.nomeLocal) }
-    var chave by remember { mutableStateOf(prefs.chaveLista) }
-    var redeIlegivel by remember { mutableStateOf(prefs.redeIlegivelBloqueia) }
-    var semLocalizacao by remember { mutableStateOf(prefs.semLocalizacaoBloqueia) }
-    var verDiagnostico by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
-    var isOwner by remember { mutableStateOf(ctx.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(ctx.packageName)) }
-    var confirmRemoveOwner by remember { mutableStateOf(false) }
-    var docsTab by remember { mutableStateOf<Int?>(null) } // 0 = documentação, 1 = exemplo de JSON
-    var verTelemetria by remember { mutableStateOf(false) }
-    val kioskForced = repo.modoKiosk != null // a lista define o modo kiosk
-    var kiosk by remember { mutableStateOf(prefs.kioskLocal) }
-
-    val urlOk = url.isBlank() || url.startsWith("https://", true) || url.startsWith("http://", true)
-    val valid = urlOk
-
-    Column(
-        Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("Configurações", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            if (prefs.hasPassword) "A senha de administração vem da lista (campo senha ou senhaSha256 do JSON)."
-            else "A lista ainda não trouxe senha: estas configurações ficam abertas até ela chegar (campo senha ou senhaSha256 do JSON).",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        if (prefs.urlGerenciada || prefs.tokenGerenciado) {
-            Text(
-                "Definido pelo MDM (configuração gerenciada): " +
-                    listOfNotNull("URL".takeIf { prefs.urlGerenciada }, "token".takeIf { prefs.tokenGerenciado }).joinToString(" e ") +
-                    ". Para mudar, altere a configuração do app no MDM.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        OutlinedTextField(
-            url, { url = it }, Modifier.fillMaxWidth(), enabled = !prefs.urlGerenciada,
-            label = { Text(if (urlOk) "URL do JSON com a lista" else "Use http:// ou https://") },
-            isError = !urlOk, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        OutlinedTextField(
-            token, { token = it }, Modifier.fillMaxWidth(), enabled = !prefs.tokenGerenciado,
-            label = { Text("Token (opcional, enviado como Bearer só em HTTPS)") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-        )
-        OutlinedTextField(
-            chave, { chave = it }, Modifier.fillMaxWidth(),
-            label = { Text("Chave de assinatura da lista (opcional)") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-        )
-        if (chave.isNotEmpty()) {
-            Text(
-                "Com a chave, só vale a lista cujo cabeçalho X-HubWeb-Assinatura traz o HMAC-SHA256 (hex) do corpo.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        val nomeDaLista = prefs.nomeLista
-        OutlinedTextField(
-            if (nomeDaLista.isNotEmpty()) nomeDaLista else nome, { nome = it.take(60) }, Modifier.fillMaxWidth(),
-            enabled = nomeDaLista.isEmpty(),
-            label = {
-                Text(
-                    if (nomeDaLista.isNotEmpty()) "Nome do dispositivo (definido pela lista)"
-                    else "Nome do dispositivo no app (vazio = só o do Android: ${DeviceInfo.name(ctx)})",
-                )
-            },
-            singleLine = true,
-        )
-        // Notificações (pop-up e alerta): só a lista define (bloco notificacoes); aqui fica apenas o estado.
-        val nLista = repo.notificacoes
-        HorizontalDivider()
-        Text("Notificações", style = MaterialTheme.typography.titleSmall)
-        Text(
-            if (nLista?.url != null && nLista.ativo) "Definidas pela lista: ${nLista.url?.substringAfter("://")?.substringBefore('/')}, a cada ${nLista.frequenciaSegundos} s."
-            else if (nLista != null && !nLista.ativo) "Desligadas pela lista (notificacoes.ativo = false)."
-            else "A lista não define o bloco notificacoes.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-        )
-        Text(notif.status ?: if (notif.config() == null) "Notificações: desligadas." else "Notificações: aguardando a primeira consulta.", style = MaterialTheme.typography.bodySmall)
-        val aut = repo.autenticacao
-        Text(
-            when {
-                aut == null -> "Identificação do colaborador: a lista não define."
-                aut.app -> "Identificação do colaborador: exigida ao abrir o app" + (if (aut.url != null) " (conferida no servidor)." else ".")
-                else -> "Identificação do colaborador: exigida em ${aut.sistemas.size} sistema(s) da lista e nos itens com autenticar."
-            },
-            style = MaterialTheme.typography.bodySmall,
-        )
-        HorizontalDivider()
-        // Segurança: o que a lista define (seguranca) e as escolhas locais para quando não dá para conferir.
-        val seg = repo.seguranca
-        Text("Segurança", style = MaterialTheme.typography.titleSmall)
-        Text(
-            if (seg?.redes == null) "Rede permitida: a lista não define." else "Rede atual: ${guarda.redeTexto}",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (seg?.redes != null) {
-            val travado = seg.redes.semLeitura != null
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Bloquear se o nome da rede não puder ser lido")
-                    Text(
-                        if (travado) "Definido pela lista (seguranca.redes.semLeitura): ${seg.redes.semLeitura}."
-                        else "O Android só informa o nome do Wi-Fi com a permissão de localização e a localização ligada.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Switch(checked = if (travado) seg.redes.semLeitura == "bloquear" else redeIlegivel, onCheckedChange = { redeIlegivel = it }, enabled = !travado)
-            }
-        }
-        if (seg?.cerca != null) {
-            val travado = seg.cerca.semLocalizacao != null
-            Text(guarda.cercaTexto, style = MaterialTheme.typography.bodySmall)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Bloquear se a localização não puder ser conferida")
-                    if (travado) Text("Definido pela lista (seguranca.cerca.semLocalizacao): ${seg.cerca.semLocalizacao}.", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(checked = if (travado) seg.cerca.semLocalizacao == "bloquear" else semLocalizacao, onCheckedChange = { semLocalizacao = it }, enabled = !travado)
-            }
-        }
-        if (seg?.adulterado != null) {
-            Text(
-                if (guarda.achados.isEmpty()) "Integridade do aparelho: nada suspeito." else "Integridade do aparelho: ${guarda.achados.joinToString(", ")}.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        Text(Relogio.resumo(), style = MaterialTheme.typography.bodySmall)
-        if (repo.motivoBloqueio == "seguranca" || repo.motivoBloqueio == "versao") {
-            Text("Os sistemas estão bloqueados: ${repo.mensagemBloqueio}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-        HorizontalDivider()
-        val fmt = { ms: Long -> SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(Date(ms)) }
-        Text(
-            "Última atualização da lista (configurações): " +
-                (if (repo.lastUpdate > 0) "${fmt(repo.lastUpdate)} · ${repo.items.size} sistema(s)" else "nunca (ainda sem cache)") +
-                (if (repo.loading) " · atualizando…" else ""),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            "Última atualização das dicas: " +
-                (if (repo.dicas == null) "desligadas (a lista não define \"dicas\")"
-                else if (tips.lastUpdate > 0) "${fmt(tips.lastUpdate)} · ${tips.dicas.size} dica(s)" else "nunca") +
-                (if (tips.loading) " · atualizando…" else ""),
-            style = MaterialTheme.typography.bodySmall,
-        )
-        OutlinedButton(onClick = onRefresh, enabled = !repo.loading && !tips.loading) {
-            Text("Atualizar agora (lista e dicas)")
-        }
-        OutlinedButton(onClick = { verDiagnostico = true }) { Text("Diagnóstico do aparelho") }
-        if (verDiagnostico) DiagnosticoDialog(repo, telemetry, updater) { verDiagnostico = false }
-        repo.error?.let { Text("Último erro: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-        val tel = repo.telemetria
-        Text(
-            if (tel == null) "Telemetria: desligada (a lista não define \"telemetria\")."
-            else "Telemetria: POST a cada ${tel.frequenciaSegundos} s para " +
-                "${tel.url.substringAfter("://").substringBefore('/')} · ${telemetry.status ?: "aguardando o primeiro envio"}",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (tel != null) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { telemetry.enviarAgora() }) { Text("Enviar telemetria agora") }
-                OutlinedButton(onClick = { verTelemetria = true }, enabled = telemetry.ultimoEnvio != null) { Text("Ver a última enviada") }
-            }
-        }
-        Text(tips.resumo(), style = MaterialTheme.typography.bodySmall)
-        Text(
-            "Versão instalada: ${updater.versaoInstalada} (código ${updater.codigoInstalado}), ${AppUpdater.nomeVariante(updater.geckoInstalado)}",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(updater.resumo(), style = MaterialTheme.typography.bodySmall)
-        UpdateStatus.mensagem?.let {
-            Text(it + if (updater.baixando && updater.progresso >= 0) " ${updater.progresso}%" else "", style = MaterialTheme.typography.bodySmall)
-        }
-        if (updater.disponivel) {
-            OutlinedButton(onClick = { updater.instalar() }, enabled = !updater.baixando) { Text("Atualizar o app agora") }
-        } else if (updater.ativo || updater.urgente) {
-            OutlinedButton(onClick = { updater.verificar(force = true) }, enabled = !updater.verificando && !updater.baixando) {
-                Text("Verificar atualização do app")
-            }
-        }
-        Text(
-            "Atualização automática. Lista: ${regraTexto(repo.atualizacao.lista)}. Dicas: ${regraTexto(repo.atualizacao.dicas)}. App: ${regraTexto(repo.atualizacao.app)}.",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        // Quem está logado em cada sistema (diagnóstico da detecção de usuário).
-        Text(
-            if (tracker.states.isEmpty()) "Usuários identificados: nenhum."
-            else "Usuários identificados:\n" + tracker.states.values.sortedBy { it.sistema }
-                .joinToString("\n") { "• ${it.sistema}: ${it.login} (${it.fonte})" },
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        HorizontalDivider()
-        // Estes dois valores vêm da lista (timeoutInatividadeMinutos e sistemasAbertos); aqui só se mostram.
-        Text(
-            "Timeout de inatividade: " + (if (repo.timeoutMin > 0) "${repo.timeoutMin} min" else "desligado") +
-                " (lista: timeoutInatividadeMinutos; padrão 30).",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Text(
-            "Sistemas mantidos abertos: ${repo.sistemasAbertos} (RAM do aparelho: ${repo.ramMb} MB; lista: sistemasAbertos; padrão 2).",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Modo kiosk")
-                Text(
-                    "Esconde as barras do sistema e bloqueia o Voltar. Só trava o aparelho de verdade (sem saída pelo sistema e sem aviso do Android) se o HubWeb for device owner.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    if (kioskForced) "Definido pela lista (modoKiosk): ${if (repo.modoKiosk == true) "ligado" else "desligado"}. Para usar esta opção, remova o campo da lista."
-                    else "A última lista recebida não define \"modoKiosk\" (campo exato, na raiz do JSON); vale a escolha acima.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Switch(
-                checked = if (kioskForced) repo.modoKiosk == true else kiosk,
-                onCheckedChange = { kiosk = it },
-                enabled = !kioskForced,
-            )
-        }
-
-        // Instruções só para o administrador (esta tela exige a senha); o Android não exibe aviso de saída ao usuário.
-        Text("Como sair do modo kiosk", style = MaterialTheme.typography.titleSmall)
-        Text(
-            "• Com a senha: na tela inicial toque na engrenagem, informe a senha e desligue \"Modo kiosk\" (Salvar), " +
-                "ou use \"Encerrar o HubWeb\" abaixo.\n" +
-                "• Se a lista define \"modoKiosk\", a chave fica travada: altere ou remova o campo na lista e atualize o app.\n" +
-                "• Sem device owner o HubWeb não fixa a tela (por isso o Android não mostra aviso): só esconde as barras e " +
-                "bloqueia o Voltar, e o gesto de Início ainda sai do app.\n" +
-                "• Com device owner o aparelho fica travado e a única saída é por aqui. Para ativar, num aparelho sem contas: " +
-                "adb shell dpm set-device-owner br.com.hubweb/.AdminReceiver",
-            style = MaterialTheme.typography.bodySmall,
-        )
-        if (isOwner) {
-            OutlinedButton(onClick = { confirmRemoveOwner = true }, Modifier.fillMaxWidth()) {
-                Text("Remover device owner (libera a desinstalação)")
-            }
-        }
-
-        HorizontalDivider()
-        Button(
-            onClick = {
-                if (!prefs.urlGerenciada) prefs.configUrl = url // o valor do MDM não vira cópia local
-                if (!prefs.tokenGerenciado) prefs.token = token
-                prefs.chaveLista = chave
-                prefs.redeIlegivelBloqueia = redeIlegivel
-                prefs.semLocalizacaoBloqueia = semLocalizacao
-                if (prefs.nomeLista.isEmpty()) prefs.nomeLocal = nome
-                prefs.kioskLocal = kiosk
-                onSaved()
-            },
-            enabled = valid, modifier = Modifier.fillMaxWidth(),
-        ) { Text("Salvar e atualizar lista") }
-        OutlinedButton(onClick = { docsTab = 0 }, Modifier.fillMaxWidth()) { Text("Documentação do JSON e do app") }
-        OutlinedButton(onClick = { docsTab = 1 }, Modifier.fillMaxWidth()) { Text("Exemplo de JSON") }
-        OutlinedButton(onClick = onClose, Modifier.fillMaxWidth()) { Text("Cancelar") }
-        TextButton(onClick = onExitApp, Modifier.fillMaxWidth()) { Text("Encerrar o HubWeb") }
-    }
-
-    // Em um diálogo, para as alterações ainda não salvas nesta tela não se perderem ao consultar a documentação.
-    docsTab?.let { DocsDialog(initialTab = it, onClose = { docsTab = null }) }
-
-    if (verTelemetria) {
-        AlertDialog(
-            onDismissRequest = { verTelemetria = false },
-            title = { Text("Última telemetria enviada") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(telemetry.status ?: "", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        telemetry.ultimoEnvio ?: "Nada enviado ainda.",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { verTelemetria = false }) { Text("Fechar") } },
-        )
-    }
-
-    if (confirmRemoveOwner) {
-        AlertDialog(
-            onDismissRequest = { confirmRemoveOwner = false },
-            title = { Text("Remover device owner?") },
-            text = {
-                Text(
-                    "O aparelho deixa de ser travado pelo HubWeb e o app poderá ser desinstalado. " +
-                        "Para travar de novo será preciso rodar o comando do adb (aparelho sem contas).",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    releaseDeviceOwner(ctx)
-                    isOwner = false
-                    confirmRemoveOwner = false
-                }) { Text("Remover") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRemoveOwner = false }) { Text("Cancelar") } },
-        )
-    }
-}
-
-/** Sai do lock task e abre mão do device owner (único jeito de desinstalar o app sem restaurar de fábrica). */
-@Suppress("DEPRECATION")
-private fun releaseDeviceOwner(ctx: Context) {
-    try { (ctx as? Activity)?.stopLockTask() } catch (_: Exception) {}
-    ctx.getSystemService(DevicePolicyManager::class.java).clearDeviceOwnerApp(ctx.packageName)
 }

@@ -82,7 +82,7 @@ object MotorGecko {
         return "data:text/html;charset=utf-8," + java.net.URLEncoder.encode(html, "UTF-8").replace("+", "%20")
     }
 
-    private class Sessao(val session: GeckoSession) {
+    private class Sessao(val session: GeckoSession, val perfil: String?) {
         var podeVoltar by mutableStateOf(false)
         // Canais com o relay.js de cada quadro da página (digitar o que o teclado não mapeia); o do campo focado é que age.
         val portas = java.util.concurrent.CopyOnWriteArrayList<WebExtension.Port>()
@@ -92,7 +92,7 @@ object MotorGecko {
     var activity: MainActivity? = null
 
     /** Quem recebe os usuários detectados (definido pela MainActivity). */
-    var tracker: UserTracker? = null
+    var tracker: Variaveis? = null
 
     private var runtime: GeckoRuntime? = null
     private var extensao: WebExtension? = null
@@ -305,13 +305,13 @@ object MotorGecko {
             when (m.optString("t")) {
                 "cfg" -> {
                     val arr = JSONArray()
-                    item.usuarios.filter { it.tipo != "cracha" }.forEach { arr.put(JSONObject(it.json)) }
+                    item.capturas.filter { it.tipo != "cracha" }.forEach { arr.put(JSONObject(it.json)) }
                     return GeckoResult.fromValue(JSONObject().put("cfgs", arr) as Any)
                 }
                 "report" -> {
                     val idx = m.optInt("idx", -1)
-                    val cfg = item.usuarios.getOrNull(idx) ?: return null
-                    val login = m.optString("user").trim().take(200)
+                    val cfg = item.capturas.getOrNull(idx) ?: return null
+                    val login = m.optString("user").trim().take(Variaveis.MAXIMO_VALOR)
                     val origem = m.optString("fonte").ifEmpty { cfg.tipo }
                     val novo = m.optBoolean("novo", false)
                     main.post { tracker?.report(item, idx, login, origem, novo) }
@@ -323,10 +323,16 @@ object MotorGecko {
 
     // O popup (botão flutuante) tem sessão própria: o mesmo sistema pode estar aberto na tela e no popup ao mesmo tempo.
     private fun sessao(ctx: Context, item: AppItem, urlInicial: String, popup: Boolean = false): Sessao =
-        sessoes.getOrPut((if (popup) "popup:" else "") + item.id) {
-        val settings = GeckoSessionSettings.Builder().apply { item.userAgent?.let { userAgentOverride(it) } }.build()
+        sessoes.getOrPut(((if (popup) "popup:" else "") + item.id).also { chave ->
+            // A lista mudou o grupo de sessão do sistema: a sessão antiga não serve mais.
+            sessoes[chave]?.takeIf { it.perfil != Sessoes.nome(item) }?.let { sessoes.remove(chave); it.session.close() }
+        }) {
+        val settings = GeckoSessionSettings.Builder().apply {
+            item.userAgent?.let { userAgentOverride(it) }
+            Sessoes.nome(item)?.let { contextId(it) }
+        }.build()
         val s = GeckoSession(settings)
-        val nova = Sessao(s)
+        val nova = Sessao(s, Sessoes.nome(item))
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             /**
              * Mesma regra do WebView: a página principal só navega para endereços de `urlPermitida` (e https, salvo
@@ -461,13 +467,15 @@ object MotorGecko {
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                         if (item.barraAtualizar) IconButton(onClick = { s.session.reload() }) { Icon(Icons.Filled.Refresh, "Atualizar página") }
                         if (item.barraInicio) IconButton(onClick = { s.session.loadUri(urlInicial) }) { Icon(Icons.Filled.Home, "Página inicial") }
+                        BotaoTeclado(item)
+                        BotaoConversa()
                         onScan?.let { scan -> IconButton(onClick = scan) { Icon(painterResource(R.drawable.ic_qr_scan), "Ler código com a câmera") } }
                         onUser?.let { user -> IconButton(onClick = user) { Icon(Icons.Filled.Person, "Trocar usuário") } }
                         IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
                     }
                     AndroidView(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
-                        factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
+                        factory = { c -> HubGeckoView(c, item).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
                         onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() },
                     )
                 }
@@ -499,9 +507,24 @@ object MotorGecko {
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { c -> GeckoView(c).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
+                factory = { c -> HubGeckoView(c, item).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
                 onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() }, // a sessão continua viva para quando o sistema for aberto de novo
             )
         }
+    }
+}
+
+/**
+ * GeckoView de um sistema, com o teclado conforme o item. O Gecko sempre monta a sua conexão (é ela que trata as teclas
+ * físicas); no modo bloqueado o Android só não a recebe.
+ */
+private class HubGeckoView(context: android.content.Context, private val item: AppItem) : GeckoView(context) {
+    init {
+        Teclado.vigiar(this) { Teclado.modo(item) }
+    }
+
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+        val original = super.onCreateInputConnection(outAttrs)
+        return Teclado.conexao(this, Teclado.modo(item), outAttrs) { original }
     }
 }

@@ -17,6 +17,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -29,11 +30,11 @@ import java.util.Locale
  */
 object UrlVars {
     // Guardados só para a urlInicial poder consultar o usuário e a lista; a MainActivity liga e limpa (veja ligar/limpar).
-    private var tracker: UserTracker? = null
+    private var tracker: Variaveis? = null
     private var repo: ConfigRepo? = null
     private var prefs: Prefs? = null
 
-    fun ligar(t: UserTracker, r: ConfigRepo, p: Prefs) {
+    fun ligar(t: Variaveis, r: ConfigRepo, p: Prefs) {
         tracker = t
         repo = r
         prefs = p
@@ -46,9 +47,9 @@ object UrlVars {
     }
 
     private val NOMES = setOf(
-        "colaborador", "cracha", "usuario", "usuarioDesde", "fabricante", "bateria", "carregando", "ssid", "redeTipo", "sinalDbm",
+        "var", "colaborador", "cracha", "usuario", "usuarioDesde", "fabricante", "bateria", "carregando", "ssid", "redeTipo", "sinalDbm",
         "ramLivreMb", "armazenamentoLivreMb", "versaoLista", "sistemaAnterior", "hora", "data",
-        "deviceOwner", "kiosk", "lat", "lon", "urmoboNome", "urmoboId", "urmoboSerial", "urmoboImei", "urmoboDado",
+        "deviceOwner", "kiosk", "semRedeMinutos", "lat", "lon", "urmoboNome", "urmoboId", "urmoboSerial", "urmoboImei", "urmoboDado",
     )
 
     // Variáveis do aparelho (DeviceInfo) e {atualizacao} (só no rodapé).
@@ -59,7 +60,7 @@ object UrlVars {
 
     /**
      * `{a}`, `{a:argumento}` ou uma cadeia `{a|b|"texto"}`: vale o primeiro valor não vazio; um texto entre aspas encerra
-     * a cadeia. O argumento só serve para `usuario`, `usuarioDesde` e `urmoboDado`.
+     * a cadeia. O argumento serve para `var` (`{var:filial}` ou `{var:usuario:ERP}`), `usuario`, `usuarioDesde` e `urmoboDado`.
      */
     // As chaves precisam de barra invertida: o regex do Android (ICU) rejeita "}" solta, e isso derrubava o app ao abrir.
     // Lazy: um erro aqui nunca pode acontecer na inicialização do app.
@@ -67,8 +68,23 @@ object UrlVars {
 
     // Mudam o tempo todo: não contam para "recarregarAoMudar".
     private val VOLATEIS = setOf(
-        "bateria", "carregando", "sinalDbm", "ramLivreMb", "armazenamentoLivreMb", "hora", "data", "lat", "lon", "sistemaAnterior",
+        "bateria", "carregando", "sinalDbm", "ramLivreMb", "armazenamentoLivreMb", "hora", "data", "lat", "lon", "sistemaAnterior", "semRedeMinutos",
     )
+
+    /** Nome oficial de uma variável (aceita maiúsculas/minúsculas e "_"), ou null se ela não existe. */
+    fun canonico(nome: String): String? = CANON[nome.replace("_", "").lowercase()]
+
+    /** Valor atual da variável [nome] (o oficial), sem codificar; vazio se o app não souber. */
+    fun valorAtual(ctx: Context, nome: String, arg: String?): String =
+        runCatching { valor(nome, arg, ctx.applicationContext, null, 0) }.getOrNull().orEmpty()
+
+    private var semRedeDesde: Long? = null
+
+    /** Anota desde quando o aparelho está sem rede (para `semRedeMinutos`). */
+    fun amostrarRede(ctx: Context) {
+        val semRede = runCatching { rede(ctx).tipo == "nenhuma" }.getOrDefault(false)
+        semRedeDesde = if (semRede) semRedeDesde ?: SystemClock.elapsedRealtime() else null
+    }
 
     /** A urlInicial resolvida só com as variáveis estáveis (as que mudam o tempo todo ficam vazias); serve para detectar mudança. */
     fun chaveEstavel(item: AppItem, ctx: Context): String? {
@@ -143,7 +159,9 @@ object UrlVars {
         "atualizacao" -> if (ultimaAtualizacao > 0) SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ultimaAtualizacao)) else "-"
         "colaborador" -> Autenticacao.atual?.nome.orEmpty()
         "cracha" -> Autenticacao.atual?.codigo.orEmpty()
-        "usuario" -> usuario(arg ?: item?.nome.orEmpty())?.login.orEmpty()
+        "usuario" -> usuario(arg ?: item?.nome.orEmpty())?.valor.orEmpty()
+        // {var:nome} é o valor global; {var:nome:Sistema}, o que aquele sistema gravou.
+        "var" -> arg?.let { a -> tracker?.valor(a.substringBefore(':'), a.substringAfter(':', "").trim().ifEmpty { null }) }.orEmpty()
         "usuarioDesde" -> usuario(arg ?: item?.nome.orEmpty())?.let { DeviceStats.iso(it.desde) }.orEmpty()
         "fabricante" -> Build.MANUFACTURER.orEmpty()
         "bateria" -> bateria(ctx)?.first?.toString().orEmpty()
@@ -163,6 +181,10 @@ object UrlVars {
         "data" -> SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         "deviceOwner" -> ctx.getSystemService(DevicePolicyManager::class.java).isDeviceOwnerApp(ctx.packageName).toString()
         "kiosk" -> (prefs?.kiosk ?: false).toString()
+        "semRedeMinutos" -> {
+            amostrarRede(ctx)
+            (semRedeDesde?.let { (SystemClock.elapsedRealtime() - it) / 60_000 } ?: 0L).toString()
+        }
         "urmoboNome" -> UrmoboInfo.dados(ctx)?.nome.orEmpty()
         "urmoboId" -> UrmoboInfo.dados(ctx)?.id.orEmpty()
         "urmoboSerial" -> UrmoboInfo.dados(ctx)?.serial.orEmpty()
@@ -174,8 +196,7 @@ object UrlVars {
     }
 
     /** O login detectado mais recentemente no sistema de nome [sistema] (várias detecções: vale a mais nova). */
-    private fun usuario(sistema: String): UserState? =
-        tracker?.states?.values?.filter { it.sistema.equals(sistema.trim(), ignoreCase = true) }?.maxByOrNull { it.desde }
+    private fun usuario(sistema: String): ValorVariavel? = tracker?.estado(Variaveis.USUARIO, sistema)
 
     /** Nível (0 a 100) e se está carregando; null se o Android não informa. */
     private fun bateria(ctx: Context): Pair<Int, Boolean>? {

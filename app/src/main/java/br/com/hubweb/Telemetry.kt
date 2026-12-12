@@ -55,7 +55,7 @@ class Telemetry(
     private var best: Location? = null
 
     /** Usuários identificados por sistema; entram no payload e geram eventos. */
-    var tracker: UserTracker? = null
+    var tracker: Variaveis? = null
 
     /**
      * Estado do app para a telemetria (sistema aberto, sistemas na memória, erros, lista e dicas); quem monta é a
@@ -273,7 +273,7 @@ class Telemetry(
      */
     fun sendEvent(
         evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null, extra: JSONObject? = null,
-        dados: JSONObject? = null,
+        dados: JSONObject? = null, variaveis: JSONArray? = null,
     ) {
         val ev = repo.eventos
         val resumo = "$evento · $sistema" + (if (login.isNotEmpty()) " · $login" else "") + (if (anterior != null) " (era $anterior)" else "") + " · $fonte"
@@ -298,6 +298,7 @@ class Telemetry(
                 if (erro != null) put("erro", erro)
                 if (extra != null) put("notificacao", extra)
                 if (dados != null) put("dados", dados)
+                if (variaveis != null) put("variaveis", variaveis)
                 // Colaborador identificado agora (autenticação por crachá), ou null.
                 put("colaborador", runCatching { colaborador?.invoke() }.getOrNull() ?: JSONObject.NULL)
             })
@@ -438,18 +439,27 @@ class Telemetry(
             // Quem está logado em cada sistema (sistema -> login), e o identificado mais recentemente.
             val t = tracker
             put("usuarios", JSONArray().apply {
-                t?.states?.values?.sortedBy { it.sistema }?.forEach {
+                t?.states?.values?.filter { it.variavel == Variaveis.USUARIO && it.enviavel }?.sortedBy { it.sistema }?.forEach {
                     put(
-                        JSONObject().put("sistema", it.sistema).put("login", it.login)
+                        JSONObject().put("sistema", it.sistema).put("login", it.valor)
                             .put("desde", isoAt(it.desde)).put("fonte", it.fonte)
-                            .put("modo", if (it.evento) "evento" else "continuo"),
+                            .put("modo", if (it.envio == CapturaConfig.IMEDIATO) "evento" else "continuo"),
                     )
                 }
             })
             put(
                 "usuarioAtual",
-                t?.current()?.let { JSONObject().put("sistema", it.sistema).put("login", it.login) } ?: JSONObject.NULL,
+                t?.usuarioAtual()?.let { JSONObject().put("sistema", it.sistema).put("login", it.valor) } ?: JSONObject.NULL,
             )
+            put("variaveis", JSONArray().apply {
+                t?.states?.values?.filter { it.enviavel }?.sortedBy { it.variavel }?.forEach {
+                    put(
+                        JSONObject().put("nome", it.variavel).put("valor", it.valor)
+                            .put("sistema", it.sistema.ifEmpty { null } ?: JSONObject.NULL)
+                            .put("fonte", it.fonte).put("desde", isoAt(it.desde)),
+                    )
+                }
+            })
             // `telemetria.excluir`: o administrador tira os blocos que não quer receber (menos o timestamp e o dispositivo).
             for (k in cfg.excluir) if (k != "timestamp" && k != "dispositivo") remove(k)
         }

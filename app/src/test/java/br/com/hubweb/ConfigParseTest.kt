@@ -19,6 +19,112 @@ class ConfigParseTest {
     private fun lista(raiz: String = "", app: String = app()) =
         ConfigRepo.parseConfig("""{${if (raiz.isEmpty()) "" else "$raiz,"}"apps":[$app]}""")
 
+    @Test fun fundoERodape_emAparencia_ouNaRaiz() {
+        val novo = lista("\"aparencia\":{\"fundoUrl\":\"https://a.com/novo.png\",\"rodape\":\"novo\"}")
+        assertEquals("https://a.com/novo.png", novo.fundoUrl)
+        assertEquals("novo", novo.rodape)
+        val antigo = lista("\"fundoUrl\":\"https://a.com/antigo.png\",\"rodape\":\"antigo\",\"aparencia\":{\"nome\":\"X\"}")
+        assertEquals("https://a.com/antigo.png", antigo.fundoUrl)
+        assertEquals("antigo", antigo.rodape)
+        val ambos = lista("\"rodape\":\"antigo\",\"aparencia\":{\"rodape\":\"\"}")
+        assertEquals("", ambos.rodape)
+        assertNull(lista().fundoUrl)
+        assertNull(lista().rodape)
+    }
+
+    @Test fun alertasServidor_eNomeAntigo() {
+        assertEquals(15, lista("\"alertas_servidor\":{\"bateriaPercentual\":15}").alertas?.bateriaPercentual)
+        assertEquals(20, lista("\"alertas\":{\"bateriaPercentual\":20}").alertas?.bateriaPercentual)
+    }
+
+    @Test fun desativacaoERemocao_emBlocos_eNomesAntigos() {
+        val novo = lista("\"desativacao\":{\"ativo\":true,\"mensagem\":\"m\",\"semConexaoHoras\":72},\"remocao\":{\"ativo\":true,\"serial\":\"S1\"}")
+        assertTrue(novo.desativado)
+        assertEquals("m", novo.mensagemDesativado)
+        assertEquals(72, novo.desativarSemListaHoras)
+        assertTrue(novo.remover)
+        assertEquals("S1", novo.removerSerial)
+        val antigo = lista("\"desativado\":true,\"mensagemDesativado\":\"a\",\"desativarSemListaHoras\":24,\"remover\":true,\"removerSerial\":\"S2\"")
+        assertTrue(antigo.desativado)
+        assertEquals("a", antigo.mensagemDesativado)
+        assertEquals(24, antigo.desativarSemListaHoras)
+        assertTrue(antigo.remover)
+        assertEquals("S2", antigo.removerSerial)
+        assertFalse(lista("\"remover\":true,\"remocao\":{\"ativo\":false}").remover)
+    }
+
+    @Test fun ocultarAvisoSemConexao() {
+        assertTrue(lista("\"aparencia\":{\"ocultarAvisoSemConexao\":true}").aparencia!!.ocultarAvisoLista)
+    }
+
+    @Test fun atualizacaoSistemas_eNomeAntigo() {
+        assertEquals(300, lista("\"atualizacao\":{\"sistemas\":{\"intervaloMinimoSegundos\":300}}").atualizacao!!.lista.intervaloSegundos)
+        assertEquals(400, lista("\"atualizacao\":{\"lista\":{\"intervaloMinimoSegundos\":400}}").atualizacao!!.lista.intervaloSegundos)
+    }
+
+    @Test fun estruturaPorAssunto_valeIgualAoFormatoAntigo() {
+        val c = lista(
+            """"configuracao":{"versao":7,"novaUrl":"https://a.com/n.json","novoToken":"x"},
+               "aparelho":{"nome":"COL-1","desativacao":{"ativo":true}},
+               "seguranca":{"kiosk":true,"telaConfiguracoes":{"senhaSha256":"${"a".repeat(64)}","exigirSenha":true},"pinSistemas":{"tentativasMaximas":3}},
+               "sistemas":{"inatividadeMinutos":12},
+               "aparencia":{"calculadora":{"habilitada":false}},
+               "monitoramento":{"alertas":{"bateriaPercentual":15}}""",
+        )
+        assertEquals(7, c.versaoLista)
+        assertEquals("https://a.com/n.json", c.novaConfigUrl)
+        assertEquals("COL-1", c.nomeDispositivo)
+        assertTrue(c.desativado)
+        assertEquals(15, c.alertas?.bateriaPercentual)
+    }
+
+    @Test fun servidor_completaUrlEToken_soNoMesmoEndereco() {
+        val r = EstruturaLista.normalizar(
+            org.json.JSONObject(
+                """{"servidor":{"url":"https://api.exemplo.com/hub/","token":"s"},
+                    "notificacoes":{"url":"/n"},
+                    "monitoramento":{"telemetria":{"url":"https://outro.com/t"},"eventos":{"url":"https://api.exemplo.com/e","token":"proprio"}}}""",
+            ),
+        )
+        assertEquals("https://api.exemplo.com/hub/n", r.getJSONObject("notificacoes").getString("url"))
+        assertEquals("s", r.getJSONObject("notificacoes").getString("token"))
+        assertFalse(r.getJSONObject("telemetria").has("token"))
+        assertEquals("proprio", r.getJSONObject("eventos").getString("token"))
+    }
+
+    @Test fun nomesNovos_viramOsQueOLeitorUsa() {
+        val r = EstruturaLista.normalizar(
+            org.json.JSONObject(
+                """{"seguranca":{"integridade":{"acao":"avisar"},"bloquearCaptura":true},
+                    "aparencia":{"paginas":{"itens":6,"mostrarIndicador":false}},
+                    "monitoramento":{"alertas":{"desvioRelogioMinutos":9}}}""",
+            ),
+        )
+        val seg = r.getJSONObject("seguranca")
+        assertTrue(seg.has("adulterado"))
+        assertTrue(seg.getBoolean("bloquearCapturaTela"))
+        assertEquals(9, seg.getJSONObject("relogio").getInt("alertarDesvioMinutos"))
+        assertEquals(6, r.getJSONObject("aparencia").getInt("itensPorPagina"))
+        assertFalse(r.getJSONObject("aparencia").getBoolean("indicadorPaginas"))
+    }
+
+    @Test fun sessao_agrupaOuIsola() {
+        assertEquals("operacao", lista(app = app("\"sessao\":\" Operacao \"")).items.single().sessao)
+        assertNull(lista().items.single().sessao)
+        assertNull(Sessoes.nome(null, "a"))
+        assertEquals("hubweb-grupo-x", Sessoes.nome("x", "a"))
+        assertEquals("hubweb-app-a", Sessoes.nome("isolada", "a"))
+    }
+
+    @Test fun teclado_doItem_ouDoPadrao() {
+        val padrao = lista("\"sistemas\":{\"teclado\":\"Bloqueado\",\"tecladoBotao\":true}").items.single()
+        assertEquals("bloqueado", padrao.teclado)
+        assertTrue(padrao.tecladoBotao)
+        val doItem = lista("\"sistemas\":{\"teclado\":\"bloqueado\"}", app("\"teclado\":\"fixado\"")).items.single()
+        assertEquals("fixado", doItem.teclado)
+        assertEquals("livre", lista(app = app("\"teclado\":\"xyz\"")).items.single().teclado)
+    }
+
     @Test fun listaSimples_eArrayDireto() {
         assertEquals(1, lista().items.size)
         assertEquals(1, ConfigRepo.parseConfig("[${app()}]").items.size)
@@ -217,6 +323,25 @@ class ConfigParseTest {
         assertEquals(2, c.items.single().pagina)
         assertTrue(c.items.single().autenticar)
         assertEquals(0, lista("\"aparencia\":{\"itensPorPagina\":-3}").aparencia!!.itensPorPagina)
+    }
+
+    @Test fun pastas_viramUmCartaoNaMenorOrdem() {
+        val itens = lista().items
+        val base = itens.single()
+        val (cartoes, pastas) = agruparPastas(
+            listOf(
+                base.copy(nome = "Solto", ordem = 2),
+                base.copy(nome = "B", ordem = 5, pasta = "Fiscal", grupo = "Y"),
+                base.copy(nome = "A", ordem = 1, pasta = "fiscal", grupo = "X", pagina = 3),
+            ),
+        )
+        assertEquals(2, cartoes.size)
+        val pasta = cartoes.single { it.id in pastas }
+        assertEquals("fiscal", pasta.nome)
+        assertEquals(1, pasta.ordem)
+        assertEquals("X", pasta.grupo)
+        assertEquals(3, pasta.pagina)
+        assertEquals(listOf("A", "B"), pastas.getValue(pasta.id).map { it.nome })
     }
 
     @Test fun dividirPaginas_porTamanho_eExplicitas() {

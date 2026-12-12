@@ -111,7 +111,7 @@ class RegraAtualizacao(
      */
     val somenteConfiguracoes: Boolean = false,
     /**
-     * Seta de atualizar no hub (só vale em `atualizacao.lista`): true mostra, false esconde; null = segue [somenteConfiguracoes]
+     * Seta de atualizar no hub (só vale em `atualizacao.sistemas`): true mostra, false esconde; null = segue [somenteConfiguracoes]
      * (esconde quando a lista só atualiza pelas Configurações). `aparencia.ocultarAtualizar` esconde de qualquer jeito.
      * A seta sempre busca na hora, mesmo com `somenteConfiguracoes`.
      */
@@ -163,9 +163,13 @@ class AlertasConfig(val bateriaPercentual: Int = 0, val armazenamentoMb: Long = 
 /**
  * Comando remoto da lista (`comandos`): executado uma vez por [id] neste aparelho. [tipo]: reiniciarApp, limparDados,
  * atualizarApp, abrirSistema (com [sistema] e [url] opcional) ou voltarAoHub. [alvo] (opcional) restringe a um aparelho
- * (nome, id ou serial).
+ * (nome, id ou serial). `definirVariavel` usa [variavel], [valor] ("" apaga), [manter], [envio] e [envioSegundos].
  */
-class Comando(val id: String, val tipo: String, val sistema: String?, val url: String?, val alvo: String?)
+class Comando(
+    val id: String, val tipo: String, val sistema: String?, val url: String?, val alvo: String?,
+    val variavel: String = "", val valor: String = "", val manter: Boolean = false,
+    val envio: String = CapturaConfig.LOCAL, val envioSegundos: Int = 300,
+)
 
 /** Uma faixa de `sistemasAbertos`: a partir de [ramMinimaMb] de RAM, mantém [quantidade] sistemas abertos. */
 class FaixaRam(val ramMinimaMb: Long, val quantidade: Int)
@@ -221,6 +225,12 @@ class Config(
     val rotinas: List<Rotina> = emptyList(),
     /** Bloco `uso`: registro detalhado dos períodos de uso; null = a lista não pede. */
     val registroUso: UsoConfig? = null,
+    /** Bloco `variaveis`: valores fixos escritos na lista. */
+    val variaveis: Map<String, String> = emptyMap(),
+    /** Bloco `conversa`: chat pela rede local; null = desligado. */
+    val conversa: ConversaConfig? = null,
+    /** Chaves do JSON que o app não lê (veja [ChavesConhecidas]). */
+    val chavesDesconhecidas: List<String> = emptyList(),
 )
 
 /**
@@ -254,9 +264,12 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     var alertas by mutableStateOf<AlertasConfig?>(null); private set
     var notificacoes by mutableStateOf<NotificacoesConfig?>(null); private set
     var autenticacao by mutableStateOf<AutenticacaoConfig?>(null); private set
+    var conversa by mutableStateOf<ConversaConfig?>(null); private set
+    var chavesDesconhecidas by mutableStateOf<List<String>>(emptyList()); private set
     var seguranca by mutableStateOf<SegurancaConfig?>(null); private set
     var comandos: List<Comando> = emptyList(); private set
     var rotinas: List<Rotina> = emptyList(); private set
+    var variaveisFixas: Map<String, String> = emptyMap(); private set
     /** Bloco `uso` em vigor (null = não registra). */
     var registroUso by mutableStateOf<UsoConfig?>(null); private set
 
@@ -355,6 +368,12 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         }
         comandos = cfg.comandos
         rotinas = cfg.rotinas
+        variaveisFixas = cfg.variaveis
+        conversa = cfg.conversa
+        if (cfg.chavesDesconhecidas != chavesDesconhecidas && cfg.chavesDesconhecidas.isNotEmpty()) {
+            AppLog.historico("lista → chaves desconhecidas (ignoradas): ${cfg.chavesDesconhecidas.joinToString()}")
+        }
+        chavesDesconhecidas = cfg.chavesDesconhecidas
         registroUso = cfg.registroUso
         prefs.nomeLista = cfg.nomeDispositivo.orEmpty()
         mensagemLista = cfg.mensagemDesativado
@@ -394,7 +413,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
      * Busca a lista no servidor. `force` é uma ação do usuário (botão de atualizar, salvar configurações): ignora o
      * intervalo mínimo e os gatilhos (só segura um segundo toque em menos de 5 s). Sem `force`, `gatilho` diz o que
      * provocou a busca, `"abrir"` (o app foi aberto) ou `"hub"` (voltou ao launcher), e ela só acontece se a lista
-     * permitir esse gatilho (`atualizacao.lista.quando`) e se já passou o intervalo mínimo desde a última tentativa
+     * permitir esse gatilho (`atualizacao.sistemas.quando`) e se já passou o intervalo mínimo desde a última tentativa
      * (guardada no aparelho, então fechar e abrir o app não zera). Sem lista em cache, busca em qualquer gatilho.
      */
     fun refresh(force: Boolean = false, gatilho: String = "abrir", config: Boolean = false) {
@@ -669,16 +688,19 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         /** Aceita `{"fundoUrl":"...","apps":[...]}` ou diretamente `[...]` (sem fundo). */
         fun parseConfig(text: String): Config {
             val t = text.trim().removePrefix("﻿")
-            val root = if (t.startsWith("[")) null else JSONObject(t)
+            val root = if (t.startsWith("[")) null else EstruturaLista.normalizar(JSONObject(t))
             // "motorPadrao" (raiz): motor de todos os apps que não definem "motor" ("webview" ou "gecko").
+            // Padrões de teclado para os itens que não definem.
+            val tecladoPadrao = root?.str("tecladoPadrao")?.trim()?.lowercase()?.takeIf { it in Teclado.MODOS } ?: Teclado.LIVRE
+            val tecladoBotaoPadrao = root?.bool("tecladoBotaoPadrao", false) ?: false
             val motorPadrao = when (root?.str("motorPadrao")?.trim()?.lowercase()) { "gecko" -> "gecko"; "auto" -> "auto"; else -> "webview" }
             val webviewMin = (root?.optInt("webviewMinimo", Motor.MINIMO_PADRAO) ?: Motor.MINIMO_PADRAO).coerceAtLeast(1)
             // "atualizacaoAutoPadrao" (raiz): atualização automática de todos os apps que não definem "atualizacaoAuto".
             val autoPadrao = AtualizacaoAutoConfig.parse(root?.opt("atualizacaoAutoPadrao"))
-            val apps = parseApps(root?.getJSONArray("apps") ?: JSONArray(t), motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao)
+            val apps = parseApps(root?.getJSONArray("apps") ?: JSONArray(t), motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao)
             // Formato antigo: array "flutuantes" na raiz (itens só flutuantes). Ainda aceito.
-            val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao) }.orEmpty()
-            return finishConfig(root, (apps + legados).distinctBy { it.id })
+            val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao) }.orEmpty()
+            return finishConfig(root, (apps + legados).distinctBy { it.id }, ChavesConhecidas.desconhecidas(t))
         }
 
         /**
@@ -687,6 +709,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
          */
         private fun parseApps(
             arr: JSONArray, legado: Boolean = false, motorPadrao: String = "webview", webviewMinimo: Int = Motor.MINIMO_PADRAO,
+            tecladoPadrao: String = Teclado.LIVRE, tecladoBotaoPadrao: Boolean = false,
             autoPadrao: AtualizacaoAutoConfig = AtualizacaoAutoConfig(),
         ): List<AppItem> {
             val out = ArrayList<AppItem>()
@@ -714,13 +737,17 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     permitirHttp = o.bool("permitirHttp", false),
                     ordem = o.optInt("ordem", 0),
                     grupo = o.str("grupo")?.trim()?.takeIf { it.isNotEmpty() },
+                    pasta = o.str("pasta")?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
+                    requer = parseRequer(o.opt("requer")),
+                    teclado = o.str("teclado")?.trim()?.lowercase()?.takeIf { it in Teclado.MODOS } ?: tecladoPadrao,
+                    tecladoBotao = o.bool("tecladoBotao", tecladoBotaoPadrao),
                     orientacao = orient,
                     userAgent = o.str("userAgent")?.takeIf { it.isNotBlank() },
                     zoom = o.optInt("zoom", 100).coerceIn(50, 300),
                     permitirUpload = o.bool("permitirUpload", false),
                     permitirDownload = o.bool("permitirDownload", false),
                     permitirCamera = o.bool("permitirCamera", false),
-                    usuarios = parseUsuarios(o.opt("usuario")),
+                    capturas = parseCapturas(o.opt("capturas"), o.opt("usuario")),
                     // "barra": {"visivel": true, "voltar": true, "atualizar": true, "inicio": true}
                     barraVisivel = o.optJSONObject("barra")?.bool("visivel", true) ?: true,
                     barraVoltar = o.optJSONObject("barra")?.bool("voltar", true) ?: true,
@@ -759,6 +786,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     pinValidadeMin = o.optInt("pinValidadeMinutos", 0).coerceIn(0, 1440),
                     permitirLimparCache = o.bool("permitirLimparCache", false),
                     bloquearCaptura = o.bool("bloquearCaptura", false),
+                    sessao = o.str("sessao")?.trim()?.lowercase()?.take(40)?.takeIf { it.isNotEmpty() },
                     pagina = o.optInt("pagina", 0).coerceIn(0, 50),
                     pacote = pacote,
                     autenticar = o.bool("autenticar", false),
@@ -775,7 +803,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         /** Nome de pacote Android: partes separadas por ponto (ex.: com.android.chrome). */
         private val PACOTE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
 
-        private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub")
+        private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub", "definirVariavel")
 
         /** "comandos": [{"id": "c1", "tipo": "limparDados", "sistema": "...", "url": "...", "alvo": "COLETOR-07"}]. */
         private fun parseComandos(v: Any?): List<Comando> {
@@ -783,13 +811,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             return (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.str("id")?.trim().orEmpty()
-                val tipo = TIPOS_COMANDO.firstOrNull { it.equals(o.str("tipo")?.trim(), true) }
-                if (id.isEmpty() || tipo == null) return@mapNotNull null
-                Comando(
-                    id.take(80), tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
-                    o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
-                    o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
-                )
+                if (id.isEmpty()) return@mapNotNull null
+                parseComando(o, id.take(80))
             }.distinctBy { it.id }
         }
 
@@ -803,8 +826,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             return (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.str("id")?.trim().orEmpty().take(80)
-                val tipo = TIPOS_COMANDO.firstOrNull { it.equals(o.str("tipo")?.trim(), true) }
-                if (id.isEmpty() || tipo == null) return@mapNotNull null
+                val comando = parseComando(o, id)
+                if (id.isEmpty() || comando == null) return@mapNotNull null
                 fun lista(k: String): List<String> = when (val x = o.opt(k)) {
                     is JSONArray -> (0 until x.length()).map { x.opt(it).toString() }
                     is String -> listOf(x)
@@ -815,11 +838,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 val cada = o.optInt("cadaMinutos", 0).coerceIn(0, 10_080)
                 if (diario.isEmpty() && em.isEmpty() && cada == 0) return@mapNotNull null
                 Rotina(
-                    comando = Comando(
-                        id, tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
-                        o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
-                        o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
-                    ),
+                    comando = comando,
                     ativo = o.bool("ativo", true),
                     diario = diario,
                     dias = parseDias(o.opt("dias")),
@@ -905,37 +924,90 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         }
 
         /**
-         * "usuario" de um item: um objeto ou um array de objetos (várias detecções no mesmo sistema).
-         * O índice na lista resultante identifica cada detecção (vai no script como `__idx`).
+         * As capturas de um item: `capturas` (cada uma com `variavel`) e o antigo `usuario` (um objeto ou um array), que
+         * vale como captura da variável "usuario" e é ignorado quando `capturas` já tem essa variável.
+         * O índice na lista resultante identifica cada captura (vai no script como `__idx`).
          */
-        private fun parseUsuarios(v: Any?): List<UsuarioConfig> {
-            val blocos: List<JSONObject> = when (v) {
+        private fun parseCapturas(capturas: Any?, usuario: Any?): List<CapturaConfig> {
+            fun blocos(v: Any?): List<JSONObject> = when (v) {
                 is JSONArray -> (0 until v.length()).mapNotNull { v.optJSONObject(it) }
                 is JSONObject -> listOf(v)
                 else -> emptyList()
             }
-            val out = ArrayList<UsuarioConfig>()
-            for (u in blocos) {
+            val novas = blocos(capturas).mapNotNull { u -> Variaveis.nomeValido(u.str("variavel"))?.let { it to u } }
+            val antigas = if (novas.any { it.first == Variaveis.USUARIO }) emptyList()
+            else blocos(usuario).map { Variaveis.USUARIO to it }
+            val out = ArrayList<CapturaConfig>()
+            for ((i, par) in (novas + antigas).withIndex()) {
+                val (variavel, u) = par
                 val tipo = u.str("tipo")?.trim()?.lowercase().orEmpty()
-                if (tipo !in UsuarioConfig.TIPOS) continue
+                if (tipo !in CapturaConfig.TIPOS) continue
                 u.put("__idx", out.size)
-                // "envio": "evento" (vai na hora para "eventos") ou "telemetria" (só no ciclo da telemetria);
-                // se ausente, depende do tipo.
-                val envioEvento = when (u.str("envio")?.trim()?.lowercase()) {
-                    "evento", "eventos" -> true
-                    "telemetria" -> false
-                    else -> tipo in UsuarioConfig.EVENTO_PADRAO
+                val pedido = u.str("envio")?.trim()?.lowercase()
+                val envio = if (i >= novas.size) {
+                    // `usuario`: "evento" (vai na hora) ou "telemetria"; se ausente, depende do tipo.
+                    when (pedido) {
+                        "evento", "eventos" -> CapturaConfig.IMEDIATO
+                        "telemetria" -> CapturaConfig.TELEMETRIA
+                        else -> if (tipo in CapturaConfig.EVENTO_PADRAO) CapturaConfig.IMEDIATO else CapturaConfig.TELEMETRIA
+                    }
+                } else when (pedido) {
+                    CapturaConfig.IMEDIATO, CapturaConfig.PERIODICO -> pedido
+                    else -> CapturaConfig.LOCAL
                 }
-                out += UsuarioConfig(
+                out += CapturaConfig(
+                    variavel = variavel,
                     tipo = tipo,
                     json = u.toString(),
-                    limparNoTimeout = u.bool("limparNoTimeout", true),
+                    limparNoTimeout = u.bool("limparNoTimeout", tipo == "cracha"),
                     crachaObrigatorio = u.bool("crachaObrigatorio", true),
                     regex = u.str("regex")?.takeIf { it.isNotBlank() },
-                    envioEvento = envioEvento,
+                    envio = envio,
+                    envioSegundos = u.optInt("envioSegundos", 300).coerceIn(30, 86_400),
+                    manter = u.bool("manter", false),
                 )
             }
             return out
+        }
+
+        /** "requer": ["filial", {"variavel": "usuario", "mensagem": "..."}]. */
+        private fun parseRequer(v: Any?): List<Requisito> {
+            val arr = v as? JSONArray ?: return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i)
+                val nome = Variaveis.nomeValido(o?.str("variavel") ?: arr.opt(i) as? String) ?: return@mapNotNull null
+                Requisito(nome, o?.str("mensagem")?.trim()?.takeIf { it.isNotEmpty() }?.take(300))
+            }
+        }
+
+        /** Bloco `variaveis` da raiz: valores fixos. */
+        private fun parseFixas(o: JSONObject?): Map<String, String> {
+            if (o == null) return emptyMap()
+            val out = LinkedHashMap<String, String>()
+            for (k in o.keys()) {
+                val nome = Variaveis.nomeValido(k) ?: continue
+                if (o.isNull(k) || o.opt(k) is JSONObject || o.opt(k) is JSONArray) continue
+                val valor = o.get(k).toString().take(Variaveis.MAXIMO_VALOR)
+                if (valor.isNotEmpty() && out.size < Variaveis.MAXIMO) out[nome] = valor
+            }
+            return out
+        }
+
+        /** Um comando de `comandos` ou de `rotinas`; null se o `tipo` é desconhecido ou o `definirVariavel` veio sem `valor`. */
+        private fun parseComando(o: JSONObject, id: String): Comando? {
+            val tipo = TIPOS_COMANDO.firstOrNull { it.equals(o.str("tipo")?.trim(), true) } ?: return null
+            if (tipo == "definirVariavel" && !o.has("valor")) return null
+            val envio = o.str("envio")?.trim()?.lowercase()
+            return Comando(
+                id, tipo, o.str("sistema")?.trim()?.takeIf { it.isNotEmpty() },
+                o.str("url")?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
+                o.str("alvo")?.trim()?.takeIf { it.isNotEmpty() },
+                variavel = o.str("variavel")?.trim().orEmpty(),
+                valor = if (o.isNull("valor")) "" else o.get("valor").toString(),
+                manter = o.bool("manter", false),
+                envio = envio?.takeIf { it == CapturaConfig.IMEDIATO || it == CapturaConfig.PERIODICO } ?: CapturaConfig.LOCAL,
+                envioSegundos = o.optInt("envioSegundos", 300).coerceIn(30, 86_400),
+            )
         }
 
         /** "inferior-direita" (texto) ou {"canto": "..."} ou {"x": 0.9, "y": 0.8} (fração da área livre). */
@@ -993,8 +1065,10 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             )
         }
 
-        private fun finishConfig(root: JSONObject?, items: List<AppItem>): Config {
-            val fundo = root?.str("fundoUrl")?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        private fun finishConfig(root: JSONObject?, items: List<AppItem>, chavesDesconhecidas: List<String> = emptyList()): Config {
+            // "fundoUrl" e "rodape" ficam em "aparencia"; na raiz é o lugar antigo, que continua valendo.
+            val visual = root?.optJSONObject("aparencia")
+            val fundo = (visual?.str("fundoUrl") ?: root?.str("fundoUrl"))?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             // "senhaSha256" (hex, recomendado) ou "senha" (texto); o app só guarda o hash.
             val hex = root?.str("senhaSha256")?.trim()?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) }
             val hash = hex ?: root?.str("senha")?.takeIf { it.isNotEmpty() }?.let(::sha256Hex)
@@ -1005,7 +1079,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 else -> null
             }
             // "rodape": texto com {nome} {ip} {modelo} {android} {app} {atualizacao}; ausente ou "" = não mostra nada.
-            val rodape = if (root != null && root.has("rodape") && !root.isNull("rodape")) root.optString("rodape") else null
+            val rodape = listOfNotNull(visual, root).firstOrNull { !it.isNull("rodape") }?.optString("rodape")
             // "telemetria": {"url": "https://...", "frequenciaSegundos": 60, "token": "...", "localizacao": true}
             val telemetria = root?.optJSONObject("telemetria")?.let { t ->
                 val url = t.str("url")?.trim().orEmpty()
@@ -1045,7 +1119,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 calcLegado != null -> CalculadoraConfig(inicial = calcLegado)
                 else -> null
             }
-            // "aparencia": nome, logoUrl, logoAltura, ocultarAtualizar, ocultarConfiguracoes, ocultarUltimaAtualizacao, ocultarAvisoLista, toquesSecreto, colunas.
+            // "aparencia": nome, fundoUrl e rodape (lidos acima), logoUrl, logoAltura, ocultarAtualizar, ocultarConfiguracoes, ocultarUltimaAtualizacao, ocultarAvisoLista, toquesSecreto, colunas.
             val aparencia = root?.optJSONObject("aparencia")?.let { a ->
                 Aparencia(
                     nome = a.str("nome")?.trim()?.takeIf { it.isNotEmpty() },
@@ -1055,7 +1129,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     ocultarAtualizar = a.bool("ocultarAtualizar", false),
                     ocultarConfiguracoes = a.bool("ocultarConfiguracoes", false),
                     ocultarUltimaAtualizacao = a.bool("ocultarUltimaAtualizacao", false),
-                    ocultarAvisoLista = a.bool("ocultarAvisoLista", false),
+                    // "ocultarAvisoLista" é o nome antigo, que continua valendo.
+                    ocultarAvisoLista = a.bool("ocultarAvisoSemConexao", a.bool("ocultarAvisoLista", false)),
                     toquesSecreto = a.optInt("toquesSecreto", 7).coerceIn(3, 20),
                     colunas = a.optInt("colunas", 0).let { if (it <= 0) 0 else it.coerceIn(1, 8) },
                     indicadorPaginas = a.bool("indicadorPaginas", true),
@@ -1069,10 +1144,10 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                     DicasConfig(url, d.str("token")?.trim()?.takeIf { it.isNotEmpty() })
                 } else null
             }
-            // "atualizacao": {"lista": {...}, "dicas": {...}}: intervalo mínimo e gatilhos das buscas automáticas.
+            // "atualizacao": {"sistemas": {...}, "dicas": {...}} ("lista" é o nome antigo de "sistemas", que continua valendo): intervalo mínimo e gatilhos das buscas automáticas.
             val atualizacao = root?.optJSONObject("atualizacao")?.let { a ->
                 Atualizacao(
-                    lista = parseRegra(a.optJSONObject("lista")),
+                    lista = parseRegra(a.optJSONObject("sistemas") ?: a.optJSONObject("lista")),
                     dicas = parseRegra(a.optJSONObject("dicas")),
                     app = parseRegra(a.optJSONObject("app"), REGRA_APP_PADRAO),
                 )
@@ -1105,18 +1180,23 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
             // "novaConfigUrl" / "novoToken": trocam a URL e o token que o aparelho usa para buscar esta lista.
             val novaUrl = root?.str("novaConfigUrl")?.trim()?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             val novoToken = if (root != null && root.has("novoToken") && !root.isNull("novoToken")) root.optString("novoToken").trim() else null
-            // "desativado": true some com a logo e os sistemas; "mensagemDesativado": texto mostrado no lugar deles.
-            // "remover": true reseta o app (apaga URL, token e dados). "desativarSemListaHoras": prazo sem lista até se desativar.
-            val desativado = root?.bool("desativado", false) ?: false
-            val mensagemDesativado = root?.str("mensagemDesativado")?.trim()?.takeIf { it.isNotEmpty() }
-            val remover = root?.bool("remover", false) ?: false
-            val semLista = if (root != null && root.has("desativarSemListaHoras") && !root.isNull("desativarSemListaHoras"))
-                root.optInt("desativarSemListaHoras", 0).coerceIn(0, 24 * 365) else null
-            val alertas = root?.optJSONObject("alertas")?.let { a ->
+            // "desativacao": ativo some com a logo e os sistemas (mensagem no lugar deles); semConexaoHoras: prazo sem lista até
+            // se desativar. "remocao": ativo reseta o app (apaga URL, token e dados), serial limita a um aparelho.
+            // Os nomes antigos, soltos na raiz, continuam valendo para a chave que o bloco não trouxer.
+            fun onde(bloco: String, chave: String, antiga: String): Pair<JSONObject, String>? {
+                root?.optJSONObject(bloco)?.let { if (!it.isNull(chave)) return it to chave }
+                return root?.takeIf { !it.isNull(antiga) }?.let { it to antiga }
+            }
+            val desativado = onde("desativacao", "ativo", "desativado")?.let { (o, k) -> o.optBoolean(k) } ?: false
+            val mensagemDesativado = onde("desativacao", "mensagem", "mensagemDesativado")?.let { (o, k) -> o.optString(k).trim() }?.takeIf { it.isNotEmpty() }
+            val remover = onde("remocao", "ativo", "remover")?.let { (o, k) -> o.optBoolean(k) } ?: false
+            val semLista = onde("desativacao", "semConexaoHoras", "desativarSemListaHoras")?.let { (o, k) -> o.optInt(k, 0).coerceIn(0, 24 * 365) }
+            // "alertas" é o nome antigo, que continua valendo.
+            val alertas = (root?.optJSONObject("alertas_servidor") ?: root?.optJSONObject("alertas"))?.let { a ->
                 AlertasConfig(a.optInt("bateriaPercentual", 0).coerceIn(0, 100), a.optLong("armazenamentoMb", 0).coerceAtLeast(0))
             }?.takeIf { it.bateriaPercentual > 0 || it.armazenamentoMb > 0 }
             val comandos = parseComandos(root?.opt("comandos"))
-            val removerSerial = root?.str("removerSerial")?.trim()?.takeIf { it.isNotEmpty() }
+            val removerSerial = onde("remocao", "serial", "removerSerial")?.let { (o, k) -> o.optString(k).trim() }?.takeIf { it.isNotEmpty() }
             val nomeDispositivo = root?.str("nomeDispositivo")?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
             val notificacoes = root?.optJSONObject("notificacoes")?.let { n ->
                 NotificacoesConfig(
@@ -1131,7 +1211,10 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
                 root?.optInt("versao", -1)?.takeIf { it >= 0 }, abrirAoEntrar, desativado, mensagemDesativado, remover, semLista, nomeDispositivo, alertas, comandos, removerSerial, notificacoes,
                 SegurancaConfig.parse(root?.optJSONObject("seguranca")), AutenticacaoConfig.parse(root?.optJSONObject("autenticacao")),
                 parseRotinas(root?.opt("rotinas")),
-                UsoConfig.parse(root?.optJSONObject("uso")))
+                UsoConfig.parse(root?.optJSONObject("uso")),
+                parseFixas(root?.optJSONObject("variaveis")),
+                ConversaConfig.parse(root?.optJSONObject("conversa")),
+                chavesDesconhecidas)
         }
 
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k)

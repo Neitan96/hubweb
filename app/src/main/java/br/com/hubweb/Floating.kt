@@ -193,6 +193,8 @@ fun PopupBrowser(
     onScan: (() -> Unit)? = null,
     /** Não nulo quando o item identifica o usuário por crachá: abre a troca de usuário. */
     onUser: (() -> Unit)? = null,
+    /** Faixa por cima da janela (mensagem do chat): a janela cobre a tela do app, onde a faixa normalmente fica. */
+    faixa: @Composable () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val reload = {
@@ -215,6 +217,8 @@ fun PopupBrowser(
                 ) {
                     Text(entry.item.nome, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    BotaoTeclado(entry.item)
+                    BotaoConversa()
                     onUser?.let { user ->
                         IconButton(onClick = user) { Icon(Icons.Default.Person, "Trocar usuário") }
                     }
@@ -245,6 +249,7 @@ fun PopupBrowser(
                         },
                     )
                     TipOverlay(tips, entry)
+                    faixa()
                     entry.error?.let { msg ->
                         Column(
                             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(24.dp),

@@ -206,6 +206,11 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("crashJson", v).commit().let { }
 
     /** Usuários identificados por sistema (JSON); vale até o aparelho reiniciar, como os cookies. */
+    /** O modo de teclado que o usuário escolheu em cada sistema (botão da barra). */
+    var tecladoJson: String
+        get() = sp.getString("tecladoJson", "") ?: ""
+        set(v) = sp.edit().putString("tecladoJson", v).apply()
+
     var usersJson: String
         get() = sp.getString("usersJson", "") ?: ""
         set(v) = sp.edit().putString("usersJson", v).apply()

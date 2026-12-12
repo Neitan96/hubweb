@@ -17,7 +17,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Busca da lista com o app fechado. Três gatilhos: periódico (`atualizacao.lista.segundoPlanoHoras`, padrão 6 h; o
+ * Busca da lista com o app fechado. Três gatilhos: periódico (`atualizacao.sistemas.segundoPlanoHoras`, padrão 6 h; o
  * Android escolhe o momento, no mínimo a cada 15 min), ao ligar o aparelho e depois de o app ser atualizado. Só roda com
  * rede. Vale só depois de o app ter sido aberto uma vez (antes disso o Android não entrega nada a um app "parado").
  */

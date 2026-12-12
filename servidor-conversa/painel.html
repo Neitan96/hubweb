@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel dos coletores</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f3f4f6; color: #111; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  header { background: #1f4e79; color: #fff; padding: 10px 16px; display: flex; gap: 12px; align-items: baseline; }
+  h1 { margin: 0; font-size: 18px; }
+  #estado { font-size: 12px; opacity: .85; }
+  input, button { font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid #c5c9d0; }
+  button { background: #1f4e79; color: #fff; border: 0; cursor: pointer; }
+  #entrada { display: flex; flex-direction: column; gap: 8px; max-width: 360px; width: 100%; margin: 24px auto; padding: 12px; }
+  #erro { color: #b00020; min-height: 1em; margin: 0; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #lista { width: 260px; overflow-y: auto; border-right: 1px solid #d5d9e0; background: #fff; }
+  .c { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; color: #111; border-radius: 0; border-bottom: 1px solid #eee; }
+  .c.atual { background: #dbeafe; }
+  .c.chamado { background: #fde68a; font-weight: 600; }
+  .bola { width: 10px; height: 10px; border-radius: 50%; background: #b8bec8; flex: none; }
+  .bola.on { background: #2e7d32; }
+  .c span.n { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .c b { background: #b00020; color: #fff; border-radius: 9px; font-size: 12px; padding: 0 6px; }
+  #conversa { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #topo { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; gap: 8px; }
+  #apagar { background: none; color: #b00020; }
+  #mensagens { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .m { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: #fff; align-self: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .m.minha { background: #dbeafe; align-self: flex-end; }
+  .m.chamado { background: #fde68a; border: 2px solid #b45309; font-weight: 600; }
+  .m small { display: block; font-size: 11px; opacity: .65; font-weight: 400; }
+  #envio { display: flex; gap: 8px; padding: 12px; }
+  #texto { flex: 1; min-width: 0; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) { #lista { width: 130px; } }
+</style>
+</head>
+<body>
+<header><h1>Painel dos coletores</h1><div id="estado">Entre para conversar.</div></header>
+<form id="entrada">
+  <input id="nome" placeholder="Seu nome" maxlength="60" required autocomplete="name">
+  <input id="senha" type="password" placeholder="Senha do painel" required autocomplete="current-password">
+  <button>Entrar</button>
+  <p id="erro"></p>
+</form>
+<main id="painel" hidden>
+  <nav id="lista"></nav>
+  <section id="conversa">
+    <div id="topo"><strong id="quem">Escolha um coletor</strong><button id="apagar" type="button" hidden>Apagar conversa</button></div>
+    <div id="mensagens"></div>
+    <form id="envio" hidden>
+      <input id="texto" placeholder="Mensagem" maxlength="500" autocomplete="off">
+      <button>Enviar</button>
+    </form>
+  </section>
+</main>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var ws = null, dados = null, coletores = [], historico = {}, atual = null, espera = 1000;
+  var audio = null, pisca = null, titulo = document.title;
+
+  function el(tag, classe, texto) {
+    var e = document.createElement(tag);
+    if (classe) e.className = classe;
+    if (texto !== undefined) e.textContent = texto;
+    return e;
+  }
+
+  // ---------------- avisos
+
+  function prepararAvisos() {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!audio && C) audio = new C();
+    if (audio && audio.state === "suspended") audio.resume();
+    if (window.Notification && Notification.permission === "default") Notification.requestPermission();
+  }
+
+  function tocar(chamado) {
+    if (!audio) return;
+    if (audio.state === "suspended") audio.resume();
+    for (var i = 0; i < (chamado ? 4 : 1); i++) {
+      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35;
+      o.frequency.value = chamado ? 1100 : 880;
+      g.gain.setValueAtTime(0.3, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      o.connect(g);
+      g.connect(audio.destination);
+      o.start(t);
+      o.stop(t + 0.25);
+    }
+  }
+
+  // O temporizador de um Worker não é freado quando a aba fica em segundo plano.
+  function repetir(funcao, ms) {
+    try {
+      var url = URL.createObjectURL(new Blob(["setInterval(function(){postMessage(0)}," + ms + ")"], { type: "text/javascript" }));
+      var w = new Worker(url);
+      w.onmessage = funcao;
+      return function () { w.terminate(); URL.revokeObjectURL(url); };
+    } catch (e) {
+      var id = setInterval(funcao, ms);
+      return function () { clearInterval(id); };
+    }
+  }
+
+  function lido() {
+    if (pisca) { pisca(); pisca = null; }
+    document.title = titulo;
+    if (atual && ws && ws.readyState === 1 && !document.hidden) enviar({ tipo: "lido", coletor: atual });
+  }
+
+  function avisar(id, m) {
+    var c = coletores.filter(function (x) { return x.id === id; })[0];
+    var nome = c ? c.nome : m.de;
+    tocar(m.chamado);
+    if (!document.hidden && document.hasFocus()) return;
+    if (window.Notification && Notification.permission === "granted") {
+      new Notification(m.chamado ? nome + " está chamando" : nome, { body: m.texto, tag: id });
+    }
+    if (!pisca) {
+      var aceso = false;
+      pisca = repetir(function () { aceso = !aceso; document.title = aceso ? "🔔 " + nome : titulo; }, 1000);
+    }
+  }
+
+  // ---------------- tela
+
+  function desenharLista() {
+    var lista = $("lista");
+    lista.textContent = "";
+    coletores.slice().sort(function (a, b) {
+      return (b.chamado - a.chamado) || (b.online - a.online) || (b.ultima - a.ultima) || a.nome.localeCompare(b.nome);
+    }).forEach(function (c) {
+      var b = el("button", "c" + (c.id === atual ? " atual" : "") + (c.chamado ? " chamado" : ""));
+      b.type = "button";
+      b.appendChild(el("span", "bola" + (c.online ? " on" : "")));
+      b.appendChild(el("span", "n", c.nome));
+      if (c.naoLidas) b.appendChild(el("b", "", String(c.naoLidas)));
+      b.onclick = function () { abrir(c.id); };
+      lista.appendChild(b);
+    });
+    if (!coletores.length) lista.appendChild(el("p", "c", "Nenhum coletor ainda."));
+  }
+
+  function desenharConversa() {
+    var c = coletores.filter(function (x) { return x.id === atual; })[0];
+    if (!c) atual = null;
+    $("quem").textContent = c ? c.nome + (c.online ? "" : " (desconectado)") : "Escolha um coletor";
+    $("envio").hidden = !c;
+    $("apagar").hidden = !c;
+    var caixa = $("mensagens");
+    caixa.textContent = "";
+    (c ? historico[c.id] || [] : []).forEach(function (m) {
+      var d = el("div", "m" + (m.coletor ? "" : " minha") + (m.chamado ? " chamado" : ""));
+      var hora = new Date(m.hora).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      d.appendChild(el("small", "", m.de + " · " + hora + (m.coletor ? "" : m.entregue ? " · entregue" : " · aguardando o coletor")));
+      d.appendChild(el("span", "", m.texto));
+      caixa.appendChild(d);
+    });
+    caixa.scrollTop = caixa.scrollHeight;
+  }
+
+  function abrir(id) {
+    atual = id;
+    desenharLista();
+    desenharConversa();
+    lido();
+    $("texto").focus();
+  }
+
+  // ---------------- conexão
+
+  function enviar(o) { ws.send(JSON.stringify(o)); }
+
+  function conectar() {
+    var base = location.pathname.replace(/\/?$/, "/");
+    var url = new URL(base + "ws", location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(url);
+    ws.onopen = function () { enviar({ tipo: "entrar", papel: "painel", nome: dados.nome, senha: dados.senha }); };
+    ws.onmessage = function (ev) { receber(JSON.parse(ev.data)); };
+    ws.onclose = function () {
+      if (!dados) return;
+      $("estado").textContent = "Sem contato com o servidor. Tentando de novo…";
+      setTimeout(conectar, espera);
+      espera = Math.min(espera * 2, 30000);
+    };
+  }
+
+  function receber(o) {
+    if (o.tipo === "erro") {
+      dados = null;
+      $("erro").textContent = o.erro;
+      $("estado").textContent = "Entre para conversar.";
+      $("entrada").hidden = false;
+      $("painel").hidden = true;
+    } else if (o.tipo === "ok") {
+      espera = 1000;
+      $("estado").textContent = "Conectado como " + dados.nome;
+      $("entrada").hidden = true;
+      $("painel").hidden = false;
+    } else if (o.tipo === "estado") {
+      coletores = o.coletores;
+      desenharLista();
+      desenharConversa();
+    } else if (o.tipo === "historico") {
+      historico = o.coletores;
+      desenharConversa();
+    } else if (o.tipo === "msg") {
+      (historico[o.coletor] = historico[o.coletor] || []).push(o.mensagem);
+      if (o.coletor === atual) desenharConversa();
+      if (o.mensagem.coletor) {
+        avisar(o.coletor, o.mensagem);
+        if (o.coletor === atual && !document.hidden && document.hasFocus()) lido();
+      }
+    } else if (o.tipo === "entregue") {
+      (historico[o.coletor] || []).forEach(function (m) { if (m.id === o.id) m.entregue = true; });
+      if (o.coletor === atual) desenharConversa();
+    } else if (o.tipo === "apagado") {
+      delete historico[o.coletor];
+      desenharConversa();
+    }
+  }
+
+  $("entrada").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    $("erro").textContent = "";
+    prepararAvisos();
+    dados = { nome: $("nome").value.trim(), senha: $("senha").value };
+    $("senha").value = "";
+    conectar();
+  });
+
+  $("envio").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var t = $("texto").value.trim();
+    if (!t || !atual || ws.readyState !== 1) return;
+    enviar({ tipo: "msg", coletor: atual, texto: t });
+    $("texto").value = "";
+  });
+
+  $("apagar").addEventListener("click", function () {
+    if (atual && confirm("Apagar a conversa deste coletor no servidor?")) enviar({ tipo: "apagar", coletor: atual });
+  });
+
+  window.addEventListener("focus", lido);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) lido(); });
+})();
+</script>
+</body>
+</html>

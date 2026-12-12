@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,19 +48,37 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+/** Arquivos da aba "Documentação", na ordem do índice do README. */
+private val TOPICOS = listOf(
+    "Início" to "README.md",
+    "A lista" to "docs/1. lista.md",
+    "Sistemas" to "docs/2. sistemas.md",
+    "Aparência" to "docs/3. aparencia.md",
+    "Usuário" to "docs/4. usuario.md",
+    "Segurança" to "docs/5. seguranca.md",
+    "Atualização" to "docs/6. atualizacao.md",
+    "Comandos" to "docs/7. comandos.md",
+    "Telemetria" to "docs/8. telemetria.md",
+    "Chaves" to "docs/9. chaves.md",
+)
+
 /**
- * Documentação e exemplo de JSON dentro do app (Configurações). Os textos vêm dos assets `README.md` e
- * `exemplo-apps.json`, copiados do projeto no build, então a documentação do app é sempre a mesma do repositório.
+ * Documentação e exemplos de JSON dentro do app (Configurações). Os textos vêm dos assets (`README.md`, `docs/` e os
+ * exemplos), copiados do projeto no build, então a documentação do app é sempre a mesma do repositório.
  */
 @Composable
 fun DocsDialog(initialTab: Int, onClose: () -> Unit) {
     val ctx = LocalContext.current
     var tab by remember { mutableStateOf(initialTab) }
     var copied by remember { mutableStateOf(false) }
-    val readme = remember { readAsset(ctx, "README.md") }
+    var topico by remember { mutableStateOf(0) }
+    val texto = remember(topico) { readAsset(ctx, TOPICOS[topico].second) }
     val example = remember { readAsset(ctx, "exemplo-apps.json") }
+    val exemploMinimo = remember { readAsset(ctx, "exemplo-minimo.json") }
     val exemploDicas = remember { readAsset(ctx, "exemplo-dicas.json") }
-    val blocks = remember(readme) { parseMarkdown(readme) }
+    val comentado = remember { readAsset(ctx, "exemplo-apps-comentado.json") }
+    val dicasComentado = remember { readAsset(ctx, "exemplo-dicas-comentado.json") }
+    val blocks = remember(texto) { parseMarkdown(texto) }
     val clipboard = LocalClipboardManager.current
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
@@ -77,7 +96,7 @@ fun DocsDialog(initialTab: Int, onClose: () -> Unit) {
                         Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf("Documentação", "Exemplo de JSON", "Exemplo de dicas").forEachIndexed { i, nome ->
+                        listOf("Documentação", "Exemplo de JSON", "Exemplo mínimo", "Exemplo de dicas", "JSON comentado", "Dicas comentado").forEachIndexed { i, nome ->
                             if (tab == i) Button(onClick = { tab = i }) { Text(nome) }
                             else OutlinedButton(onClick = { tab = i }) { Text(nome) }
                         }
@@ -86,11 +105,23 @@ fun DocsDialog(initialTab: Int, onClose: () -> Unit) {
                 }
                 HorizontalDivider()
                 if (tab == 0) {
-                    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-                        items(blocks) { MdView(it) }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TOPICOS.forEachIndexed { i, (nome, _) ->
+                            if (topico == i) Button(onClick = {}) { Text(nome) }
+                            else TextButton(onClick = { topico = i }) { Text(nome) }
+                        }
+                    }
+                    // Cada tópico começa do alto.
+                    key(topico) {
+                        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+                            items(blocks) { MdView(it) }
+                        }
                     }
                 } else {
-                    val jsonAtual = if (tab == 1) example else exemploDicas
+                    val jsonAtual = when (tab) { 1 -> example; 2 -> exemploMinimo; 3 -> exemploDicas; 4 -> comentado; else -> dicasComentado }
                     Column(Modifier.fillMaxSize().padding(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedButton(onClick = { clipboard.setText(AnnotatedString(jsonAtual)); copied = true }) {
@@ -127,7 +158,7 @@ private class MdBullet(val text: String, val indent: Int) : Md
 private class MdCode(val text: String) : Md
 private class MdRow(val text: String) : Md
 
-/** Só o que o README usa: títulos, parágrafos, listas, blocos de código e tabelas (cada linha vira um item). */
+/** Só o que a documentação usa: títulos, parágrafos, listas, blocos de código e tabelas (cada linha vira um item). */
 private fun parseMarkdown(src: String): List<Md> {
     val out = ArrayList<Md>()
     val code = StringBuilder()
@@ -156,7 +187,8 @@ private fun parseMarkdown(src: String): List<Md> {
                 out += MdHeading(n, line.drop(n).trim())
             }
             line.startsWith("|") -> {
-                val cells = line.trim().trim('|').split("|").map { it.trim() }
+                // `\|` é uma barra dentro da célula, não separador de coluna.
+                val cells = line.trim().trim('|').split(Regex("""(?<!\\)\|""")).map { it.trim().replace("\\|", "|") }
                 if (!cells.all { it.isEmpty() || sep.matches(it) }) out += MdRow(cells.filter { it.isNotEmpty() }.joinToString("  —  "))
             }
             t.startsWith("- ") -> out += MdBullet(t.drop(2), (line.length - t.length) / 2)
@@ -167,8 +199,9 @@ private fun parseMarkdown(src: String): List<Md> {
     return out
 }
 
-/** `**negrito**` e `código` dentro de uma linha. */
-private fun inline(text: String): AnnotatedString = buildAnnotatedString {
+/** `**negrito**` e `código` dentro de uma linha; de um link fica só o texto. */
+private fun inline(linha: String): AnnotatedString = buildAnnotatedString {
+    val text = linha.replace(LINK, "$1")
     var i = 0
     while (i < text.length) {
         if (text.startsWith("**", i)) {
@@ -193,6 +226,8 @@ private fun inline(text: String): AnnotatedString = buildAnnotatedString {
         i++
     }
 }
+
+private val LINK = Regex("""\[([^\]\[]+)]\(([^)\s]+)\)""")
 
 @Composable
 private fun MdView(b: Md) {

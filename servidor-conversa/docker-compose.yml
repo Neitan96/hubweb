@@ -1,0 +1,15 @@
+services:
+  chat:
+    build: .
+    restart: unless-stopped
+    environment:
+      TOKEN_COLETOR: ${TOKEN_COLETOR:?defina no .env}
+      SENHA_PAINEL: ${SENHA_PAINEL:?defina no .env}
+    # Só para o proxy desta máquina. Se o proxy é um contêiner, tire "ports" e coloque os dois na mesma rede.
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - dados:/dados
+
+volumes:
+  dados:

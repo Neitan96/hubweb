@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
  */
 object MotorGecko {
     const val disponivel = false
-    var tracker: UserTracker? = null
+    var tracker: Variaveis? = null
     var activity: MainActivity? = null
 
     @Composable

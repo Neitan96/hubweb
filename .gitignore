@@ -24,3 +24,6 @@ app/src/main/assets/
 captures/
 .DS_Store
 Thumbs.db
+
+# Segredos do servidor de chat
+servidor-conversa/.env

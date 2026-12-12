@@ -55,8 +55,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var pool: WebPool
     private lateinit var telemetry: Telemetry
     private lateinit var uso: RegistroUso
-    private lateinit var tracker: UserTracker
+    private lateinit var tracker: Variaveis
     private lateinit var notif: Notificacoes
+    private lateinit var conversa: Conversa
+    /** Entre onStart e onStop: o chat só atende com o HubWeb na tela. */
+    private var emPrimeiroPlano by mutableStateOf(false)
     private lateinit var guarda: Guarda
     private lateinit var tips: TipsRepo
     private lateinit var auth: Autenticacao
@@ -208,7 +211,9 @@ class MainActivity : ComponentActivity() {
         val filtroMdm = android.content.IntentFilter(android.content.Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED)
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiverMdm, filtroMdm, android.content.Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(receiverMdm, filtroMdm)
-        tracker = UserTracker(prefs)
+        Teclado.iniciar(prefs)
+        tracker = Variaveis(prefs)
+        tracker.fixas = { repo.variaveisFixas }
         MotorGecko.tracker = tracker
         UrlVars.ligar(tracker, repo, prefs) // variáveis da urlInicial: {usuario}, {versaoLista}...
         pool = WebPool(this, prefs, tracker)
@@ -219,14 +224,20 @@ class MainActivity : ComponentActivity() {
         }
         telemetry.tracker = tracker
         notif = Notificacoes(this, prefs, repo, telemetry, ::abrirSistemaDaNotificacao)
+        conversa = Conversa(
+            pagina = { resources.openRawResource(R.raw.conversa).use { it.readBytes() } },
+            naTela = { acao -> handler.post(acao) },
+            depois = { ms, acao -> handler.postDelayed(acao, ms) },
+            chamarAtencao = ::chamarAtencao,
+        )
         guarda = Guarda(this, prefs, repo)
-        auth = Autenticacao(this, prefs, repo, telemetry)
+        auth = Autenticacao(this, prefs, repo, telemetry, tracker)
         uso = RegistroUso(
             applicationContext,
             config = { repo.registroUso },
             itemConfig = { nome -> repo.items.firstOrNull { it.nome == nome }?.uso ?: UsoItem() },
             quem = { j ->
-                tracker.states.values.filter { it.sistema == j.sistema }.maxByOrNull { it.desde }?.login to auth.json()
+                j.sistema?.let { tracker.login(it) } to auth.json()
             },
             enviar = telemetry::enviarUso,
         )
@@ -408,7 +419,7 @@ class MainActivity : ComponentActivity() {
                         // Com `autenticacao.app`, a tela de entrada fica no lugar do hub até o colaborador se identificar.
                         Screen.LAUNCHER -> if (auth.exigeApp()) EntradaScreen(
                             repo = repo, auth = auth,
-                            onScan = { startScan { code -> entrarComCodigo(code) } },
+                            onScan = { startScan { code -> codigoLido(code) } },
                             onEntrar = ::entrarComCodigo,
                             verify = prefs::verifyPassword,
                             hasPassword = { prefs.hasPassword },
@@ -469,18 +480,7 @@ class MainActivity : ComponentActivity() {
                             updater = updater,
                             notif = notif,
                             guarda = guarda,
-                            onSaved = {
-                                applyKiosk()
-                                notif.reiniciar()
-                                repo.refresh(force = true, config = true)
-                                screen = Screen.LAUNCHER
-                            },
-                            onRefresh = {
-                                repo.refresh(force = true, config = true)
-                                tips.refresh(force = true, config = true)
-                            },
-                            onClose = { screen = Screen.LAUNCHER },
-                            onExitApp = ::exitApp,
+                            acoes = acoesConfiguracoes,
                         )
                     }
                     // Botão flutuante da calculadora (escolha do usuário, sem senha); fica sobre o launcher e os sistemas.
@@ -521,7 +521,7 @@ class MainActivity : ComponentActivity() {
                     entradaPendente?.let { (item, _, _) ->
                         EntradaDialog(
                             sistema = item.nome, auth = auth,
-                            onScan = { startScan { code -> entrarComCodigo(code) } },
+                            onScan = { startScan { code -> codigoLido(code) } },
                             onEntrar = ::entrarComCodigo,
                             onCancel = { entradaPendente = null; auth.limparErro() },
                         )
@@ -539,6 +539,16 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { pinPendente = null },
                         )
                     }
+                    avisoRequer?.let { (nome, texto) ->
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { avisoRequer = null },
+                            title = { androidx.compose.material3.Text(nome) },
+                            text = { androidx.compose.material3.Text(texto) },
+                            confirmButton = {
+                                androidx.compose.material3.TextButton(onClick = { avisoRequer = null }) { androidx.compose.material3.Text("OK") }
+                            },
+                        )
+                    }
                     popupEntry?.let { pe ->
                         PopupBrowser(
                             pe,
@@ -546,6 +556,7 @@ class MainActivity : ComponentActivity() {
                             onClose = ::closePopup,
                             onScan = if (pe.item.leitorCamera) ({ scanFor(pe) }) else null,
                             onUser = if (crachaIndex(pe.item) >= 0) ({ askCracha(pe.item) }) else null,
+                            faixa = { ConversaFaixa(conversa, assinaturaConversa()) },
                         )
                     }
                     if (showFabDialog) {
@@ -566,7 +577,7 @@ class MainActivity : ComponentActivity() {
                     crachaItem?.let { item ->
                         CrachaDialog(
                             sistema = item.nome,
-                            required = item.usuarios.getOrNull(crachaIdx)?.crachaObrigatorio == true &&
+                            required = item.capturas.getOrNull(crachaIdx)?.crachaObrigatorio == true &&
                                 tracker.get(item, crachaIdx) == null,
                             error = crachaError,
                             onSubmit = { submitCracha(item, it) },
@@ -575,6 +586,8 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+                // Mensagem nova do chat: faixa no topo, sem roubar o foco do sistema.
+                ConversaFaixa(conversa, assinaturaConversa(), Modifier.align(Alignment.TopCenter))
                 // Alerta (faixa no próprio app): por cima do app, ou reduzindo a tela dele (modo "reduzir").
                 alertaAgora?.let { a ->
                     key(a.id) {
@@ -585,6 +598,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 }
+                // Chat pela rede local (bloco `conversa`): liga e desliga junto com a lista e com o app na tela.
+                LaunchedEffect(repo.conversa, repo.bloqueado, repo.removido, emPrimeiroPlano) { aplicarConversa() }
+                ConversaTela(conversa, assinaturaConversa())
                 // Pop-up de notificação: janela por cima de qualquer tela.
                 notif.popup?.let { p ->
                     key(p.id) {
@@ -592,6 +608,31 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    /** Nome que assina as respostas do coletor: o colaborador identificado ou o nome do aparelho. */
+    private fun assinaturaConversa() =
+        auth.colaborador?.nome ?: prefs.nomeLista.ifEmpty { prefs.nomeLocal.ifEmpty { DeviceInfo.name(this) } }
+
+    private fun aplicarConversa() {
+        val nome = prefs.nomeLista.ifEmpty { prefs.nomeLocal.ifEmpty { DeviceInfo.name(this) } }
+        conversa.aplicar(
+            repo.conversa.takeIf { !repo.bloqueado && !repo.removido }, emPrimeiroPlano,
+            DeviceInfo.androidId(this).ifEmpty { nome }, nome,
+        )
+    }
+
+    /** Som e vibração de mensagem nova. */
+    private fun chamarAtencao(cfg: ConversaConfig) {
+        if (cfg.som) runCatching {
+            android.media.RingtoneManager.getRingtone(this, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
+        }
+        if (cfg.vibrar) runCatching {
+            @Suppress("DEPRECATION")
+            val v = getSystemService(android.os.Vibrator::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createOneShot(400, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            else @Suppress("DEPRECATION") v.vibrate(400)
         }
     }
 
@@ -606,16 +647,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        emPrimeiroPlano = true
+        aplicarConversa()
         if (repo.abrirAoEntrar?.quando == "sempre") autoFeito = false // voltou ao app: pode abrir de novo
         if (ManagedConfig.apply(this, prefs)) { // mudou enquanto o app estava parado
             repo.refresh(force = true, config = true)
             tips.refresh(force = true, config = true)
         }
         // Gatilho "abrir": o app foi aberto ou trazido para a frente. Cada busca só acontece se a lista permitir
-        // esse gatilho e se o intervalo mínimo (atualizacao.lista / atualizacao.dicas) já passou.
+        // esse gatilho e se o intervalo mínimo (atualizacao.sistemas / atualizacao.dicas) já passou.
         repo.refresh(gatilho = "abrir")
         tips.refresh(gatilho = "abrir")
         updater.verificar(gatilho = "abrir")
+    }
+
+    override fun onStop() {
+        emPrimeiroPlano = false
+        conversa.parar()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -648,6 +697,7 @@ class MainActivity : ComponentActivity() {
         guarda.parar()
         pool.pauseAll()
         CookieManager.getInstance().flush()
+        Sessoes.gravar()
         super.onPause()
     }
 
@@ -720,7 +770,7 @@ class MainActivity : ComponentActivity() {
             val min = prefs.timeoutMin
             val idleMs = SystemClock.elapsedRealtime() - lastInput
             if (min > 0 && idleMs > min * 60_000L) {
-                tracker.onTimeout(repo.items) // aparelho compartilhado: desliga os usuários por crachá
+                tracker.onTimeout(repo.items) // aparelho compartilhado: apaga os usuários por crachá e o que pedir limparNoTimeout
                 pinOkEm.clear() // e os PINs liberados voltam a ser pedidos
                 if (screen == Screen.BROWSER) closeBrowser()
                 else if (screen == Screen.GECKO) closeGecko()
@@ -737,6 +787,7 @@ class MainActivity : ComponentActivity() {
             }
             runCatching { Alertas.verificar(this@MainActivity, repo.alertas) }
             verificarBloqueio()
+            runCatching { tracker.enviarPeriodicos() }
             runCatching { pool.verificarMudancas() } // urlInicial com variáveis que mudaram: volta à página inicial
             runCatching { atualizarAutomatico(idleMs) } // atualizacaoAuto dos sistemas
             runCatching { executarRotinas(idleMs) } // rotinas programadas da lista
@@ -784,6 +835,35 @@ class MainActivity : ComponentActivity() {
         showFabDialog = false
         crachaItem = null
         pool.destroyAll()
+    }
+
+    private val acoesConfiguracoes by lazy {
+        AcoesConfiguracoes(
+            salvar = {
+                applyKiosk()
+                notif.reiniciar()
+                repo.refresh(force = true, config = true)
+                screen = Screen.LAUNCHER
+            },
+            atualizar = {
+                repo.refresh(force = true, config = true)
+                tips.refresh(force = true, config = true)
+            },
+            fechar = { screen = Screen.LAUNCHER },
+            encerrar = ::exitApp,
+            reiniciar = { fecharSistemas(); pool.destroyAll(); handler.post { recreate() } },
+            lerCodigo = { aoLer -> startScan(aoLer) },
+            limparSistema = ::apagarSistema, // pelas Configurações vale para qualquer item, com ou sem permitirLimparCache
+            limparTudo = { fecharSistemas(); limparDadosWeb(); tracker.limparTudo() },
+        )
+    }
+
+    private fun apagarSistema(item: AppItem) {
+        runCatching { pool.limparSistema(item) }
+        runCatching { MotorGecko.limparSistema(item) }
+        runCatching { tracker.limparItem(item, "limparCache") }
+        android.widget.Toast.makeText(this, "Cache de ${item.nome} apagado", android.widget.Toast.LENGTH_LONG).show()
+        AppLog.historico("${item.nome}: cache e login apagados")
     }
 
     /** Segurar o cartão por 3 s (item com `permitirLimparCache`): apaga o cache e os dados do sistema, WebView ou Gecko. */
@@ -924,6 +1004,7 @@ class MainActivity : ComponentActivity() {
     /** Botão "abrirSistema" de um pop-up: abre o sistema da lista (pede o PIN, se ele tiver). Devolve o motivo se não deu. */
     private fun abrirSistemaDaNotificacao(nome: String, url: String?): String? {
         val item = repo.items.firstOrNull { it.nome.equals(nome, ignoreCase = true) } ?: return "sistema não encontrado ou fora do horário"
+        if (faltaVariavel(item)) return "variável não preenchida"
         openApp(item, url)
         return null
     }
@@ -935,10 +1016,12 @@ class MainActivity : ComponentActivity() {
             when {
                 item == null -> "sistema não encontrado ou fora do horário"
                 screen != Screen.LAUNCHER -> "aparelho em uso"
+                requisitoPendente(item) != null -> "variável não preenchida"
                 else -> { openApp(item, c.url, pinOk = true); "ok" }
             }
         }
-        "limparDados" -> { fecharSistemas(); limparDadosWeb(); tracker.states.clear(); prefs.usersJson = ""; "ok" }
+        "limparDados" -> { fecharSistemas(); limparDadosWeb(); tracker.limparTudo(); "ok" }
+        "definirVariavel" -> tracker.definir(c.variavel, UrlVars.expandir(c.valor, this, null, paraUrl = false), c.manter, c.envio, c.envioSegundos)
         "atualizarApp" -> {
             updater.verificar(force = true)
             handler.postDelayed({ if (updater.disponivel) updater.instalar() }, 15_000)
@@ -962,7 +1045,7 @@ class MainActivity : ComponentActivity() {
             put("sistemaAberto", current?.item?.nome ?: geckoItem?.nome ?: nulo)
             put("motor", item?.let { if (Motor.usaGecko(this@MainActivity, it)) "gecko" else "webview" } ?: nulo)
             put("urlAtual", AppLog.limpa(current?.webView?.url) ?: nulo)
-            put("usuario", item?.let { i -> i.usuarios.indices.firstNotNullOfOrNull { tracker.get(i, it)?.login } } ?: nulo)
+            put("usuario", item?.let { tracker.login(it.nome) } ?: nulo)
             put("rede", runCatching { telemetry.network() }.getOrNull() ?: nulo)
             put("abertoHaSegundos", (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()) / 1000)
             put("ultimoToqueHaSegundos", (SystemClock.elapsedRealtime() - lastInput) / 1000)
@@ -999,6 +1082,7 @@ class MainActivity : ComponentActivity() {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             android.webkit.WebStorage.getInstance().deleteAllData()
+            Sessoes.limparSeparados()
             @Suppress("DEPRECATION")
             android.webkit.WebViewDatabase.getInstance(this).apply { clearHttpAuthUsernamePassword(); clearFormData() }
         }
@@ -1090,13 +1174,14 @@ class MainActivity : ComponentActivity() {
     private fun flutuanteAberto(tipo: String, nome: String, pacote: String? = null) {
         AppLog.historico("botão flutuante $nome → aberto")
         if (repo.eventos?.flutuantes == false) return
-        val login = tracker.states.values.filter { it.sistema == nome }.maxByOrNull { it.desde }?.login.orEmpty()
+        val login = tracker.login(nome).orEmpty()
         telemetry.sendEvent("flutuante_aberto", nome, login, "flutuante", null, null, null,
             org.json.JSONObject().put("tipo", tipo).put("pacote", pacote ?: org.json.JSONObject.NULL))
     }
 
     private fun openPopup(item: AppItem, pinOk: Boolean = false) {
         if (pedirEntrada(item, null, true)) return
+        if (faltaVariavel(item)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
         // App do aparelho: não há como mostrá-lo num popup; o botão é um atalho que abre o app em tela cheia.
         if (item.pacote != null) { if (abrirPacote(item)) flutuanteAberto("app", item.nome, item.pacote); return }
@@ -1116,8 +1201,11 @@ class MainActivity : ComponentActivity() {
 
     // --- identificação por crachá ---
 
-    /** Posição da detecção "cracha" do item (ou -1). */
-    private fun crachaIndex(item: AppItem) = item.usuarios.indexOfFirst { it.tipo == "cracha" }
+    /** Posição da captura "cracha" do item que ainda está vazia ou, com todas preenchidas, da primeira (ou -1). */
+    private fun crachaIndex(item: AppItem): Int {
+        val crachas = item.capturas.indices.filter { item.capturas[it].tipo == "cracha" }
+        return crachas.firstOrNull { tracker.get(item, it) == null } ?: crachas.firstOrNull() ?: -1
+    }
 
     private fun needsCracha(item: AppItem): Boolean {
         val idx = crachaIndex(item)
@@ -1131,7 +1219,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun submitCracha(item: AppItem, code: String) {
-        val re = item.usuarios.getOrNull(crachaIdx)?.regex
+        val re = item.capturas.getOrNull(crachaIdx)?.regex
         if (re != null && !runCatching { Regex(re).matches(code) }.getOrDefault(true)) {
             crachaError = "Formato inválido"
             return
@@ -1139,13 +1227,14 @@ class MainActivity : ComponentActivity() {
         crachaError = null
         crachaItem = null
         tracker.report(item, crachaIdx, code, "cracha", novo = true) // ler o mesmo crachá de novo é um novo login
+        if (needsCracha(item)) askCracha(item) // o item pede mais de um código
     }
 
     private fun cancelCracha(item: AppItem) {
         crachaItem = null
         crachaError = null
         // Identificação obrigatória e ainda sem usuário: não deixa usar o sistema.
-        if (item.usuarios.getOrNull(crachaIdx)?.crachaObrigatorio == true && tracker.get(item, crachaIdx) == null) {
+        if (item.capturas.getOrNull(crachaIdx)?.crachaObrigatorio == true && tracker.get(item, crachaIdx) == null) {
             if (current?.item?.id == item.id) closeBrowser()
             if (popupEntry?.item?.id == item.id) closePopup()
         }
@@ -1159,6 +1248,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openApp(item: AppItem, abrirEm: String? = null, pinOk: Boolean = false) {
         if (pedirEntrada(item, abrirEm, false)) return
+        if (faltaVariavel(item)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, abrirEm, false); return }
         // App instalado no aparelho (item com "pacote"): sai do HubWeb e abre o app.
         if (item.pacote != null) { abrirPacote(item); return }
@@ -1182,6 +1272,36 @@ class MainActivity : ComponentActivity() {
         if (needsCracha(item)) askCracha(item)
     }
 
+    /** Sistema que não abriu por falta de variável: (nome, mensagem). */
+    private var avisoRequer by mutableStateOf<Pair<String, String>?>(null)
+
+    private val requisitosIgnorados = HashSet<String>()
+
+    /**
+     * A primeira variável de `requer` que está vazia (ou null). Exigir uma variável que só o próprio sistema grava o
+     * deixaria sem abrir nunca: essa regra é ignorada.
+     */
+    private fun requisitoPendente(item: AppItem): Requisito? = item.requer.firstOrNull { r ->
+        if (tracker.valor(r.variavel).isNotEmpty()) return@firstOrNull false
+        fun grava(i: AppItem) = i.capturas.any { it.variavel == r.variavel }
+        val soEle = grava(item) && repo.items.none { it.id != item.id && grava(it) } &&
+            (repo.comandos + repo.rotinas.map { it.comando }).none { it.tipo == "definirVariavel" && it.variavel.equals(r.variavel, true) }
+        if (soEle && requisitosIgnorados.add("${item.id}|${r.variavel}")) {
+            AppLog.historico("${item.nome}: requer '${r.variavel}', que só ele captura → regra ignorada")
+        }
+        !soEle
+    }
+
+    /** Falta variável para abrir o sistema? Mostra a mensagem e devolve true. */
+    private fun faltaVariavel(item: AppItem): Boolean {
+        val r = requisitoPendente(item) ?: return false
+        val texto = r.mensagem?.let { UrlVars.expandir(it, this, item, paraUrl = false) }
+            ?: "Abra antes o sistema que informa: ${r.variavel}."
+        avisoRequer = item.nome to texto
+        AppLog.historico("${item.nome} não abriu: variável '${r.variavel}' vazia")
+        return true
+    }
+
     /**
      * O sistema exige a identificação do colaborador e ninguém se identificou? Então pede (a janela de entrada) e devolve true;
      * quando o app inteiro já espera a entrada (`autenticacao.app`), a tela de entrada está na frente e o pedido só é ignorado.
@@ -1193,14 +1313,19 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Leu/digitou o código na entrada: confere e, se valer, continua o que estava pendente (abrir o sistema). */
-    private fun entrarComCodigo(codigo: String) {
+    private fun entrarComCodigo(codigo: String, senha: String = "") {
         val pend = entradaPendente
-        auth.entrar(codigo, pend?.first?.nome) { ok ->
+        auth.entrar(codigo, pend?.first?.nome, senha) { ok ->
             if (ok && pend != null) {
                 entradaPendente = null
                 if (pend.third) openPopup(pend.first) else openApp(pend.first, pend.second)
             }
         }
+    }
+
+    /** Crachá lido pela câmera: entra direto ou, se a entrada pede senha, espera por ela. */
+    private fun codigoLido(codigo: String) {
+        if (auth.pedeSenha) auth.codigoLido = codigo.trim() else entrarComCodigo(codigo)
     }
 
     /** Abre um app instalado no aparelho (item `pacote` do hub). No kiosk com device owner, libera o pacote para sair do bloqueio. */
@@ -1292,7 +1417,8 @@ class MainActivity : ComponentActivity() {
         if (rebooted) {
             CookieManager.getInstance().removeAllCookies(null)
             WebStorage.getInstance().deleteAllData()
-            prefs.usersJson = "" // os usuários identificados valem enquanto os cookies valem
+            Sessoes.limparSeparados()
+            prefs.usersJson = Variaveis.soAsMantidas(prefs.usersJson) // as variáveis valem até reiniciar, salvo as de `manter`
             CookieManager.getInstance().flush()
         }
         prefs.bootCount = bootCount

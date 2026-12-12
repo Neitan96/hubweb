@@ -7,6 +7,30 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.30] - 2026-12-12
+- **Só o APK com Gecko é publicado.** Aparelhos na variante sem Gecko precisam de `"atualizacao": { "app": { "gecko": true } }` na lista para continuar recebendo versões.
+- **Aviso de chave desconhecida**: chaves da lista que o app não lê aparecem nas Configurações (aba Resumo) e no histórico.
+- **Chat com servidor próprio**: contêiner Docker em `servidor-conversa/` (WebSocket e painel com todos os coletores, sem dependências) e modo servidor no app (`conversa.servidor.url` e `.token`; o modo local fica em `conversa.redeLocal`). O modo de rede local continua. Nova dependência OkHttp.
+- **Chat: o coletor pode chamar**: motivos de um toque (`conversa.chamados`), mensagens sem destinatário esperam o primeiro que entrar, som e título piscando na página, e botão do chat nas barras dos sistemas.
+- **Conversa na rede local** (bloco `conversa`): quem está na mesma rede abre o endereço do coletor no navegador e troca mensagens, sem servidor. Faixa no topo (sem roubar o foco) com som e vibração, respostas rápidas, QR Code do endereço e botão no hub. Nova permissão `VIBRATE`.
+- **Configurações repaginadas**: abas (Resumo, Conexão, Segurança, Sistemas, Variáveis, Suporte), estado com cores, barra de salvar só quando há alteração (e aviso antes de descartar), URL e token por QR Code, mostrar/esconder segredos, limpar login de um sistema ou de todos, ver e definir variáveis, histórico do aparelho com filtro e cópia, reiniciar o app.
+- **Autenticação com senha e token**: `autenticacao.pedirSenha` pede senha (https ou `codigos[].senhaSha256`); `autenticacao.variaveis` guarda o token e outros campos da resposta em variáveis locais; `expiraEmSegundos` encerra a identificação.
+- **Teclado da tela** (`apps[].teclado`: `livre`, `bloqueado` ou `fixado`; `tecladoBotao` para o usuário alternar na barra). Padrão para todos em `sistemas`.
+- **Capturas e variáveis** (`apps[].capturas`): a detecção de usuário passa a guardar qualquer informação em variáveis globais (`{var:nome}`), com envio `imediato`, `periodico` ou `local`, `manter`, `pagina`, `observar` e `todos`. Valores fixos (`variaveis`), exigência para abrir (`requer`, com mensagem) e comando `definirVariavel`. O bloco `usuario` continua valendo. Nas capturas `cracha` e no `usuario` antigo nada muda.
+- **Pastas no hub** (`apps[].pasta`): sistemas com o mesmo nome de pasta ficam num cartão só, na posição do menor `ordem` entre eles.
+- **Grupos de sessão** (`apps[].sessao`): sistemas com o mesmo nome dividem cookies e armazenamento; `isolada` separa um sistema. Sem a chave, continua tudo compartilhado. No webview depende de suporte a vários perfis.
+- **Nomes mais claros**: `seguranca.adulterado` → `integridade`; `seguranca.bloquearCapturaTela` → `bloquearCaptura`; `seguranca.relogio.alertarDesvioMinutos` → `monitoramento.alertas.desvioRelogioMinutos`; `aparencia.itensPorPagina` e `indicadorPaginas` → `aparencia.paginas` (`itens`, `mostrarIndicador`). Os nomes antigos continuam valendo.
+- **JSON reorganizado por assunto**: `configuracao`, `servidor`, `aparelho`, `seguranca`, `sistemas`, `aparencia` (com `calculadora` e `dicas`), `automacao` e `monitoramento`. Novo bloco `servidor` (URL base e token). O formato antigo continua valendo; **versões anteriores do app não entendem o novo** (ignoram senha, segurança, kiosk e telemetria).
+- **`aparencia.ocultarAvisoLista` passa a se chamar `aparencia.ocultarAvisoSemConexao`**. O nome antigo continua valendo; versões anteriores do app só leem o antigo.
+- **`atualizacao.lista` passa a se chamar `atualizacao.sistemas`**. O nome antigo continua valendo; versões anteriores do app só leem `lista`.
+- **Desativação e remoção em blocos**: `desativado`, `mensagemDesativado` e `desativarSemListaHoras` viram `desativacao` (`ativo`, `mensagem`, `semConexaoHoras`); `remover` e `removerSerial` viram `remocao` (`ativo`, `serial`). Os nomes antigos continuam valendo; versões anteriores do app só leem os antigos.
+- **Notificações condicionais**: um pop-up ou alerta da resposta do servidor pode vir com `quando` (e `ate`, `duranteSegundos`, `repetirMinutos`); o app guarda e mostra quando a expressão valer (ex.: `bateria < 20 && !carregando`), mesmo sem rede. Título e mensagem aceitam variáveis.
+- Nova variável `{semRedeMinutos}`.
+- **A chave `alertas` da raiz passa a se chamar `alertas_servidor`**. O nome antigo continua valendo; versões anteriores do app só leem `alertas`. Os `alertas` da resposta das notificações não mudam.
+- **`fundoUrl` e `rodape` passam para o bloco `aparencia`**. Na raiz continuam valendo (listas antigas); quando há os dois, vale o de `aparencia`. Versões anteriores do app só leem a raiz.
+- **Documentação dividida**: o README virou uma página curta com índice, os assuntos foram para `docs/` e a explicação de cada chave (antes nos campos `_doc` dos exemplos) para `docs/9. chaves.md`. Novo `exemplo-minimo.json`, e as versões com `_doc` continuam em `exemplo-apps-comentado.json` e `exemplo-dicas-comentado.json`. A tela de documentação do app mostra um tópico por vez.
+- Documentação: o exemplo do evento de erro usa um sistema genérico ("ERP").
+
 ## [1.0.29] - 2026-12-02
 ### Adicionado
 - **Com ou sem Gecko pela lista** (`atualizacao.app.gecko`): `true` ou `false` escolhe a variante do app no aparelho. Se a instalada for a outra, o app baixa e instala a pedida, mesmo sem versão nova. Sem a chave, fica a variante instalada. As Configurações mostram a variante, e a telemetria traz `atualizacao.app.gecko` e `geckoInstalado`.

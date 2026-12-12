@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conversa</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f3f4f6; color: #111; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+  header { background: #1f4e79; color: #fff; padding: 12px 16px; }
+  h1 { margin: 0; font-size: 18px; }
+  #estado { font-size: 12px; opacity: .85; }
+  form { display: flex; gap: 8px; padding: 12px; }
+  #entrada { flex-direction: column; max-width: 360px; width: 100%; margin: 24px auto; }
+  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #c5c9d0; }
+  button { background: #1f4e79; color: #fff; border: 0; cursor: pointer; }
+  #mensagens { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .m { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: #dbeafe; align-self: flex-end; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .m.coletor { background: #fff; align-self: flex-start; }
+  .m.chamado { background: #fde68a; border: 2px solid #b45309; font-weight: 600; }
+  .m small { display: block; font-size: 11px; opacity: .65; }
+  #texto { flex: 1; min-width: 0; }
+  #erro { color: #b00020; min-height: 1em; margin: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1 id="titulo">Conversa</h1><div id="estado">Entre para conversar com o coletor.</div></header>
+<form id="entrada">
+  <input id="nome" placeholder="Seu nome" maxlength="40" required autocomplete="name">
+  <input id="senha" type="password" placeholder="Senha" required autocomplete="off">
+  <button>Entrar</button>
+  <p id="erro"></p>
+</form>
+<div id="mensagens" hidden></div>
+<form id="envio" hidden>
+  <input id="texto" placeholder="Mensagem" maxlength="500" autocomplete="off">
+  <button>Enviar</button>
+</form>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var sessao = null, ultima = 0, relogio = null, buscando = false, naoLidas = 0, titulo = "Conversa";
+  var audio = null, pisca = null;
+
+  // O navegador freia os temporizadores de uma aba em segundo plano; o de um Worker continua no ritmo.
+  function repetir(funcao, ms) {
+    try {
+      var url = URL.createObjectURL(new Blob(["setInterval(function(){postMessage(0)}," + ms + ")"], { type: "text/javascript" }));
+      var w = new Worker(url);
+      w.onmessage = funcao;
+      return function () { w.terminate(); URL.revokeObjectURL(url); };
+    } catch (e) {
+      var id = setInterval(funcao, ms);
+      return function () { clearInterval(id); };
+    }
+  }
+
+  // O som só é liberado a partir de um clique: o contexto é criado no "Entrar".
+  function prepararSom() {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!audio && C) audio = new C();
+    if (audio && audio.state === "suspended") audio.resume();
+  }
+
+  function tocar(chamado) {
+    if (!audio) return;
+    if (audio.state === "suspended") audio.resume();
+    var toques = chamado ? 4 : 1;
+    for (var i = 0; i < toques; i++) {
+      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35;
+      o.frequency.value = chamado ? 1100 : 880;
+      g.gain.setValueAtTime(0.3, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      o.connect(g);
+      g.connect(audio.destination);
+      o.start(t);
+      o.stop(t + 0.25);
+    }
+  }
+
+  function piscar() {
+    if (pisca) return;
+    var aceso = false;
+    pisca = repetir(function () {
+      aceso = !aceso;
+      document.title = aceso ? "🔔 (" + naoLidas + ") Mensagem!" : titulo;
+    }, 1000);
+  }
+
+  function lido() {
+    if (pisca) { pisca(); pisca = null; }
+    naoLidas = 0;
+    document.title = titulo;
+  }
+
+  fetch("/api/info").then(function (r) { return r.json(); }).then(function (i) {
+    titulo = i.titulo; $("titulo").textContent = titulo; document.title = titulo;
+  }).catch(function () {});
+
+  function chamar(caminho, corpo) {
+    var op = { headers: {} };
+    if (sessao) op.headers["X-Sessao"] = sessao;
+    if (corpo) { op.method = "POST"; op.headers["Content-Type"] = "application/json"; op.body = JSON.stringify(corpo); }
+    return fetch(caminho, op).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) { var e = new Error(j.erro || "Falha."); e.status = r.status; throw e; }
+        return j;
+      });
+    });
+  }
+
+  function mostrar(chat) {
+    $("entrada").hidden = chat;
+    $("mensagens").hidden = !chat;
+    $("envio").hidden = !chat;
+  }
+
+  function sair(motivo) {
+    if (relogio) { relogio(); relogio = null; }
+    lido();
+    sessao = null;
+    mostrar(false);
+    $("erro").textContent = motivo;
+    $("estado").textContent = "Entre para conversar com o coletor.";
+  }
+
+  function acrescentar(m) {
+    var caixa = document.createElement("div");
+    caixa.className = (m.coletor ? "m coletor" : "m") + (m.chamado ? " chamado" : "");
+    var quem = document.createElement("small");
+    quem.textContent = m.de + " · " + new Date(m.hora).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    var texto = document.createElement("span");
+    texto.textContent = m.texto;
+    caixa.appendChild(quem);
+    caixa.appendChild(texto);
+    $("mensagens").appendChild(caixa);
+    $("mensagens").scrollTop = $("mensagens").scrollHeight;
+    if (m.coletor) {
+      tocar(m.chamado);
+      if (document.hidden || !document.hasFocus()) { naoLidas++; piscar(); }
+    }
+  }
+
+  function buscar() {
+    if (buscando || !sessao) return;
+    buscando = true;
+    chamar("/api/mensagens?desde=" + ultima).then(function (j) {
+      j.mensagens.forEach(function (m) { if (m.n > ultima) { ultima = m.n; acrescentar(m); } });
+      $("estado").textContent = "Conectado";
+    }).catch(function (e) {
+      if (e.status === 401) sair("A sessão terminou. Entre de novo.");
+      else $("estado").textContent = "Sem contato com o coletor. Tentando de novo…";
+    }).then(function () { buscando = false; });
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) lido();
+  });
+  window.addEventListener("focus", lido);
+  document.addEventListener("click", lido);
+
+  $("entrada").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    $("erro").textContent = "";
+    prepararSom();
+    chamar("/api/entrar", { nome: $("nome").value, senha: $("senha").value }).then(function (j) {
+      sessao = j.sessao;
+      $("senha").value = "";
+      $("mensagens").textContent = "";
+      ultima = 0;
+      mostrar(true);
+      $("texto").focus();
+      buscar();
+      relogio = repetir(buscar, 2000);
+    }).catch(function (e) { $("erro").textContent = e.status ? e.message : "Sem contato com o coletor."; });
+  });
+
+  $("envio").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var t = $("texto").value.trim();
+    if (!t) return;
+    chamar("/api/enviar", { texto: t }).then(function () {
+      $("texto").value = "";
+      buscar();
+    }).catch(function (e) {
+      if (e.status === 401) sair("A sessão terminou. Entre de novo.");
+      else $("estado").textContent = "A mensagem não foi enviada. Tente de novo.";
+    });
+  });
+})();
+</script>
+</body>
+</html>
