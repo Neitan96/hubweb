@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity() {
     private var calcEnabled by mutableStateOf(false)
     private var fabsOn by mutableStateOf<Set<String>>(emptySet())
     private var chatFab by mutableStateOf<Boolean?>(null)
+    /** Muda quando os botões flutuantes são resetados: recria cada um, para esquecer a posição que estava na tela. */
+    private var fabGeracao by mutableStateOf(0)
     private var showFabDialog by mutableStateOf(false)
     private var fabsLocked by mutableStateOf(false)
     private var popupEntry by mutableStateOf<Entry?>(null)
@@ -488,25 +490,27 @@ class MainActivity : ComponentActivity() {
                     }
                     // Botão flutuante da calculadora (escolha do usuário, sem senha); fica sobre o launcher e os sistemas.
                     if (calcShown() && screen != Screen.SETTINGS && !auth.exigeApp()) {
-                        CalculatorFab(
-                            prefs = prefs,
-                            onAbrir = { flutuanteAberto("calculadora", "Calculadora") },
-                            onHide = { changeCalc(false) },
-                            canHide = !repo.calculadora.obrigatoria,
-                            travada = repo.calculadora.travada,
-                            posicao = repo.calculadora.posicao,
-                            userLocked = fabsLocked,
-                        )
+                        key(fabGeracao) {
+                            CalculatorFab(
+                                prefs = prefs,
+                                onAbrir = { flutuanteAberto("calculadora", "Calculadora") },
+                                onHide = { changeCalc(false) },
+                                canHide = !repo.calculadora.obrigatoria,
+                                travada = repo.calculadora.travada,
+                                posicao = repo.calculadora.posicao,
+                                userLocked = fabsLocked,
+                            )
+                        }
                     }
                     // URLs da lista como botões flutuantes: "obrigatorio" fica sempre ligado; as demais, por escolha do usuário.
                     if (screen != Screen.SETTINGS && !auth.exigeApp()) {
                         repo.floating.filter { it.obrigatorio || it.id in fabsOn }.forEachIndexed { i, item ->
-                            key(item.id) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
+                            key(item.id, fabGeracao) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
                         }
                     }
                     // Ícone flutuante do chat (`conversa.flutuante`).
                     if (screen != Screen.SETTINGS && !auth.exigeApp() && !conversa.aberta && chatFlutuante()) {
-                        ConversaFab(prefs, conversa, slot = repo.floating.size + 1, userLocked = fabsLocked)
+                        key(fabGeracao) { ConversaFab(prefs, conversa, slot = repo.floating.size + 1, userLocked = fabsLocked) }
                     }
                     geckoPopup?.let { gi ->
                         MotorGecko.Popup(
@@ -1080,6 +1084,7 @@ class MainActivity : ComponentActivity() {
         }
         "limparDados" -> { fecharSistemas(); limparDadosWeb(); tracker.limparTudo(); "ok" }
         "definirVariavel" -> tracker.definir(c.variavel, UrlVars.expandir(c.valor, this, null, paraUrl = false), c.manter, c.envio, c.envioSegundos)
+        "resetarFlutuantes" -> { resetarFlutuantes(); "ok" }
         "atualizarApp" -> {
             updater.verificar(force = true)
             handler.postDelayed({ if (updater.disponivel) updater.instalar() }, 15_000)
@@ -1170,6 +1175,17 @@ class MainActivity : ComponentActivity() {
         runCatching { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
         limparDadosWeb()
         recreate()
+    }
+
+    /** Volta os botões flutuantes ao que a lista define (`inicial`, `flutuanteInicial` e posições). */
+    private fun resetarFlutuantes() {
+        prefs.resetarFlutuantes()
+        calcEnabled = prefs.calcButton
+        fabsOn = prefs.fabsOn
+        chatFab = null
+        fabsLocked = false
+        applyFabDefaults()
+        fabGeracao++
     }
 
     private fun changeCalc(on: Boolean) {

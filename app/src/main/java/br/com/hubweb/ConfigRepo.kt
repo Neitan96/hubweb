@@ -803,7 +803,7 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         /** Nome de pacote Android: partes separadas por ponto (ex.: com.android.chrome). */
         private val PACOTE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+")
 
-        private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub", "definirVariavel")
+        private val TIPOS_COMANDO = setOf("reiniciarApp", "limparDados", "atualizarApp", "abrirSistema", "voltarAoHub", "definirVariavel", "resetarFlutuantes")
 
         /** "comandos": [{"id": "c1", "tipo": "limparDados", "sistema": "...", "url": "...", "alvo": "COLETOR-07"}]. */
         private fun parseComandos(v: Any?): List<Comando> {

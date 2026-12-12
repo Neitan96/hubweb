@@ -114,6 +114,14 @@ class Prefs(ctx: Context) {
         get() = if (sp.contains("chatFab")) sp.getBoolean("chatFab", false) else null
         set(v) = sp.edit().apply { if (v == null) remove("chatFab") else putBoolean("chatFab", v) }.apply()
 
+    /** Comando `resetarFlutuantes`: esquece o que o usuário escolheu nos botões flutuantes (ligados, posição e trava). */
+    fun resetarFlutuantes() {
+        val ed = sp.edit()
+        listOf("calcButton", "calcInitialApplied", "chatFab", "fabsOn", "fabsSeen", "fabsLocked").forEach { ed.remove(it) }
+        sp.all.keys.filter { it.startsWith("fab_") }.forEach { ed.remove(it) }
+        ed.apply()
+    }
+
     var fabsOn: Set<String>
         get() = sp.getStringSet("fabsOn", emptySet())?.toSet() ?: emptySet()
         set(v) = sp.edit().putStringSet("fabsOn", HashSet(v)).apply()

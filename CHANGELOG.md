@@ -7,6 +7,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.0.34] - 2026-12-12
+- Comando **`resetarFlutuantes`**: devolve os botões flutuantes ao que a lista define.
+
 ## [1.0.33] - 2026-12-12
 - **Ícone flutuante do chat**: `conversa.flutuante` (`modo` sem, opcional ou obrigatorio; `inicial`, `travado`, `posicao`).
 
