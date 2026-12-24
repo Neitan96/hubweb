@@ -33,10 +33,23 @@ class HubParadoTest {
      */
     private fun passar(minutos: Long) {
         if (prefs.listaTentativaEm != 0L) prefs.listaTentativaEm -= minutos * 60_000L
-        repeat(3) {
-            ShadowLooper.idleMainLooper(15, java.util.concurrent.TimeUnit.SECONDS)
-            repeat(30) { ShadowLooper.idleMainLooper(); Thread.sleep(10) }
-        }
+        repeat(3) { verificar() }
+    }
+
+    private fun verificar() {
+        ShadowLooper.idleMainLooper(15, java.util.concurrent.TimeUnit.SECONDS)
+        repeat(30) { ShadowLooper.idleMainLooper(); Thread.sleep(10) }
+    }
+
+    /** Em máquina lenta a resposta pode chegar depois da última verificação de [passar]: continua verificando por até 10 s. */
+    private fun ate(condicao: () -> Boolean) {
+        val fim = System.nanoTime() + 10_000_000_000L
+        while (!condicao() && System.nanoTime() < fim) verificar()
+    }
+
+    private fun chega(nome: String, a: MainActivity) {
+        ate { naTela(a) == nome }
+        assertEquals(nome, naTela(a))
     }
 
     private fun repo(a: MainActivity) =
@@ -60,14 +73,14 @@ class HubParadoTest {
         val tela = Robolectric.buildActivity(MainActivity::class.java).setup()
         try {
             passar(0)
-            assertEquals("Um", naTela(tela.get()))
+            chega("Um", tela.get())
             assertEquals(1, buscas.get())
 
             nome = "Dois"
             passar(10)
             assertEquals("ainda não é hora", 1, buscas.get())
             passar(6)
-            assertEquals("Dois", naTela(tela.get()))
+            chega("Dois", tela.get())
 
             nome = "Tres"
             codigo = 500 // a busca falha: a próxima vem em 5 min, não em 15
@@ -75,7 +88,7 @@ class HubParadoTest {
             assertEquals("Dois", naTela(tela.get()))
             codigo = 200
             passar(6)
-            assertEquals("Tres", naTela(tela.get()))
+            chega("Tres", tela.get())
 
             // Segundo plano: outra instância guarda a lista; a tela tem de mostrar sem nova busca.
             nome = "Quatro"
@@ -83,7 +96,7 @@ class HubParadoTest {
             prefs.listaTentativaEm -= 60_000L
             ConfigRepo(app, prefs).apply { loadCache(); refresh(force = true) }
             passar(0)
-            assertEquals("Quatro", naTela(tela.get()))
+            chega("Quatro", tela.get())
             assertEquals(antes + 1, buscas.get())
             assertTrue(prefs.listaOkEm > 0)
 
@@ -93,17 +106,18 @@ class HubParadoTest {
             nome = "Cinco"
             extra = """"atualizacao":{"sistemas":{"espalharSegundos":600}},"""
             passar(16)
-            assertEquals("Cinco", naTela(tela.get()))
+            chega("Cinco", tela.get())
             nome = "Seis"
             passar(16) // a busca automática saiu, mas está esperando o sorteio
             assertEquals("Cinco", naTela(tela.get()))
             assertEquals("buscando no servidor", pedir())
             passar(0)
-            assertEquals("Seis", naTela(tela.get()))
+            chega("Seis", tela.get())
             codigo = 500
             prefs.listaTentativaEm -= 60_000L
             pedir()
             passar(0)
+            ate { fins.size == 2 }
             assertEquals(listOf("ok", "falhou: HTTP 500"), fins)
         } finally {
             tela.pause().stop().destroy()

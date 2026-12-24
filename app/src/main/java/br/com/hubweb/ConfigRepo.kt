@@ -654,7 +654,8 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     private fun receberDoServidor(texto: String, cfg: Config) {
         gravar(arquivoServidor, texto)
         aplicar(cfg, System.currentTimeMillis())
-        prefs.listaOkEm = Relogio.agora() // hora do servidor (ver Relogio)
+        // Hora do servidor (ver Relogio), que só tem precisão de 1 s: duas listas no mesmo segundo não podem ficar com a mesma hora.
+        prefs.listaOkEm = Relogio.agora().let { if (it == prefs.listaOkEm) it + 1 else it }
         vistaEm = prefs.listaOkEm
         error = null
         onApplied?.invoke()

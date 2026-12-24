@@ -7,6 +7,9 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+- **Correção: lista nova que não aparecia na tela.** Quando duas listas chegavam do servidor no mesmo segundo e a segunda vinha da busca em segundo plano, a tela podia continuar mostrando a primeira. Caso raro. Não testado em aparelho.
+- Teste automático do hub parado não depende mais da velocidade da máquina (tinha falhado na compilação do GitHub).
+
 ## [1.1.1] - 2026-12-24
 
 - **Correção: envio de arquivos no Gecko** (`permitirUpload`): o arquivo escolhido não chegava à página. O app faz uma cópia temporária no cache e a entrega ao Gecko; as cópias são apagadas quando o motor inicia e, com mais de 24 h, no envio seguinte. Testado em um celular real, inclusive com vários arquivos e um de 30 MB; o envio do formulário a um servidor e dois arquivos de mesmo nome não foram testados.
