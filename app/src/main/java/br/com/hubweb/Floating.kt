@@ -25,9 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -38,9 +35,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +84,9 @@ fun FloatingButton(
         val gap = with(density) { 8.dp.toPx() }
         val maxX = maxOf(with(density) { maxWidth.toPx() } - sizePx, 0f)
         val maxY = maxOf(with(density) { maxHeight.toPx() } - sizePx, 0f)
+        // Com a barra do sistema embaixo, o botão para acima dela (a posição guardada não muda).
+        val reserva = with(density) { Barra.alturaEmbaixo.toPx() }
+        val limiteY = maxOf(maxY - reserva, 0f)
         var pos by remember(key) {
             val saved = prefs.fabPos(key)
             mutableStateOf(
@@ -95,27 +97,36 @@ fun FloatingButton(
 
         // Travado pela lista: a posição vem do JSON e a de arrastar não vale. Travado pelo usuário: fica onde está.
         val fixa = if (travado) {
-            posicaoFixa(posicao, slot, maxX, maxY, passo = sizePx + gap, margem = with(density) { 16.dp.toPx() })
+            posicaoFixa(posicao, slot, maxX, maxY, passo = sizePx + gap, margem = with(density) { 16.dp.toPx() }, reserva = reserva)
         } else null
         val parado = travado || userLocked
 
+        val desejada = (fixa ?: pos).let { Offset(it.x.coerceIn(0f, maxX), it.y) }
+        DisposableEffect(key, desejada) {
+            Bolhas.desejadas[key] = desejada
+            onDispose { Bolhas.desejadas.remove(key) }
+        }
+        val mostrada = Offset(
+            desejada.x,
+            Bolhas.altura(key, Bolhas.desejadas + (key to desejada), limiteY, sizePx, sizePx + gap),
+        )
+        val inicioArrasto by rememberUpdatedState(mostrada)
+
         Box(
             Modifier
-                .offset {
-                    val p = fixa ?: pos
-                    IntOffset(p.x.coerceIn(0f, maxX).roundToInt(), p.y.coerceIn(0f, maxY).roundToInt())
-                }
+                .offset { IntOffset(mostrada.x.roundToInt(), mostrada.y.roundToInt()) }
                 .size(sizeDp)
                 .shadow(6.dp, CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
                 .clip(CircleShape)
                 .then(
-                    if (parado) Modifier else Modifier.pointerInput(key, maxX, maxY) {
+                    if (parado) Modifier else Modifier.pointerInput(key, maxX, limiteY) {
                         detectDragGestures(
+                            onDragStart = { pos = inicioArrasto },
                             onDragEnd = { prefs.setFabPos(key, pos.x, pos.y) },
                         ) { change, drag ->
                             change.consume()
-                            pos = Offset((pos.x + drag.x).coerceIn(0f, maxX), (pos.y + drag.y).coerceIn(0f, maxY))
+                            pos = Offset((pos.x + drag.x).coerceIn(0f, maxX), (pos.y + drag.y).coerceIn(0f, limiteY))
                         }
                     },
                 )
@@ -127,9 +138,12 @@ fun FloatingButton(
 
 /**
  * Posição de um botão travado pela lista. Com `posicao` explícita não empilha (quem configura escolhe lugares
- * diferentes); sem ela, os travados ficam no canto inferior direito, um acima do outro.
+ * diferentes); sem ela, os travados ficam no canto inferior direito, um acima do outro. `reserva` = altura da barra
+ * do sistema embaixo: os cantos de baixo sobem com ela, e a pilha mantém o espaço entre os botões.
  */
-private fun posicaoFixa(p: PosicaoFab?, slot: Int, maxX: Float, maxY: Float, passo: Float, margem: Float): Offset {
+internal fun posicaoFixa(
+    p: PosicaoFab?, slot: Int, maxX: Float, maxY: Float, passo: Float, margem: Float, reserva: Float = 0f,
+): Offset {
     val s = if (p != null) 0 else slot
     if (p?.x != null && p.y != null) return Offset(p.x * maxX, p.y * maxY)
     val canto = p?.canto ?: "inferior-direita"
@@ -137,7 +151,7 @@ private fun posicaoFixa(p: PosicaoFab?, slot: Int, maxX: Float, maxY: Float, pas
     val y = when {
         canto.startsWith("superior") -> margem + s * passo
         canto.startsWith("meio") -> maxY / 2f + s * passo
-        else -> maxY - margem - s * passo
+        else -> maxY - reserva - margem - s * passo
     }
     return Offset(x, y)
 }
@@ -217,22 +231,18 @@ fun PopupBrowser(
                 ) {
                     Text(entry.item.nome, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                    BotaoTeclado(entry.item)
-                    BotaoConversa()
-                    onUser?.let { user ->
-                        IconButton(onClick = user) { Icon(Icons.Default.Person, "Trocar usuário") }
-                    }
-                    onScan?.let { scan ->
-                        IconButton(onClick = scan) { Icon(painterResource(R.drawable.ic_qr_scan), "Ler código com a câmera") }
-                    }
-                    if (entry.item.barraAtualizar) {
-                        IconButton(onClick = reload) { Icon(Icons.Default.Refresh, "Atualizar página") }
-                    }
-                    if (entry.item.barraInicio) {
-                        IconButton(onClick = { entry.webView.loadUrl(entry.item.startUrl(ctx)) }) {
-                            Icon(Icons.Default.Home, "Página inicial")
-                        }
-                    }
+                    val (principais, outros) = Barra.dividir(
+                        listOfNotNull(
+                            botaoTeclado(entry.item), botaoAcessibilidade(entry.item), botaoConversa(),
+                            onUser?.let { botaoUsuario(it) },
+                            onScan?.let { botaoLeitor(it) },
+                            if (entry.item.barraAtualizar) botaoAtualizar(reload) else null,
+                            if (entry.item.barraInicio) botaoInicio { entry.webView.loadUrl(entry.item.startUrl(ctx)) } else null,
+                        ),
+                        entry.item.barraPrincipais,
+                    ) { it.id }
+                    principais.forEach { BotaoNaBarra(it) }
+                    MaisOpcoes(outros)
                     IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Fechar") }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {

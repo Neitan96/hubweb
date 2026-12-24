@@ -10,6 +10,29 @@ class UtilitariosTest {
         assertEquals("5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8", sha256Hex("password"))
     }
 
+    @Test fun listaAtrasada_depoisDeNHoras() {
+        val h = 3_600_000L
+        assertFalse(listaAtrasada(1_000, 1_000 + 5 * h, 6))
+        assertTrue(listaAtrasada(1_000, 1_000 + 6 * h, 6))
+        assertFalse(listaAtrasada(1_000, 1_000 + 99 * h, 0)) // 0 desliga
+        assertFalse(listaAtrasada(0, 99 * h, 6)) // nunca buscou: quem trata é a primeira busca
+    }
+
+    @Test fun repeteComOAppParado() {
+        val m = 60_000L
+        assertFalse(deveRepetir(m, 15 * m, 15, false, 60))
+        assertTrue(deveRepetir(m, 16 * m, 15, false, 60))
+        assertFalse(deveRepetir(m, 999 * m, 0, true, 60)) // 0 desliga
+        assertFalse(deveRepetir(m, 5 * m, 15, true, 60)) // falhou: tenta antes, em 5 min
+        assertTrue(deveRepetir(m, 6 * m, 15, true, 60))
+        assertFalse(deveRepetir(m, 10 * m, 15, true, 600)) // ou no intervalo mínimo, se maior
+        assertTrue(deveRepetir(9 * m, m, 15, false, 60)) // relógio voltou
+        assertEquals(15, RegraAtualizacao().repetirEfetivo)
+        assertEquals(0, RegraAtualizacao(quando = emptySet()).repetirEfetivo)
+        assertEquals(0, RegraAtualizacao(somenteConfiguracoes = true).repetirEfetivo)
+        assertEquals(0, RegraAtualizacao(ativo = false).repetirEfetivo)
+    }
+
     @Test fun hmac_conhecido() {
         assertEquals(
             "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",

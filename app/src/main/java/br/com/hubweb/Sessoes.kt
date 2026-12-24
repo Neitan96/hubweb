@@ -28,7 +28,7 @@ object Sessoes {
 
     private fun suportado() = runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
 
-    private fun perfil(item: AppItem) = nome(item)?.takeIf { suportado() }?.let { ProfileStore.getInstance().getOrCreateProfile(it) }
+    private fun perfil(item: AppItem) = perfil(nome(item))
 
     /** Põe o WebView no perfil do sistema. Tem de ser a primeira coisa feita com ele. */
     fun aplicar(wv: WebView, item: AppItem) {
@@ -39,6 +39,12 @@ object Sessoes {
             AppLog.historico("sessão separada: o WebView deste aparelho não tem vários perfis; os sistemas compartilham o login")
         }
     }
+
+    private fun perfil(nome: String?) = nome?.takeIf { suportado() }?.let { ProfileStore.getInstance().getOrCreateProfile(it) }
+
+    fun cookiesDe(perfil: String?): CookieManager = perfil(perfil)?.cookieManager ?: CookieManager.getInstance()
+
+    fun armazenamentoDe(perfil: String?): WebStorage = perfil(perfil)?.webStorage ?: WebStorage.getInstance()
 
     fun cookies(item: AppItem): CookieManager = perfil(item)?.cookieManager ?: CookieManager.getInstance()
 

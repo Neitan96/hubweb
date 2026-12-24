@@ -20,14 +20,15 @@ Um chat entre **coletores** (aparelhos Android com o app HubWeb) e **responsáve
 
 ## Instalar (com a pasta)
 
-1. Copie `server.js`, `painel.html`, `Dockerfile`, `docker-compose.yml`, `.env.example` e `server.test.js` para uma pasta própria no servidor (ex.: `/opt/hubweb-chat`).
-2. Se houver Node 22 ou mais novo: `node --test` (3 testes devem passar). Sem Node: `docker run --rm -v "$PWD":/app -w /app node:22-alpine node --test`.
+1. Copie `server.js`, `gerencia.js`, `cobertura.js`, `painel.html`, `aparelhos.html`, `gerencia.html`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `server.test.js` e `gerencia.test.js` para uma pasta própria no servidor (ex.: `/opt/hubweb-chat`).
+2. Se houver Node 22 ou mais novo: `node --test` (todos os testes devem passar). Sem Node: `docker run --rm -v "$PWD":/app -w /app node:22-alpine node --test`.
 3. Crie o `.env`:
    ```bash
    cp .env.example .env
    sed -i "s|^TOKEN_COLETOR=.*|TOKEN_COLETOR=$(openssl rand -hex 24)|; s|^SENHA_PAINEL=.*|SENHA_PAINEL=$(openssl rand -base64 15)|" .env
    chmod 600 .env
    ```
+   O **painel dos aparelhos** (`/aparelhos/`) dá controle sobre os aparelhos. Só o ligue se o usuário pedir: `sed -i "s|^ADMIN_SENHA=.*|ADMIN_SENHA=$(openssl rand -base64 18)|" .env`. No nginx, ele precisa também de `client_max_body_size 400m` para enviar APK.
 4. Ligue ao proxy:
    - **Proxy no próprio servidor:** mantenha `ports: 127.0.0.1:8080:8080` (troque a porta da esquerda se estiver ocupada).
    - **Proxy em contêiner:** tire `ports` e ponha o serviço `chat` na rede do proxy (`networks:` com `external: true`); o destino é `chat:8080`.
@@ -70,6 +71,12 @@ WebSocket, um objeto JSON por mensagem. A primeira identifica quem conecta.
 | `{"tipo":"recebida","ref":"…"}` | Guardou a mensagem do coletor (também no reenvio) |
 | `{"tipo":"msg","id":12,"de":"Maria","texto":"…","hora":1700000000000}` | Resposta do painel. Reenviar na próxima conexão até vir `entregue` |
 | `{"tipo":"presentes","nomes":["Maria"]}` | Ao entrar e sempre que alguém entra ou sai do painel |
+
+**Canais** (o app funciona sem eles): o `entrar` do coletor pode trazer `canais` (`[{"id","nome"}]`); responda `{"tipo":"ok","canais":true}`. `msg`, `entregue` e `presentes` de um canal levam `canal`. O canal tem uma conversa só, entregue a todos os coletores que o têm; guarde até que mensagem cada um recebeu.
+
+**API** (só com `TOKEN_API`, 24+ caracteres, diferente do `TOKEN_COLETOR`; sem ela, 404): `POST …/api/v1/mensagens`, `GET …/api/v1/mensagens/<id>`, `GET …/api/v1/mensagens?depois=<id>`, `GET …/api/v1/coletores` e `GET …/api/v1/canais`, com `Authorization: Bearer`. Com `TOKEN_COMANDOS` (outro token; exige `ADMIN_SENHA`), também `…/api/v1/aparelhos` e `…/api/v1/comandos`. Formato no `README.md`.
+
+**Painel dos aparelhos** (só com `ADMIN_SENHA`; o app funciona sem ele): o `entrar` do coletor pode trazer `gerencia` (`{"chave":"<64 hex>","perfil":"operador"}`); o `ok` responde `"gerencia":"aprovado"`, `"pendente"` ou `"cheio"`, e `{"tipo":"gerenciaEstado","estado":"…"}` avisa quando muda. Ao aparelho aprovado vai `{"tipo":"gerencia","bilhete":"<64 hex>","metodo","rota","consulta","quem","perfil","tamanho"}`; ele busca o corpo com `GET …/aparelhos/canal/<bilhete>` (se `tamanho` > 0) e entrega a resposta com `POST` no mesmo endereço, com o status em `X-Status`. O aparelho manda `{"tipo":"gerenciaResumo","resumo":{…}}` a cada 2 minutos. Não recrie esta parte sem a pasta: use `gerencia.js`.
 
 Uma segunda conexão com o mesmo `id` substitui a primeira. O coletor recebe o `ok` antes das mensagens pendentes.
 

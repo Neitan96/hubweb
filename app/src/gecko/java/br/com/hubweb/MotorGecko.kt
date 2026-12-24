@@ -1,7 +1,7 @@
 package br.com.hubweb
 
 import android.content.Context
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
@@ -20,17 +20,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,7 +59,13 @@ import org.mozilla.geckoview.GeckoView
  */
 object MotorGecko {
     // O Gecko embutido é só arm64-v8a: em outros aparelhos (32 bits, emulador x86) o item abre no WebView.
-    val disponivel: Boolean = android.os.Build.SUPPORTED_ABIS.contains("arm64-v8a")
+    // No app padrão, só depois de baixado (GeckoPacote).
+    val disponivel: Boolean get() = GeckoPacote.disponivel
+
+    /** O motor já foi carregado neste processo? */
+    val iniciado: Boolean get() = runtime != null
+
+    private const val TODOS_OS_SITES = "<all_urls>"
 
     // Página de erro própria (sem rede, certificado...), no lugar da do Firefox: mensagem em português e botão de tentar de novo.
     private const val ERRO_PREFIXO = "data:text/html;charset=utf-8,%3C%21--hubweb-erro--%3E"
@@ -82,8 +83,27 @@ object MotorGecko {
         return "data:text/html;charset=utf-8," + java.net.URLEncoder.encode(html, "UTF-8").replace("+", "%20")
     }
 
-    private class Sessao(val session: GeckoSession, val perfil: String?) {
+    private class Sessao(val session: GeckoSession, val perfil: String?, val injeta: Boolean) {
+        /** Identifica esta abertura para a extensão: cada valor é gravado uma vez só. */
+        val marca: String = java.util.UUID.randomUUID().toString()
+        /** Os valores gravados nesta abertura; se mudarem, o sistema é aberto de novo. */
+        var valores = ""
+        /** Os cookies vão uma vez só: depois disso a página é dona deles. */
+        var cookiesEntregues = false
+        /** Caiu vezes demais: mostra o aviso com o botão, em vez de reabrir sozinho. */
+        var caiu by mutableStateOf(false)
+        /** A extensão falou nesta sessão, e a medição da página atual chegou por ela. */
+        var extensaoFalou = false
+        var mediu = false
+        var comecouEm = 0L
+        var viuEm = 0L
         var podeVoltar by mutableStateOf(false)
+        var enderecoAtual: String? = null
+        /** null = a primeira página já apareceu. */
+        var etapa by mutableStateOf<GeckoAbertura.Etapa?>(GeckoAbertura.Etapa.MOTOR)
+        /** O endereço que o app pediu para abrir (não um quadro nem um redirecionamento). */
+        var pedida = ""
+        val abertura = GeckoAbertura(android.os.SystemClock::elapsedRealtime)
         // Canais com o relay.js de cada quadro da página (digitar o que o teclado não mapeia); o do campo focado é que age.
         val portas = java.util.concurrent.CopyOnWriteArrayList<WebExtension.Port>()
     }
@@ -101,24 +121,91 @@ object MotorGecko {
     private val main = Handler(Looper.getMainLooper())
     private val sessoes = HashMap<String, Sessao>()
     private var atual: Sessao? = null
+    /** Quando uma página abriu a última caixa de diálogo, que a deixa parada; 0 = nenhuma. */
+    private var dialogoEm = 0L
+    /** Muda quando o sistema da tela caiu e precisa de uma sessão nova. */
+    private var geracao by mutableStateOf(0)
+    private val reabrir = FreioReabertura()
+    private var avisouExtensao = false
 
     /** Apaga cookies, cache e dados do Gecko só dos hosts deste sistema, e recarrega a sessão dele na próxima abertura. */
     fun limparSistema(item: AppItem) {
-        val rt = runtime ?: return
-        for (h in item.hosts()) rt.storageController.clearDataFromHost(h, org.mozilla.geckoview.StorageController.ClearFlags.ALL)
-        sessoes.remove(item.id)?.session?.close()
+        listOf(item.id, "popup:" + item.id).forEach { sessoes.remove(it)?.session?.close() }
+        if (runtime == null) { item.hosts().forEach(::limparDepois); return }
+        item.hosts().forEach { limparHost(it) }
     }
 
-    /** Apaga cookies, cache e dados dos sites do Gecko (reset do aparelho). Sem o motor iniciado não há o que apagar. */
+    // ---- limpeza: roda em segundo plano no Gecko; a página nova espera, senão disputa com ela e pode perder a conexão.
+    private var limpezas = 0
+    private val aposLimpeza = ArrayList<() -> Unit>()
+
+    private fun acompanhar(r: GeckoResult<Void>) {
+        limpezas++
+        var acabou = false
+        fun fim() {
+            if (acabou) return
+            acabou = true
+            if (--limpezas > 0) return
+            val l = ArrayList(aposLimpeza); aposLimpeza.clear(); l.forEach { it() }
+        }
+        r.accept({ fim() }, { fim() })
+        main.postDelayed({ fim() }, 15_000)
+    }
+
+    private fun semLimpeza(acao: () -> Unit) { if (limpezas == 0) acao() else aposLimpeza += acao }
+
+    // Pedida com o motor parado: os dados estão no disco, e a limpeza é feita assim que ele iniciar ("*" = tudo).
+    private fun arquivoLimpar(ctx: Context) = java.io.File(ctx.filesDir, "gecko-limpar")
+    private fun limparDepois(host: String) {
+        val ctx = activity ?: return
+        if (disponivel && host.isNotEmpty()) runCatching { arquivoLimpar(ctx).appendText(host + "\n") }
+    }
+    private fun limparPendentes(ctx: Context) {
+        val f = arquivoLimpar(ctx)
+        val hosts = runCatching { f.readLines() }.getOrNull()?.filter { it.isNotBlank() }?.distinct().orEmpty()
+        if (hosts.isEmpty()) return
+        if ("*" in hosts) limparDados() else hosts.forEach { limparHost(it) }
+        f.delete()
+    }
+
+    /** Apaga os dados de [host] no Gecko, em todas as sessões; false = o motor ainda não foi iniciado. */
+    fun limparHost(host: String): Boolean {
+        val rt = runtime ?: return false
+        if (host.isNotEmpty()) acompanhar(rt.storageController.clearDataFromHost(host, org.mozilla.geckoview.StorageController.ClearFlags.ALL))
+        return true
+    }
+
+    /** O colaborador saiu: as sessões que receberam valores dele são fechadas. */
+    fun descartarInjetados() {
+        sessoes.filterValues { it.injeta }.keys.toList().forEach { sessoes.remove(it)?.session?.close() }
+    }
+
+    /** Apaga cookies, cache e dados de todos os sites do Gecko e fecha as páginas que ficaram abertas. */
     fun limparDados() {
-        runtime?.storageController?.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL)
+        sessoes.values.forEach { it.session.close() }
+        sessoes.clear()
+        val rt = runtime ?: return limparDepois("*")
+        acompanhar(rt.storageController.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL))
     }
 
-    private fun runtime(ctx: Context): GeckoRuntime = runtime ?: GeckoRuntime.create(
-        ctx.applicationContext,
-        GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(BuildConfig.DEBUG).build(),
-    ).also { runtime = it }
+    /** Só os arquivos em cache: cookies e dados dos sistemas ficam. */
+    fun limparCache() {
+        runtime?.let { acompanhar(it.storageController.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES)) }
+    }
 
+    private fun runtime(ctx: Context): GeckoRuntime = runtime ?: run {
+        GeckoPacote.vaiAbrir(ctx)
+        GeckoRuntime.create(
+            ctx.applicationContext,
+            GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(BuildConfig.DEBUG).build(),
+        )
+    }.also { runtime = it; limparPendentes(ctx); Injetor.pendentesGecko() }
+
+    /** Deixa o motor e a extensão prontos antes de alguém abrir um sistema. */
+    fun aquecer(ctx: Context) {
+        if (!disponivel || iniciado) return
+        comExtensao(ctx) { runtime?.warmUp() }
+    }
 
     private fun aviso(msg: String) {
         activity?.let { a -> a.runOnUiThread { Toast.makeText(a, msg, Toast.LENGTH_LONG).show() } }
@@ -210,6 +297,7 @@ object MotorGecko {
             GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
             val a = activity ?: return GeckoResult.fromValue(p.dismiss())
             val r = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            dialogoEm = android.os.SystemClock.elapsedRealtime()
             a.runOnUiThread {
                 val campo = EditText(a).apply { setText(p.defaultValue.orEmpty()); setSingleLine() }
                 val b = AlertDialog.Builder(a).setMessage(p.message).setView(campo)
@@ -229,6 +317,7 @@ object MotorGecko {
         cancelar: () -> GeckoSession.PromptDelegate.PromptResponse,
     ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
         val a = activity ?: return GeckoResult.fromValue(cancelar())
+        dialogoEm = android.os.SystemClock.elapsedRealtime()
         val r = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
         a.runOnUiThread {
             val b = AlertDialog.Builder(a).setMessage(msg).setPositiveButton(android.R.string.ok) { _, _ -> r.complete(ok()) }
@@ -281,11 +370,65 @@ object MotorGecko {
         if (!primeira) return
         fun liberar() {
             extensaoPronta = true
+            GeckoPacote.motorSubiu(ctx)
             val l = ArrayList(aguardando); aguardando.clear(); l.forEach { it() }
         }
         runtime(ctx).webExtensionController
             .ensureBuiltIn("resource://android/assets/hubweb-ext/", "hubweb@hubweb.com.br")
-            .accept({ ext -> extensao = ext; liberar() }, { _ -> liberar() })
+            .accept({ ext -> extensao = ext; if (ext == null) liberar() else liberarSites(ctx, ext) { liberar() } }, { e ->
+                AppLog.historico("gecko → a extensão do HubWeb não entrou: ${e?.message}")
+                liberar()
+            })
+    }
+
+    /** O Gecko só dá o acesso aos sites na primeira instalação da extensão; sem ele, ela não roda em nenhuma página. */
+    private fun liberarSites(ctx: Context, ext: WebExtension, pronto: () -> Unit) {
+        if (TODOS_OS_SITES in ext.metaData.grantedOptionalOrigins) { pronto(); return }
+        runtime(ctx).webExtensionController.addOptionalPermissions(ext.id, emptyArray(), arrayOf(TODOS_OS_SITES), emptyArray()).accept(
+            { AppLog.historico("gecko → a extensão do HubWeb estava sem acesso aos sites; liberado"); pronto() },
+            { e -> AppLog.historico("gecko → a extensão do HubWeb segue sem acesso aos sites: ${e?.message}"); pronto() },
+        )
+    }
+
+    /** O processo da página acabou: a sessão não serve mais. Se estava na tela, abre outra. */
+    private fun caiu(ctx: Context, item: AppItem, s: Sessao) {
+        sessoes.values.removeAll { it === s }
+        s.abertura.desistir()
+        s.etapa = null
+        val naTela = atual === s || sessaoAtiva === s
+        if (naTela) { if (reabrir.pode(item.id, android.os.SystemClock.elapsedRealtime())) geracao++ else s.caiu = true }
+        GeckoQueda.descobrir(ctx.applicationContext) { m, detalhe ->
+            // Sem motivo registrado e fora da tela, o mais comum é o app ter sido fechado: fica no histórico, sem virar falha.
+            if (m.falha && (naTela || detalhe != null)) AppLog.registrar("motor_crash", item.nome, m.texto, null, JSONObject().put("motor", "gecko").put("tipo", m.tipo).put("naTela", naTela).put("android", detalhe ?: JSONObject.NULL))
+            else AppLog.historico("${item.nome} no Gecko → ${m.texto}" + (detalhe?.let { " · $it" } ?: ""))
+        }
+    }
+
+    // ---- lentidão: quem mede é a extensão (tempo.js); se a medida dela não vier, vale o tempo total visto pelo app.
+    private fun medidaDoApp(item: AppItem, tipo: String, url: String, ms: Long, completa: Long = 0) =
+        Lentidao.medida(item, "gecko", JSONObject().put("t", tipo).put("url", url).put("terminou", true).put("totalMs", ms).put("completaMs", completa).toString(), 0)
+
+    private fun paginaComecou(item: AppItem, s: Sessao, url: String) {
+        s.mediu = false
+        s.viuEm = 0L
+        s.comecouEm = if (sessaoAtiva === s) android.os.SystemClock.elapsedRealtime() else 0L
+        if (url.startsWith("http")) medidaDoApp(item, "inicio", url, 0)
+    }
+
+    private fun paginaTerminou(item: AppItem, s: Sessao) {
+        val de = s.comecouEm
+        val url = s.enderecoAtual ?: return
+        if (de == 0L || sessaoAtiva !== s || !url.startsWith("http") || Lentidao.regra() == null) return
+        val completa = android.os.SystemClock.elapsedRealtime() - de
+        val ms = if (s.viuEm > de) s.viuEm - de else completa
+        main.postDelayed({
+            if (s.mediu || s.comecouEm != de) return@postDelayed
+            medidaDoApp(item, "pagina", url, ms, completa)
+            if (!avisouExtensao) {
+                avisouExtensao = true
+                AppLog.historico("gecko → a extensão do HubWeb " + (if (s.extensaoFalou) "não mandou a medição" else "não respondeu") + " em ${item.nome} (versão ${extensao?.metaData?.version ?: "nenhuma"}); vale só o tempo total")
+            }
+        }, 3_000)
     }
 
     private fun delegado(item: AppItem, nova: Sessao) = object : WebExtension.MessageDelegate {
@@ -302,12 +445,37 @@ object MotorGecko {
             val m = message as? JSONObject ?: return null
             val href = m.optString("href")
             if (!runCatching { item.allows(Uri.parse(href)) }.getOrDefault(false)) return null
+            nova.extensaoFalou = true
             when (m.optString("t")) {
                 "cfg" -> {
                     val arr = JSONArray()
                     item.capturas.filter { it.tipo != "cracha" }.forEach { arr.put(JSONObject(it.json)) }
-                    return GeckoResult.fromValue(JSONObject().put("cfgs", arr) as Any)
+                    val r = JSONObject().put("cfgs", arr)
+                    Lentidao.regra()?.let { r.put("tempo", it.paraScript()) }
+                    if (item.imprimir != null) r.put("imp", true)
+                    if (item.acessibilidade != null) r.put("acess", Acessibilidade.paraScript(item))
+                    Injetor.paraGecko(item, href, m.optBoolean("topo"), nova.marca, !nova.cookiesEntregues)?.let {
+                        if (it.has("cookies")) nova.cookiesEntregues = true
+                        r.put("inj", it)
+                    }
+                    // Em texto: o Gecko não sabe entregar um JSONObject como resposta, e a perde sem avisar.
+                    return GeckoResult.fromValue(r.toString())
                 }
+                "imprimir" -> {
+                    if (item.imprimir == null) return null
+                    val r = GeckoResult<Any>()
+                    main.post { ImpressaoPonte.atender(activity ?: return@post r.complete("{\"ok\":false,\"resultado\":\"o app fechou\"}"), item, m.optString("pedido")) { r.complete(it) } }
+                    return r
+                }
+                "valor" -> Injetor.doGecko(item, m)
+                "tempo" -> m.optString("medida").takeIf { it.length in 1..8_000 }?.let { t ->
+                    main.post {
+                        if (sender.isTopLevel && runCatching { JSONObject(t).optString("t") }.getOrNull() == "pagina") nova.mediu = true
+                        Lentidao.medida(item, "gecko", t, dialogoEm)
+                    }
+                }
+                "falhaTempo" -> AppLog.historico("gecko → a extensão do HubWeb falhou em ${item.nome}: ${m.optString("texto").take(160)}")
+                "falha" -> AppLog.historico("injeção em ${item.nome} → ${m.optString("texto").take(160)}")
                 "report" -> {
                     val idx = m.optInt("idx", -1)
                     val cfg = item.capturas.getOrNull(idx) ?: return null
@@ -325,14 +493,14 @@ object MotorGecko {
     private fun sessao(ctx: Context, item: AppItem, urlInicial: String, popup: Boolean = false): Sessao =
         sessoes.getOrPut(((if (popup) "popup:" else "") + item.id).also { chave ->
             // A lista mudou o grupo de sessão do sistema: a sessão antiga não serve mais.
-            sessoes[chave]?.takeIf { it.perfil != Sessoes.nome(item) }?.let { sessoes.remove(chave); it.session.close() }
+            sessoes[chave]?.takeIf { it.perfil != Sessoes.nome(item) || (it.valores.isNotEmpty() && it.valores != Injetor.marca(item)) }?.let { sessoes.remove(chave); it.session.close() }
         }) {
         val settings = GeckoSessionSettings.Builder().apply {
             item.userAgent?.let { userAgentOverride(it) }
             Sessoes.nome(item)?.let { contextId(it) }
         }.build()
         val s = GeckoSession(settings)
-        val nova = Sessao(s, Sessoes.nome(item))
+        val nova = Sessao(s, Sessoes.nome(item), Injetor.usa(item))
         s.navigationDelegate = object : GeckoSession.NavigationDelegate {
             /**
              * Mesma regra do WebView: a página principal só navega para endereços de `urlPermitida` (e https, salvo
@@ -361,12 +529,27 @@ object MotorGecko {
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? = null
 
+            override fun onLocationChange(
+                session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean,
+            ) {
+                nova.enderecoAtual = url
+            }
+
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 nova.podeVoltar = canGoBack
             }
 
             override fun onLoadError(session: GeckoSession, uri: String?, error: org.mozilla.geckoview.WebRequestError):
                 GeckoResult<String>? {
+                val deRede = error.category == org.mozilla.geckoview.WebRequestError.ERROR_CATEGORY_NETWORK ||
+                    error.code == org.mozilla.geckoview.WebRequestError.ERROR_UNKNOWN_HOST
+                if (nova.abertura.falhou(deRede)) {
+                    nova.etapa = nova.abertura.etapa
+                    AppLog.historico("${item.nome} no Gecko → erro ${error.code}; tentando de novo")
+                    main.postDelayed({ if (session.isOpen) pedir(nova, nova.pedida) }, 1_500)
+                    return GeckoResult.fromValue(paginaErro(item.nome, uri, error.code))
+                }
+                if (!nova.abertura.terminou) { nova.abertura.desistir(); nova.etapa = null; GeckoPacote.motorSubiu(ctx) } // mostra a página de erro
                 AppLog.registrar(
                     "rede", item.nome, "erro ${error.code} (categoria ${error.category})", uri,
                     JSONObject().put("motor", "gecko").put("codigo", error.code).put("categoria", error.category)
@@ -377,23 +560,54 @@ object MotorGecko {
         }
         s.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = baixar(item, response)
-            override fun onCrash(session: GeckoSession) = AppLog.registrar("motor_crash", item.nome, "o processo do Gecko caiu", null, JSONObject().put("motor", "gecko").put("tipo", "crash"))
-            override fun onKill(session: GeckoSession) = AppLog.registrar("motor_crash", item.nome, "o Android encerrou o Gecko (pouca memória)", null, JSONObject().put("motor", "gecko").put("tipo", "kill"))
+            override fun onCrash(session: GeckoSession) = caiu(ctx, item, nova)
+            override fun onKill(session: GeckoSession) = caiu(ctx, item, nova)
+            override fun onFirstContentfulPaint(session: GeckoSession) { nova.viuEm = android.os.SystemClock.elapsedRealtime(); apareceu(ctx, item, nova) }
+        }
+        s.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) { nova.abertura.comecou(url); paginaComecou(item, nova, url) }
+            override fun onPageStop(session: GeckoSession, success: Boolean) { if (success) { apareceu(ctx, item, nova); paginaTerminou(item, nova) } }
         }
         s.promptDelegate = prompts(item)
         s.permissionDelegate = permissoes(item)
-        s.open(runtime(ctx))
+        val rt = runtime(ctx)
+        GeckoPacote.vaiAbrir(ctx)
+        s.open(rt)
         // Só carrega a página depois que a extensão estiver instalada, para ela valer já na primeira página.
         comExtensao(ctx) {
             extensao?.let { s.webExtensionController.setMessageDelegate(it, delegado(item, nova), "hubweb") }
-            s.loadUri(urlInicial)
+            nova.abertura.motorPronto()
+            nova.etapa = nova.abertura.etapa
+            Injetor.preparar(ctx, item) {
+                semLimpeza {
+                    nova.valores = Injetor.marca(item)
+                    if (s.isOpen) pedir(nova, urlInicial)
+                }
+            }
         }
         nova
+    }
+
+    private fun pedir(s: Sessao, url: String) {
+        s.pedida = url
+        s.abertura.pediuPagina()
+        s.etapa = s.abertura.etapa
+        s.session.loadUri(url)
+    }
+
+    private fun apareceu(ctx: Context, item: AppItem, s: Sessao) {
+        val resumo = s.abertura.apareceu() ?: return
+        s.etapa = null
+        GeckoPacote.abriu(ctx, resumo)
+        AppLog.historico("${item.nome} no Gecko → abriu em $resumo")
     }
 
     // A GeckoView que está na tela agora (a da tela ou a do popup): é nela que o leitor do coletor "digita".
     private var viewAtiva: GeckoView? = null
     private var sessaoAtiva: Sessao? = null
+    /** A página por baixo do pop-up: volta a ser a ativa quando ele fecha. */
+    private var viewDaTela: GeckoView? = null
+    private var sessaoDaTela: Sessao? = null
 
     /**
      * Digita o texto no campo focado da página, como um teclado (o leitor do coletor entrega o código por Ctrl+V,
@@ -430,6 +644,31 @@ object MotorGecko {
         return ok
     }
 
+    private var itemDaTela: AppItem? = null
+
+    /** A escala do texto é uma só para o motor: vale a do sistema que está na frente. */
+    private fun escalaTexto(item: AppItem?) {
+        val f = (item?.let { Acessibilidade.de(it).escala } ?: 100) / 100f
+        runtime?.settings?.let { if (it.fontSizeFactor != f) runCatching { it.setFontSizeFactor(f) } }
+    }
+
+    /** O usuário mudou a acessibilidade de [item]: vale já nas páginas abertas dele. */
+    fun acessibilidade(item: AppItem) {
+        escalaTexto(item)
+        val msg = JSONObject().put("t", "acess").put("cfg", Acessibilidade.paraScript(item))
+        listOfNotNull(sessoes[item.id], sessoes["popup:" + item.id]).flatMap { it.portas }.forEach { runCatching { it.postMessage(msg) } }
+    }
+
+    /** Foto da página na tela; false se não há nenhuma. */
+    fun capturar(pronto: (android.graphics.Bitmap?) -> Unit): Boolean {
+        val v = viewAtiva?.takeIf { it.isShown } ?: return false
+        v.capturePixels().accept({ pronto(it) }, { pronto(null) })
+        return true
+    }
+
+    /** Endereço da página na tela; null se não há. */
+    fun endereco(): String? = atual?.enderecoAtual
+
     /** Volta uma página; false se não houver para onde voltar (aí o app fecha o sistema). */
     fun voltar(): Boolean {
         val a = atual ?: return false
@@ -452,7 +691,11 @@ object MotorGecko {
         onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null,
     ) {
         val ctx = LocalContext.current
-        val s = remember(item.id) { sessao(ctx, item, urlInicial, popup = true) }
+        val s = remember(item.id, geracao) { sessao(ctx, item, urlInicial, popup = true) }
+        DisposableEffect(s) {
+            escalaTexto(item)
+            onDispose { escalaTexto(itemDaTela) }
+        }
         Dialog(
             onDismissRequest = { if (s.podeVoltar) s.session.goBack() else onClose() },
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
@@ -465,19 +708,28 @@ object MotorGecko {
                     ) {
                         Text(item.nome, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                        if (item.barraAtualizar) IconButton(onClick = { s.session.reload() }) { Icon(Icons.Filled.Refresh, "Atualizar página") }
-                        if (item.barraInicio) IconButton(onClick = { s.session.loadUri(urlInicial) }) { Icon(Icons.Filled.Home, "Página inicial") }
-                        BotaoTeclado(item)
-                        BotaoConversa()
-                        onScan?.let { scan -> IconButton(onClick = scan) { Icon(painterResource(R.drawable.ic_qr_scan), "Ler código com a câmera") } }
-                        onUser?.let { user -> IconButton(onClick = user) { Icon(Icons.Filled.Person, "Trocar usuário") } }
+                        val (principais, outros) = Barra.dividir(
+                            listOfNotNull(
+                                if (item.barraAtualizar) botaoAtualizar { s.session.reload() } else null,
+                                if (item.barraInicio) botaoInicio { s.session.loadUri(urlInicial) } else null,
+                                botaoTeclado(item), botaoAcessibilidade(item), botaoConversa(),
+                                onScan?.let { botaoLeitor(it) }, onUser?.let { botaoUsuario(it) },
+                            ),
+                            item.barraPrincipais,
+                        ) { it.id }
+                        principais.forEach { BotaoNaBarra(it) }
+                        MaisOpcoes(outros)
                         IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Fechar") }
                     }
-                    AndroidView(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    key(s) { AndroidView(
+                        modifier = Modifier.fillMaxSize(),
                         factory = { c -> HubGeckoView(c, item).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
-                        onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() },
-                    )
+                        onRelease = { if (viewAtiva === it) { viewAtiva = viewDaTela; sessaoAtiva = sessaoDaTela }; it.releaseSession() },
+                    ) }
+                    s.etapa?.let { GeckoCarregando(item.nome, it) }
+                    if (s.caiu) GeckoCaiu(item.nome) { geracao++ }
+                    }
                 }
             }
         }
@@ -489,10 +741,12 @@ object MotorGecko {
         onScan: (() -> Unit)? = null, onUser: (() -> Unit)? = null, onAuto: AutoBotao? = null,
     ) {
         val ctx = LocalContext.current
-        val s = remember(item.id) { sessao(ctx, item, urlInicial) }
+        val s = remember(item.id, geracao) { sessao(ctx, item, urlInicial) }
         DisposableEffect(s) {
             atual = s
-            onDispose { if (atual === s) atual = null }
+            itemDaTela = item
+            escalaTexto(item)
+            onDispose { if (atual === s) { atual = null; itemDaTela = null; escalaTexto(null) } }
         }
         // A mesma barra do WebView (posição, botões e visibilidade vêm do item).
         TelaComBarra(
@@ -505,11 +759,13 @@ object MotorGecko {
             onUser = onUser,
             onAuto = onAuto,
         ) {
-            AndroidView(
+            key(s) { AndroidView(
                 modifier = Modifier.fillMaxSize(),
-                factory = { c -> HubGeckoView(c, item).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
-                onRelease = { if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() }, // a sessão continua viva para quando o sistema for aberto de novo
-            )
+                factory = { c -> HubGeckoView(c, item).apply { setSession(s.session); viewAtiva = this; sessaoAtiva = s; viewDaTela = this; sessaoDaTela = s; setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false } } },
+                onRelease = { if (viewDaTela === it) { viewDaTela = null; sessaoDaTela = null }; if (viewAtiva === it) { viewAtiva = null; sessaoAtiva = null }; it.releaseSession() }, // a sessão continua viva para quando o sistema for aberto de novo
+            ) }
+            s.etapa?.let { GeckoCarregando(item.nome, it) }
+            if (s.caiu) GeckoCaiu(item.nome) { geracao++ }
         }
     }
 }
@@ -525,6 +781,6 @@ private class HubGeckoView(context: android.content.Context, private val item: A
 
     override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
         val original = super.onCreateInputConnection(outAttrs)
-        return Teclado.conexao(this, Teclado.modo(item), outAttrs) { original }
+        return Teclado.conexao(this, Teclado.modo(item), item.tecladoBloqueio, outAttrs) { original }
     }
 }

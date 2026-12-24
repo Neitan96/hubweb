@@ -27,3 +27,18 @@ Thumbs.db
 
 # Segredos do servidor de chat
 servidor-conversa/.env
+
+# Skills de terceiros (dweinstein/mobile-security-skills, sem licença declarada): ficam só na máquina, não são redistribuídas
+.claude/skills/auth-assessment/
+.claude/skills/code-quality-scan/
+.claude/skills/crypto-review/
+.claude/skills/masvs-checklist/
+.claude/skills/maswe-mapper/
+.claude/skills/mobile-pentest-plan/
+.claude/skills/mobile-threat-model/
+.claude/skills/network-security-check/
+.claude/skills/platform-interaction-review/
+.claude/skills/privacy-audit/
+.claude/skills/resilience-assessment/
+.claude/skills/secure-mobile-dev-guide/
+.claude/skills/secure-storage-audit/

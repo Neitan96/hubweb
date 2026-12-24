@@ -5,6 +5,17 @@ services:
     environment:
       TOKEN_COLETOR: ${TOKEN_COLETOR:?defina no .env}
       SENHA_PAINEL: ${SENHA_PAINEL:?defina no .env}
+      TOKEN_API: ${TOKEN_API:-}
+      TOKEN_COMANDOS: ${TOKEN_COMANDOS:-}
+      PERFIL_COMANDOS: ${PERFIL_COMANDOS:-operador}
+      ADMIN_SENHA: ${ADMIN_SENHA:-}
+      SESSAO_MINUTOS: ${SESSAO_MINUTOS:-30}
+      IPS_PAINEIS: ${IPS_PAINEIS:-}
+      IPS_APARELHOS: ${IPS_APARELHOS:-}
+      PROXIES: ${PROXIES:-1}
+      MAPA_URL: ${MAPA_URL:-}
+      MAPA_CREDITO: ${MAPA_CREDITO:-© OpenStreetMap}
+      COBERTURA_DIAS: ${COBERTURA_DIAS:-90}
     # Só para o proxy desta máquina. Se o proxy é um contêiner, tire "ports" e coloque os dois na mesma rede.
     ports:
       - "127.0.0.1:8080:8080"

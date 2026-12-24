@@ -1,0 +1,7 @@
+{
+  "monitoramento": { "lentidao": { "paginaSegundos": 2, "chamadaSegundos": 2, "travamentoSegundos": 2 } },
+  "apps": [
+    { "nome": "Teste no Gecko", "urlInicial": "https://www.whatismybrowser.com/", "motor": "gecko" },
+    { "nome": "Teste no WebView", "urlInicial": "https://www.whatismybrowser.com/", "motor": "webview" }
+  ]
+}

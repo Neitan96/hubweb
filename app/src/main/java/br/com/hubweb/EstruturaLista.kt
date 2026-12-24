@@ -25,6 +25,8 @@ object EstruturaLista {
 
         val aparelho = r.optJSONObject("aparelho")
         mover(aparelho, "nome", "nomeDispositivo")
+        mover(aparelho, "grupo", "grupoDispositivo")
+        mover(aparelho, "etiquetas", "etiquetasDispositivo")
         mover(aparelho, "desativacao", "desativacao")
         mover(aparelho, "remocao", "remocao")
 
@@ -44,7 +46,13 @@ object EstruturaLista {
         mover(sistemas, "motor", "motorPadrao")
         mover(sistemas, "teclado", "tecladoPadrao")
         mover(sistemas, "tecladoBotao", "tecladoBotaoPadrao")
+        mover(sistemas, "acessibilidade", "acessibilidadePadrao")
+        mover(sistemas, "barra", "barraPadrao")
+        mover(sistemas, "atalhos", "atalhosPadrao")
+        mover(sistemas, "imprimir", "imprimirPadrao")
+        mover(sistemas, "tecladoBloqueio", "tecladoBloqueioPadrao")
         mover(sistemas, "webviewMinimo", "webviewMinimo")
+        mover(sistemas, "prepararGecko", "prepararGecko")
         mover(sistemas, "atualizacaoAuto", "atualizacaoAutoPadrao")
         mover(sistemas, "abrirAoEntrar", "abrirAoEntrar")
         mover(sistemas, "abertos", "sistemasAbertos")
@@ -66,6 +74,9 @@ object EstruturaLista {
         mover(monitoramento, "telemetria", "telemetria")
         mover(monitoramento, "eventos", "eventos")
         mover(monitoramento, "uso", "uso")
+        mover(monitoramento, "webhooks", "webhooks")
+        mover(monitoramento, "lentidao", "lentidao")
+        mover(monitoramento, "cobertura", "cobertura")
         mover(monitoramento, "alertas", "alertas_servidor")
         // O alerta de relógio desajustado só avisa, por isso fica junto dos outros alertas; o leitor o procura em seguranca.relogio.
         monitoramento?.optJSONObject("alertas")?.takeIf { !it.isNull("desvioRelogioMinutos") }?.let { alertas ->

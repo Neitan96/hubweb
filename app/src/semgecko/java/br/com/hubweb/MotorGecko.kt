@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
  */
 object MotorGecko {
     const val disponivel = false
+    const val iniciado = false
     var tracker: Variaveis? = null
     var activity: MainActivity? = null
 
@@ -28,6 +29,10 @@ object MotorGecko {
     /** Volta uma página; false se não houver para onde voltar (aí o app fecha o sistema). */
     fun voltar(): Boolean = false
 
+    fun capturar(pronto: (android.graphics.Bitmap?) -> Unit): Boolean = false
+
+    fun endereco(): String? = null
+
     fun recarregar(url: String?): Boolean = false
 
     fun digitar(texto: String): Boolean = false
@@ -35,6 +40,16 @@ object MotorGecko {
     fun digitarComSufixo(texto: String, sufixo: String): Boolean = false
 
     fun limparDados() {}
+
+    fun aquecer(ctx: android.content.Context) {}
+
+    fun limparCache() {}
+
+    fun acessibilidade(item: AppItem) {}
+
+    fun limparHost(host: String): Boolean = true
+
+    fun descartarInjetados() {}
 
     fun limparSistema(item: AppItem) {}
 }

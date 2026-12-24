@@ -36,7 +36,7 @@ class NovaVersao(
     val url: String,
     val sha256: String,
     val notas: String?,
-    /** Variante do APK: com (true) ou sem Gecko. */
+    /** Variante do APK: completo, com o Gecko dentro (true), ou padrão. */
     val gecko: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
@@ -72,7 +72,7 @@ object UpdateStatus {
  * O Android só aceita o APK se for assinado com a mesma chave do app instalado.
  *
  * A lista só liga/desliga e regula a verificação (`atualizacao.app`) e escolhe a variante (`gecko`); o endereço e a versão
- * não vêm dela. Cada Release tem o APK com Gecko (`.apk`) e o sem Gecko ([SUFIXO_SEM_GECKO]); trocar de variante vale
+ * não vêm dela. Cada Release tem o APK padrão (`HubWeb-X.Y.Z.apk`) e o completo, com o Gecko dentro (`-completo.apk`); trocar de variante vale
  * mesmo sem versão nova.
  * Em versão publicada na Play Store, retire este arquivo, a permissão REQUEST_INSTALL_PACKAGES e os receivers do manifesto.
  */
@@ -90,7 +90,7 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
     val codigoInstalado: Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
 
-    /** Esta instalação tem o Gecko? (É a variante da build, mesmo em aparelho em que ele não funciona.) */
+    /** O APK instalado traz o Gecko embutido? O app padrão responde false mesmo com o Gecko baixado ([GeckoPacote]). */
     val geckoInstalado: Boolean = BuildConfig.GECKO
     /** Variante que a lista pede (`atualizacao.app.gecko`); sem a chave, a instalada. */
     val geckoPedido: Boolean get() = regra.gecko ?: geckoInstalado
@@ -104,7 +104,7 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
     val soTroca: Boolean get() = nova?.let { !maior(it.versao, versaoInstalada) } == true
 
     val regra: RegraAtualizacao get() = repo.atualizacao.app
-    val ativo: Boolean get() = regra.ativo
+    val ativo: Boolean get() = regra.ativo && !BuildConfig.PROVA // a versão de prova não troca de lugar com a publicada
     /** Pode verificar e instalar sozinho (aviso no hub, device owner)? Com `somenteConfiguracoes`, só pelas Configurações. */
     val automatico: Boolean get() = !regra.somenteConfiguracoes
     /** Este aparelho já entra na liberação em etapas (`atualizacao.app.rollout`)? Sem o bloco, todos entram. */
@@ -144,13 +144,14 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
     /**
      * Consulta o GitHub. `force` é o botão das configurações: ignora o intervalo e os gatilhos. Sem `force`, só consulta
      * se a regra `atualizacao.app` permitir o gatilho (`"abrir"` ou `"hub"`) e o intervalo mínimo (guardado no aparelho)
-     * já tiver passado.
+     * já tiver passado. [GATILHO_AVISO] (a telemetria avisou) passa por cima dos dois, no máximo a cada 5 minutos. Devolve
+     * false se não consultou; [fim] diz se a consulta deu certo.
      */
-    fun verificar(force: Boolean = false, gatilho: String = "abrir") {
+    fun verificar(force: Boolean = false, gatilho: String = "abrir", fim: ((Boolean) -> Unit)? = null): Boolean {
         val r = regra
         if ((!ativo && !urgente) || verificando || baixando || agendado) {
             if (!ativo && !urgente) achadaUltima = null
-            return
+            return false
         }
         val pedido = geckoPedido
         // A lista mudou a variante desde a última consulta: não espera o intervalo.
@@ -158,9 +159,10 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
         val agora = System.currentTimeMillis()
         val ultima = prefs.appTentativaEm
         fun recente(ms: Long) = ultima != 0L && (agora - ultima) in 0 until ms
-        if (force) { if (recente(5_000)) return }
-        else if (r.somenteConfiguracoes && !urgente) return
-        else if (gatilho !in r.quando || (!mudouVariante && recente(r.intervaloSegundos * 1000L))) return
+        if (force) { if (recente(5_000)) return false }
+        else if (r.somenteConfiguracoes && !urgente) return false
+        else if (gatilho == GATILHO_AVISO) { if (recente(300_000)) return false } // o GitHub limita as consultas
+        else if (gatilho !in r.quando || (!mudouVariante && recente(r.intervaloSegundos * 1000L))) return false
         prefs.appTentativaEm = agora
         prefs.appTentativaGecko = pedido
         val atraso = if (force || r.espalharSegundos <= 0) 0L else Random.nextLong(r.espalharSegundos * 1000L + 1)
@@ -180,14 +182,17 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
                         else -> "O app já está na versão mais nova."
                     }
                     verificando = false
+                    fim?.invoke(true)
                 }
             } catch (e: Exception) {
                 main.post {
                     if (force) UpdateStatus.mensagem = "Não foi possível verificar: ${e.message ?: e.javaClass.simpleName}"
                     verificando = false
+                    fim?.invoke(false)
                 }
             }
         }
+        return true
     }
 
     /** Lê o último Release (não rascunho, não pré-lançamento) e acha o APK e o SHA-256. null = sem release utilizável. */
@@ -231,9 +236,9 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
             val nome = a.optString("name")
             val url = a.optString("browser_download_url")
             if (!daVariante(nome, gecko) || !url.startsWith("https://github.com/$REPO/releases/download/")) continue
-            // O SHA-256 escrito na descrição é o do APK com Gecko; o sem Gecko só vale com o `digest` do GitHub.
+            // O SHA-256 escrito na descrição é o do APK padrão; o completo só vale com o `digest` do GitHub.
             val sha = Regex("^sha256:([0-9a-fA-F]{64})$").find(a.optString("digest"))?.groupValues?.get(1)
-                ?: Regex("(?i)SHA-256[^0-9a-f]{0,12}([0-9a-f]{64})").find(corpo)?.groupValues?.get(1)?.takeIf { gecko }
+                ?: Regex("(?i)SHA-256[^0-9a-f]{0,12}([0-9a-f]{64})").find(corpo)?.groupValues?.get(1)?.takeIf { !gecko }
                 ?: continue
             return NovaVersao(versao, url, sha.lowercase(), limparNotas(corpo), gecko)
         }
@@ -245,12 +250,13 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
         .filter { l -> l.isNotBlank() && !l.contains("SHA-256", true) && !l.contains("Link de download", true) && !l.contains("Full Changelog", true) }
         .joinToString("\n").trim().take(500).takeIf { it.isNotEmpty() }
 
-    /** Baixa, confere e instala a versão nova. */
+    /** Baixa, confere e instala a versão mais nova (consulta o GitHub de novo antes: o que estava guardado pode ter ficado velho). */
     fun instalar() {
         val c = nova ?: return
         if (baixando || !disponivel) return
-        if (!deviceOwner && Build.VERSION.SDK_INT >= 26 && !app.packageManager.canRequestPackageInstalls()) {
+        if (!deviceOwner && !app.packageManager.canRequestPackageInstalls()) {
             UpdateStatus.mensagem = "Libere \"Instalar apps desconhecidos\" para o HubWeb na tela que abriu e toque em Atualizar de novo."
+            registrarFalha(prefs, c.versao, "falta liberar \"Instalar apps desconhecidos\" para o HubWeb")
             try {
                 app.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
@@ -261,19 +267,38 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
             return
         }
         baixando = true
-        progresso = 0
-        UpdateStatus.mensagem = "Baixando a atualização…"
+        progresso = -1
+        UpdateStatus.mensagem = "Conferindo a versão mais nova…"
+        val pedido = geckoPedido
         thread(name = "hubweb-update") {
+            var versao = c.versao
             try {
-                val arquivo = baixar(c)
-                verificarArquivo(arquivo, c)
+                // Sem resposta do GitHub (rede, limite de consultas), segue com a versão já encontrada.
+                val consultada = runCatching { consultarGitHub(pedido) }.getOrNull()
+                if (consultada != null) main.post {
+                    prefs.appVerificadoEm = System.currentTimeMillis()
+                    prefs.appNovaJson = consultada.toJson()
+                    achadaUltima = consultada
+                }
+                val alvo = paraInstalar(c, consultada, versaoInstalada, geckoInstalado, pedido)
+                if (alvo == null) {
+                    main.post { UpdateStatus.mensagem = "O app já está na versão mais nova." }
+                    return@thread
+                }
+                versao = alvo.versao
+                prefs.appInstalandoVersao = versao
+                main.post { progresso = 0; UpdateStatus.mensagem = "Baixando a versão ${alvo.versao}…" }
+                val arquivo = baixar(alvo)
+                verificarArquivo(arquivo, alvo.gecko)
                 main.post { UpdateStatus.mensagem = "Instalando…" }
                 entregarAoInstalador(arquivo)
                 main.post {
                     if (UpdateStatus.mensagem == "Instalando…") UpdateStatus.mensagem = "Aguardando o Android concluir a instalação…"
                 }
             } catch (e: Exception) {
-                main.post { UpdateStatus.mensagem = "Falha na atualização: ${e.message ?: e.javaClass.simpleName}" }
+                val erro = e.message ?: e.javaClass.simpleName
+                registrarFalha(prefs, versao, erro)
+                main.post { UpdateStatus.mensagem = "Falha na atualização: $erro" }
             } finally {
                 main.post { baixando = false; progresso = -1 }
             }
@@ -328,15 +353,28 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
      * O arquivo precisa ser o HubWeb (mesmo pacote) e ter um versionCode maior que o instalado; na troca de variante,
      * o mesmo versionCode também vale (o Android reinstala por cima).
      */
-    private fun verificarArquivo(arquivo: File, c: NovaVersao) {
+    private fun verificarArquivo(arquivo: File, gecko: Boolean) {
         val pi = app.packageManager.getPackageArchiveInfo(arquivo.path, 0)
             ?: throw IllegalStateException("o arquivo baixado não é um APK válido")
         if (pi.packageName != app.packageName) throw IllegalStateException("o APK é de outro app (${pi.packageName})")
         val codigo = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        val troca = c.gecko != geckoInstalado
+        val troca = gecko != geckoInstalado
         if (codigo < codigoInstalado || (codigo == codigoInstalado && !troca)) {
             throw IllegalStateException("o APK não é mais novo que a versão instalada")
         }
+    }
+
+    /** APK que o painel de gerência enviou: as mesmas conferências do baixado; o Android só o aceita com a mesma assinatura. */
+    fun instalarEnviado(arquivo: File): String? = try {
+        if (!deviceOwner && !app.packageManager.canRequestPackageInstalls()) {
+            "Falta liberar \"Instalar apps desconhecidos\" para o HubWeb no aparelho."
+        } else {
+            verificarArquivo(arquivo, geckoInstalado)
+            entregarAoInstalador(arquivo)
+            null
+        }
+    } catch (e: Exception) {
+        e.message ?: e.javaClass.simpleName
     }
 
     private fun entregarAoInstalador(arquivo: File) {
@@ -362,23 +400,33 @@ class AppUpdater(ctx: Context, private val prefs: Prefs, private val repo: Confi
         /** Repositório do GitHub (dono/nome) de onde saem as atualizações. Troque ao fazer um fork. */
         const val REPO = "Neitan96/hubweb"
         private const val MAX_BYTES = 300_000_000L
-        /**
-         * Final do nome do APK sem Gecko no Release. De propósito não termina em ".apk": as versões até a 1.0.28 pegam o
-         * primeiro anexo ".apk", que assim é sempre o com Gecko.
-         */
-        const val SUFIXO_SEM_GECKO = "-semgecko.apk.bin"
-
-        fun nomeVariante(gecko: Boolean) = if (gecko) "com Gecko" else "sem Gecko"
+        const val GATILHO_AVISO = "aviso"
+        fun nomeVariante(gecko: Boolean) = if (gecko) "completa" else "padrão"
 
         /** O anexo do Release é o desta variante? */
         fun daVariante(nome: String, gecko: Boolean): Boolean =
-            if (gecko) nome.endsWith(".apk", ignoreCase = true) && !nome.contains("semgecko", ignoreCase = true)
-            else nome.endsWith(SUFIXO_SEM_GECKO, ignoreCase = true)
+            nome.endsWith(".apk", ignoreCase = true) && gecko == nome.contains("completo", ignoreCase = true)
 
         /** [n] deve ser instalada: é da variante pedida e é mais nova, ou é a mesma versão e a variante vai mudar. */
         fun serve(n: NovaVersao, instalada: String, geckoInstalado: Boolean, geckoPedido: Boolean): Boolean =
             n.gecko == geckoPedido &&
                 (maior(n.versao, instalada) || (geckoPedido != geckoInstalado && !maior(instalada, n.versao)))
+
+        /**
+         * O que instalar ao tocar em "Atualizar": a [consultada] agora no GitHub, ou a [guardada] se a consulta não trouxe
+         * nada. null = a consulta mostrou que não há mais o que instalar (ex.: o Release guardado foi retirado).
+         */
+        fun paraInstalar(
+            guardada: NovaVersao, consultada: NovaVersao?, instalada: String, geckoInstalado: Boolean, geckoPedido: Boolean,
+        ): NovaVersao? = (consultada ?: guardada).takeIf { serve(it, instalada, geckoInstalado, geckoPedido) }
+
+        /** Guarda a falha para a telemetria (`falhaAtualizacao`). */
+        fun registrarFalha(prefs: Prefs, versao: String, erro: String) {
+            prefs.appFalhaJson = JSONObject().put("versao", versao).put("erro", erro.take(300))
+                .put("em", System.currentTimeMillis()).toString()
+            AppLog.historico("atualização do app $versao → falhou: $erro")
+            Webhooks.avisar("atualizacao_falhou", null, JSONObject().put("versao", versao).put("erro", erro.take(300)))
+        }
 
         private fun partes(v: String) =
             v.trim().removePrefix("v").removePrefix("V").split('.', '-', '+').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
@@ -412,8 +460,12 @@ class UpdateReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> UpdateStatus.mensagem = "Atualizado."
-            else -> UpdateStatus.mensagem =
-                "Falha na instalação: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erro desconhecido"}"
+            else -> {
+                val erro = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erro desconhecido"
+                val prefs = Prefs(ctx)
+                AppUpdater.registrarFalha(prefs, prefs.appInstalandoVersao, "instalação: $erro")
+                UpdateStatus.mensagem = "Falha na instalação: $erro"
+            }
         }
     }
 
@@ -426,7 +478,9 @@ class UpdateReceiver : BroadcastReceiver() {
 class ReplacedReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        runCatching { Prefs(ctx).appFalhaJson = "" }
         runCatching { SegundoPlano.buscarJa(ctx) } // a lista nova chega mesmo que o Android não deixe o app reabrir
+        runCatching { SegundoPlano.telemetriaAposAtualizar(ctx) }
         try {
             ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
                 ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { ctx.startActivity(it) }

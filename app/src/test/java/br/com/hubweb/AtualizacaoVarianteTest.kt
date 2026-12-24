@@ -27,12 +27,13 @@ class AtualizacaoVarianteTest {
     }
 
     @Test fun anexoDaVariante() {
-        assertTrue(AppUpdater.daVariante("HubWeb-1.0.29.apk", true))
-        assertFalse(AppUpdater.daVariante("HubWeb-1.0.29.apk", false))
-        assertTrue(AppUpdater.daVariante("HubWeb-1.0.29-semgecko.apk.bin", false))
-        assertFalse(AppUpdater.daVariante("HubWeb-1.0.29-semgecko.apk.bin", true))
-        // As versões até a 1.0.28 pegam o primeiro ".apk": o sem Gecko não pode terminar assim.
-        assertFalse(AppUpdater.SUFIXO_SEM_GECKO.endsWith(".apk"))
+        assertTrue(AppUpdater.daVariante("HubWeb-1.1.0.apk", false))
+        assertFalse(AppUpdater.daVariante("HubWeb-1.1.0.apk", true))
+        assertTrue(AppUpdater.daVariante("HubWeb-1.1.0-completo.apk", true))
+        assertFalse(AppUpdater.daVariante("HubWeb-1.1.0-completo.apk", false))
+        // Cópia do padrão, só para os aparelhos da antiga variante sem Gecko.
+        assertFalse(AppUpdater.daVariante("HubWeb-1.1.0-semgecko.apk.bin", false))
+        assertFalse(AppUpdater.daVariante("HubWeb-1.1.0-semgecko.apk.bin", true))
     }
 
     @Test fun quandoInstalar() {
@@ -47,5 +48,36 @@ class AtualizacaoVarianteTest {
         assertFalse(AppUpdater.serve(nova("1.0.28", false), "1.0.29", true, false))
         // Achada antes de a lista mudar a variante: não vale mais.
         assertFalse(AppUpdater.serve(nova("1.0.30", true), "1.0.29", true, false))
+    }
+
+    @Test fun chaveAposAtualizar() {
+        fun apos(extra: String) = ConfigRepo.parseConfig(
+            """{"telemetria":{"url":"https://x.exemplo.com/t"$extra},"apps":[{"nome":"ERP","urlInicial":"https://erp.exemplo.com"}]}""",
+        ).telemetria?.aposAtualizar
+        assertEquals(true, apos(""))
+        assertEquals(false, apos(",\"aposAtualizar\":false"))
+    }
+
+    @Test fun telemetriaEmSegundoPlano() {
+        fun ler(bloco: String) = ConfigRepo.parseConfig(
+            """{"telemetria":{"url":"https://x.exemplo.com/t"$bloco},"apps":[{"nome":"ERP","urlInicial":"https://erp.exemplo.com"}]}""",
+        ).telemetria!!.let { it.segundoPlano to it.segundoPlanoMinutos }
+        assertEquals(false to 0, ler(""))
+        assertEquals(true to 60, ler(",\"segundoPlano\":{}"))
+        assertEquals(false to 0, ler(",\"segundoPlano\":{\"ativo\":false,\"minutos\":30}"))
+        assertEquals("o Android não aceita menos de 15", true to 15, ler(",\"segundoPlano\":{\"minutos\":1}"))
+        assertEquals("só com a tela apagada", true to 0, ler(",\"segundoPlano\":{\"minutos\":0}"))
+    }
+
+    @Test fun instalaSempreAMaisNova() {
+        fun alvo(guardada: String, consultada: String?) = AppUpdater.paraInstalar(
+            nova(guardada, true), consultada?.let { nova(it, true) }, "1.0.3", true, true,
+        )?.versao
+        // Saiu a 5 depois de o aparelho ter achado a 4: vai direto para a 5.
+        assertEquals("1.0.5", alvo("1.0.4", "1.0.5"))
+        // Sem resposta do GitHub: fica com a que já tinha.
+        assertEquals("1.0.4", alvo("1.0.4", null))
+        // A 4 foi retirada e a mais nova voltou a ser a instalada: não instala nada.
+        assertNull(alvo("1.0.4", "1.0.3"))
     }
 }

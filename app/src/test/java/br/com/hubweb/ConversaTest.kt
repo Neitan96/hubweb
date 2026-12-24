@@ -29,7 +29,7 @@ class ConversaTest {
 
     private val cfg = ConversaConfig.parse(local(sha256Hex("abc")))!!
 
-    private fun entrar(senha: String = "abc", nome: String = "Ana", origem: String = "10.0.0.2") = core.entrar(cfg, origem, nome, senha)
+    private fun entrar(senha: String = "abc", nome: String = "Ana", origem: String = "10.0.0.2") = core.entrar(cfg.canais[0].senhaSha256, origem, nome, senha)
 
     @Test fun semSenhaValida_ficaDesligada() {
         assertNull(ConversaConfig.parse(null))
@@ -39,11 +39,22 @@ class ConversaTest {
         assertEquals(ConversaConfig.PORTA_PADRAO, ConversaConfig.parse(local(sha256Hex("x"), 80))!!.porta)
     }
 
+    @Test fun respostasRapidas_vaziaEsconde_ausenteUsaPadrao() {
+        fun ler(extra: (JSONObject) -> Unit) = ConversaConfig.parse(local(sha256Hex("x")).also(extra))!!
+        val vazia = ler { it.put("respostasRapidas", org.json.JSONArray()).put("chamados", org.json.JSONArray()) }
+        assertEquals(emptyList<String>(), vazia.canais[0].respostasRapidas)
+        assertEquals(emptyList<String>(), vazia.canais[0].chamados)
+        val ausente = ler { }
+        assertEquals(listOf("Ok", "Já vou", "Não entendi"), ausente.canais[0].respostasRapidas)
+        // Só vazios ou em branco também escondem.
+        assertEquals(emptyList<String>(), ler { it.put("respostasRapidas", org.json.JSONArray().put("").put("  ")) }.canais[0].respostasRapidas)
+    }
+
     @Test fun modoServidor_exigeHttpsEToken() {
         fun ler(url: String, token: String? = "t") =
             ConversaConfig.parse(JSONObject().put("servidor", JSONObject().put("url", url).put("token", token ?: JSONObject.NULL)))
         assertEquals("https://a.com/ws", ler("https://a.com/ws")!!.url)
-        assertNull(ler("https://a.com/ws")!!.senhaSha256)
+        assertNull(ler("https://a.com/ws")!!.canais.single().senhaSha256)
         assertNull(ler("http://a.com/ws"))
         assertNull(ler("https://a.com/ws", null))
     }
@@ -77,7 +88,7 @@ class ConversaTest {
         val cliente = ClienteConversa(
             servidor.url("/ws").toString(), "tok", "a1", "Coletor 07", fila,
             naTela = { acao -> tela.execute(acao) }, depois = { _, _ -> },
-            aoReceber = { de, texto -> recebidas.put("$de: $texto") }, aoMudar = {},
+            aoReceber = { canal, de, texto -> recebidas.put("$canal$de: $texto") }, aoMudar = {},
         )
         try {
             tela.execute { cliente.iniciar() }
@@ -125,9 +136,9 @@ class ConversaTest {
     @Test fun senhaEmBranco_entraSemSenha() {
         fun ler(local: String) = ConversaConfig.parse(JSONObject("""{"redeLocal":$local}"""))
         val livre = ler("""{"senhaSha256":"","variaveis":[" Filial ","filial",""]}""")!!
-        assertTrue(livre.semSenha)
-        assertEquals(listOf("filial"), livre.variaveis)
-        assertTrue(ConversaCore().entrar(livre, "10.0.0.2", "Ana", "") is ConversaCore.Entrada.Ok)
+        assertTrue(livre.canais[0].semSenha)
+        assertEquals(listOf("filial"), livre.canais[0].variaveis)
+        assertTrue(ConversaCore().entrar(livre.canais[0].senhaSha256, "10.0.0.2", "Ana", "") is ConversaCore.Entrada.Ok)
         assertEquals(null, ler("""{"senhaSha256":null}"""))
         assertEquals(null, ler("""{"porta":8765}"""))
         assertEquals(null, ler("""{"senhaSha256":"abc"}"""))
@@ -135,7 +146,7 @@ class ConversaTest {
 
     @Test fun servidor_corsSoParaAOrigemListada() {
         val c = ConversaConfig.parse(JSONObject("""{"redeLocal":{"senhaSha256":"","origensPermitidas":["https://app.exemplo.com/"]}}"""))!!
-        val servidor = ServidorConversa(c, core, { "<html>".toByteArray() }) { }
+        val servidor = ServidorConversa(c, listOf(c.canais[0] to core), { "<html>".toByteArray() }) { _, _ -> }
         val porta = servidor.iniciar(0)
         // Socket direto: o HttpURLConnection descarta o cabeçalho Origin.
         fun preflight(origem: String) = java.net.Socket("127.0.0.1", porta).use { s ->
@@ -166,7 +177,7 @@ class ConversaTest {
 
     @Test fun servidor_entraEnviaERecebe() {
         val recebidas = mutableListOf<String>()
-        val servidor = ServidorConversa(cfg, core, { "<html>".toByteArray() }) { recebidas.add(it.texto) }
+        val servidor = ServidorConversa(cfg, listOf(cfg.canais[0] to core), { "<html>".toByteArray() }) { _, m -> recebidas.add(m.texto) }
         val porta = servidor.iniciar(0)
         fun chamar(caminho: String, corpo: String? = null, sessao: String? = null): Pair<Int, String> {
             val c = URL("http://127.0.0.1:$porta$caminho").openConnection() as HttpURLConnection
@@ -187,6 +198,151 @@ class ConversaTest {
             assertEquals(200, chamar("/api/enviar", """{"texto":"olá"}""", s).first)
             assertTrue(chamar("/api/mensagens?desde=0", sessao = s).second.contains("olá"))
             assertEquals(listOf("olá"), recebidas)
+        } finally {
+            servidor.parar()
+        }
+    }
+
+    private fun dois() = ConversaConfig.parse(JSONObject("""{
+        "redeLocal": {"senhaSha256": "${sha256Hex("abc")}", "canais": [
+            {"nome": "Doca 1", "senhaAppSha256": "navegador"},
+            {"id": "ti", "nome": "TI", "senhaSha256": "", "respostasRapidas": [], "limpeza": {"maximoMensagens": 2}},
+            {"id": "ti", "nome": "repetido"}, {"id": "semnome"}]},
+        "servidor": {"url": "https://a.com/ws", "token": "t", "canais": [{"id": "avisos", "nome": "Avisos"}]},
+        "limpeza": {"aposMinutos": 5}, "aparencia": {"cores": {"topo": "#ffffff", "topoTexto": "#eeeeee", "fundo": "vermelho"}}}"""))!!
+
+    @Test fun canais_locaisDiretoECompartilhados() {
+        val c = dois()
+        assertEquals(listOf("doca-1", "ti", "geral", "avisos"), c.canais.map { it.id })
+        assertEquals(listOf("nao", "nao", "direto", "compartilhado"), c.canais.map { it.servidor })
+        assertEquals(c.canais[0].senhaSha256, c.canais[0].senhaAppSha256)
+        assertTrue(c.canais[1].semSenha && c.canais[1].respostasRapidas.isEmpty())
+        assertEquals(LimpezaConversa(aposMinutos = 5, maximoMensagens = 2), c.canais[1].limpeza)
+        // `direto: false` tira a conversa direta; um lado desligado não leva o outro.
+        val so = ConversaConfig.parse(JSONObject("""{"redeLocal":{"ativo":false,"senhaSha256":""},"servidor":{"url":"https://a.com/ws","token":"t","direto":false,"canais":[{"nome":"Avisos"}]}}"""))!!
+        assertEquals(listOf("avisos"), so.canais.map { it.id })
+        assertTrue(!so.local)
+    }
+
+    @Test fun aparencia_corInvalidaCaiNoPadraoETextoSempreLegivel() {
+        val p = dois().canais[0].aparencia.paleta(false)
+        assertEquals(0xffffff, p.topo)
+        assertEquals(0x111111, p.topoTexto)
+        assertEquals(AparenciaPagina().paleta(false).fundo, p.fundo)
+        for (escuro in listOf(true, false)) AparenciaPagina().paleta(escuro).let {
+            assertTrue(Cores.contraste(it.fundo, it.texto) >= 4.5 && Cores.contraste(it.botao, it.botaoTexto) >= 4.5)
+        }
+    }
+
+    @Test fun limpeza_soNoColetor() {
+        val s = (entrar() as ConversaCore.Entrada.Ok).sessao
+        repeat(3) { core.doColetor("Coletor", "m$it") }
+        assertEquals(listOf("m1", "m2"), core.todas(LimpezaConversa(maximoMensagens = 2)).map { it.texto })
+        relogio += 6 * 60_000
+        core.doColetor("Coletor", "nova")
+        assertEquals(listOf("nova"), core.todas(LimpezaConversa(aposMinutos = 5)).map { it.texto })
+        core.apagarNoColetor()
+        assertTrue(core.todas().isEmpty())
+        assertEquals(4, core.novas(s, 0)!!.size)
+    }
+
+    @Test fun limpeza_porHorario() {
+        val l = LimpezaConversa.parse(JSONObject("""{"horarios":["06:00","xx","22:30"]}"""))
+        assertEquals(listOf(360, 1350), l.horarios)
+        fun em(dia: Int, h: Int, m: Int) = java.util.Calendar.getInstance().apply { set(2026, 5, dia, h, m, 0) }.timeInMillis
+        assertTrue(l.passouHorario(em(10, 5, 59), em(10, 6, 1)))
+        assertTrue(!l.passouHorario(em(10, 6, 2), em(10, 6, 3)))
+        assertTrue(l.passouHorario(em(10, 22, 0), em(11, 0, 10)))
+    }
+
+    private fun conversa() = Conversa({ ByteArray(0) }, { it() }, { _, _ -> }, {})
+
+    @Test fun conversa_limpezaPorVariavelEColaborador() {
+        val c = conversa()
+        val cfg = ConversaConfig.parse(JSONObject("""{"redeLocal":{"senhaSha256":"","canais":[
+            {"nome":"A","limpeza":{"variaveis":["filial"]}},{"nome":"B","limpeza":{"aoTrocarColaborador":true}}]}}"""))!!
+        c.aplicar(cfg, false, "id", "nome")
+        val (a, b) = c.canais
+        c.responder(a, "x", "1"); c.responder(b, "x", "2")
+        c.limpar({ "10" }, "ana")
+        assertEquals(1, a.mensagens.size)
+        c.limpar({ "11" }, "ana")
+        assertTrue(a.mensagens.isEmpty())
+        assertEquals(1, b.mensagens.size)
+        c.limpar({ "11" }, null)
+        assertTrue(b.mensagens.isEmpty())
+        // Lista relida sem mudança no canal: a conversa continua.
+        c.responder(a, "x", "3")
+        c.aplicar(cfg.copy(titulo = "Outro"), false, "id", "nome")
+        assertEquals(1, c.canais[0].mensagens.size)
+    }
+
+    @Test fun canal_senhaNoApp() {
+        val c = Canal(dois().canais[0])
+        repeat(5) { assertEquals("Senha incorreta.", c.entrar("x")) }
+        assertTrue(c.entrar("abc")!!.startsWith("Muitas"))
+        val d = Canal(dois().canais[0])
+        assertNull(d.entrar("abc"))
+        assertTrue(d.liberado)
+    }
+
+    @Test fun senhaGeral_abreQualquerCanal() {
+        fun ler(extra: String) = ConversaConfig.parse(JSONObject("""{$extra, "redeLocal": {"canais": [
+            {"nome": "A", "senhaSha256": "${sha256Hex("a")}", "senhaAppSha256": "navegador"}, {"nome": "B", "senhaAppSha256": "${sha256Hex("b")}"}]}}"""))
+        val cfg = ler(""""senhaGeralSha256": "${sha256Hex("mestra")}"""")!!
+        assertEquals("sem senha própria, o canal atende com a geral", listOf("a", "b"), cfg.canais.map { it.id })
+        fun entra(canal: Int, senha: String) = cfg.canais[canal].let { ConversaCore().entrar(it.senhaSha256, "ip", "Ana", senha, it::ehGeral) is ConversaCore.Entrada.Ok }
+        assertEquals(listOf(true, true, false, false), listOf(entra(0, "a"), entra(0, "mestra"), entra(0, "b"), entra(0, "")))
+        assertEquals(listOf(true, false), listOf(entra(1, "mestra"), entra(1, "a")))
+        // No coletor: a do canal abre só ele; a geral abre todos, até fechar o chat.
+        val c = conversa()
+        c.aplicar(cfg, false, "id", "nome")
+        val (a, b) = c.canais
+        assertNull(c.entrar(a, "a"))
+        assertEquals(listOf(true, false), listOf(a.liberado, b.liberado))
+        assertNull(c.entrar(b, "mestra"))
+        c.fechar()
+        assertNull(c.entrar(b, "mestra"))
+        assertEquals(listOf(true, true), listOf(a.liberado, b.liberado))
+        // Trocar a geral derruba o acesso de quem entrou com a antiga.
+        c.aplicar(ler(""""senhaGeralSha256": "${sha256Hex("nova")}""""), false, "id", "nome")
+        assertTrue(c.canais.none { it.liberado || it === a })
+        // Em branco abriria tudo a qualquer um: é ignorada, em qualquer formato.
+        listOf("", sha256Hex("")).forEach { v -> assertEquals(listOf("a"), ler(""""senhaGeralSha256": "$v"""")!!.canais.map { it.id }) }
+        val vazia = ler(""""senhaGeralSha256": "${Senhas.gerar("", ByteArray(16), 1000)}"""")!!
+        assertTrue(vazia.canais.none { it.ehGeral("") })
+    }
+
+    @Test fun aviso_herdaDoGeralETextoSempreLegivel() {
+        fun ler(geral: String, canal: String) = ConversaConfig.parse(JSONObject("""{"aviso": $geral, "redeLocal": {"senhaSha256": "", "canais": [{"nome": "A", "aviso": $canal}]}}"""))!!.canais[0].aviso
+        val geral = """{"icone": "Sino", "cores": {"fundo": "#000000", "texto": "#111111", "icone": "#ffff00"}}"""
+        val a = ler(geral, """{"cores": {"fundo": "#ffffff"}}""")
+        assertEquals("sino", a.icone)
+        assertEquals("amarelo no branco não se lê: vira o do texto padrão", AvisoConversa.Cor(0xffffff, 0x111111, 0x111111, 0x111111), a.paleta(0))
+        assertEquals(AvisoConversa.Cor(0, 0xffffff, 0xffff00, 0xffffff), ler(geral, "null").paleta(0xffffff))
+        assertNull(ler(geral, """{"icone": "sem"}""").icone)
+        assertEquals("inválido fica com o geral", "sino", ler(geral, """{"icone": "javascript:x"}""").icone)
+        assertEquals("https://a.com/X.png", ler("null", """{"icone": "https://a.com/X.png"}""").icone)
+        assertEquals("sem o bloco, o visual de sempre", AvisoConversa(), ler("null", "null"))
+    }
+
+    @Test fun servidorHttp_sessaoValeSoNoSeuCanal() {
+        val c = dois()
+        val nucleos = c.canais.filter { it.local }.map { it to ConversaCore() }
+        val chegaram = mutableListOf<String>()
+        val servidor = ServidorConversa(c, nucleos, { ByteArray(0) }) { canal, m -> chegaram.add("${canal.id}:${m.texto}") }
+        val porta = servidor.iniciar(0)
+        fun chamar(metodo: String, caminho: String, corpo: String = "", sessao: String = "") = java.net.Socket("127.0.0.1", porta).use { s ->
+            s.getOutputStream().write("$metodo $caminho HTTP/1.1\r\nX-Sessao: $sessao\r\nContent-Length: ${corpo.length}\r\n\r\n$corpo".toByteArray())
+            s.getInputStream().bufferedReader().readText()
+        }
+        try {
+            assertTrue(chamar("POST", "/api/entrar", """{"nome":"Ana","senha":"","canal":"doca-1"}""").startsWith("HTTP/1.1 401"))
+            assertTrue(chamar("POST", "/api/entrar", """{"nome":"Ana","canal":"geral"}""").startsWith("HTTP/1.1 404"))
+            val s = JSONObject(chamar("POST", "/api/entrar", """{"nome":"Ana","canal":"ti"}""").substringAfter("\r\n\r\n")).getString("sessao")
+            assertTrue(chamar("POST", "/api/enviar", """{"texto":"oi"}""", s).startsWith("HTTP/1.1 200"))
+            assertEquals(listOf("ti:oi"), chegaram)
+            assertTrue(chamar("GET", "/api/info").contains("\"canais\":[{"))
         } finally {
             servidor.parar()
         }

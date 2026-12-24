@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY server.js painel.html ./
+COPY server.js gerencia.js cobertura.js painel.html aparelhos.html gerencia.html ./
 RUN mkdir /dados && chown node:node /dados
 USER node
 ENV PORTA=8080 DADOS=/dados

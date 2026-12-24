@@ -7,6 +7,104 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.1.0] - 2026-12-24
+
+- **Localizar um aparelho pelo painel** (seção Localizar): posição, distância e uma seta que segue a bússola do celular, e botões para o aparelho tocar, vibrar, piscar a tela e a lanterna até ser achado. API: `GET localizacao`. Bloco `gerencia.localizar` (`ativo`, `posicao`, `telaApagada`).
+- **Painel com a tela apagada** (`gerencia.localizar.telaApagada`, desligado por padrão): o painel e o chat continuam alcançando o aparelho, pela rede local e pelo servidor. Mostra uma notificação fixa (até o Android 12) e gasta mais bateria.
+- **Quando a tela apagada vale**: por horário (`telaApagadaHorarios`; o aparelho acorda sozinho na hora), sempre que estiver no carregador (`telaApagadaNoCarregador`, padrão true) e só acima de certa bateria (`telaApagadaBateriaMinima`, padrão 15%). O painel e as Configurações mostram quando está em espera e por quê. Permissão nova: alarme exato.
+- **Notificações pelo painel e pela API** (comando `notificar`): faixa no topo ou pop-up com botões e resposta escrita, que volta no resultado do comando. Vale também na lista e nas rotinas, para um ou vários aparelhos. O painel externo pede o servidor atualizado.
+- **Telemetria em segundo plano** (`telemetria.segundoPlano`, desligada por padrão): com a tela apagada ativa, continua na frequência normal (`origem: "segundoPlano"`); com o app fechado, o Android manda um envio reduzido a cada `minutos` (`origem: "agendado"`).
+- **A resposta da telemetria avisa o que mudou** (`telemetria.resposta`): o servidor responde `atualizadoEm` com um valor para `lista`, `dicas`, `notificacoes`, `comandos` e `app`, e o aparelho busca só o que está diferente. Já vem ligado; sem os valores, nada muda. `periodica` escolhe se as buscas periódicas param enquanto eles vêm (`semValores`, padrão), continuam (`sempre`) ou param de vez (`nunca`).
+- **Comandos na resposta da telemetria** (`telemetria.resposta.comandos`, desligado por padrão): `true` ou a lista dos tipos aceitos. Cada `id` roda uma vez.
+- **Comando `localizar`**: acende a tela, funciona com ela apagada e aceita `sinais` e `volumeMaximo`. Novo comando `pararLocalizar`.
+- **APK já configurado, gerado no próprio app**: em Configurações > Suporte ou no painel (App e imagens > Gerar e baixar), local ou pelo servidor. Leva o endereço da lista ou o JSON do modo Local e, se marcado, o token. O outro aparelho pergunta na primeira abertura. A lista controla com `seguranca.gerarApk` (`permitir`, `semToken` ou `bloquear`). API: `GET app` e `POST app/gerar`. O download pelo painel externo pede o servidor atualizado.
+- **Documentação refeita**: visão geral com todos os recursos ([docs/0](docs/0.%20visao-geral.md)), dez diagramas, fotos das telas e dos painéis, tabela única com os 42 comandos e guia de desenvolvimento ([docs/11](docs/11.%20desenvolvimento.md)). Corrigidos trechos desatualizados.
+- **Documentação dentro do app**: mostra as imagens, com rolagem lateral, e ganhou "Visão geral" e "Desenvolvimento".
+- **`tools/conferir-docs.py`**: confere links, âncoras, imagens, tabelas e JSON da documentação. **`tools/diagramas/gerar.py`** desenha os diagramas.
+- **Gerência de fora da rede, pelo servidor do chat** (`gerencia.servidor`): uma página com todos os aparelhos, o painel completo de cada um e comandos para vários de uma vez, inclusive para os que estão sem conexão. Cada aparelho precisa ser aprovado e tem uma chave própria; `perfilMaximo` limita o que ele aceita (padrão `operador`). No servidor: `ADMIN_SENHA`, usuários com perfil, código do autenticador opcional e registro de quem fez o quê. O painel na rede local continua igual e pode ser fechado com `gerencia.local: false`.
+- **18 comandos novos** (lista, rotinas, painel e API): `fecharSistema`, `testarConexao`, `desativarSistemas`, `reativarSistemas`, `ajustarVolume`, `ajustarBrilho`, `tocarAudio`, `falarTexto`, `apagarConversa`, `apagarVariaveis`, `apagarBaixados`, `consultarNotificacoes`, `fecharAvisos`, `reiniciarAparelho`, `liberarConfiguracoes`, `voltarConfiguracao`, `usarServidor` e `usarLocal`. Os quatro últimos exigem o perfil administrador na gerência. Campos novos: `nivel` e `canal`.
+- **Servidor do chat: API de comandos** para outros sistemas (`TOKEN_COMANDOS`, desligada por padrão), com alvo por aparelho, nome, grupo ou todos, e fila para quem está sem conexão. A API de mensagens agora também lê o que os coletores escreveram (`GET mensagens?depois=`).
+- O painel dos aparelhos passa a mostrar o resultado final dos comandos demorados.
+- **Painel: "Atualizar as configurações pelo servidor"** (antes "Buscar a lista de novo") é o primeiro comando e ganhou um botão na aba Estado. O `recarregarLista` agora diz como a busca terminou.
+- **Lista de IPs no servidor do chat**: `IPS_PAINEIS` (quem abre os painéis e usa a API) e `IPS_APARELHOS` (de onde os aparelhos se conectam), com faixas e IPv6.
+- **Páginas do navegador no celular**: o painel de gerência, o chat do aparelho e o painel do servidor se ajustam à tela pequena. Tabelas viram cartões, as abas ficam em uma linha e, no chat do servidor, a lista e a conversa aparecem uma de cada vez.
+- **Correção: aviso do painel do chat no Chrome do Android**, que era interrompido ao tentar mostrar a notificação.
+- **Aviso de mensagem nova do chat personalizável** (`conversa.aviso`, geral e por canal): cores e ícone (pronto, logo do canal ou imagem).
+- **Senha geral do chat** (`conversa.senhaGeralSha256`): abre qualquer canal, no navegador e no coletor, além da senha de cada um.
+- **Testes de tela automáticos** (`app/src/androidTest`): abrem o app em um emulador ou aparelho e conferem senha, chat, canais, painel, detecção de usuário, injeção e lentidão, no WebView e no Gecko. `-Pcompleto -PgeckoAbi=x86_64` embute o Gecko do emulador, só para testar.
+- **Correção: app padrão em aparelho Intel que só traduz arm64.** O app oferecia o Gecko, que não carrega nesses aparelhos e fechava o app ao abrir um sistema. Agora ele não é oferecido, e os sistemas abrem no WebView.
+- **Correção: relógio e ícones da barra do Android invisíveis** (brancos no fundo claro) no Android 15 ou mais novo.
+- **Mensagem em português** quando o JSON não tem a lista `apps`.
+- **Correção: senha do painel no formato `pbkdf2$`.** O Android dava erro ("Could not generate secret key") e a lista inteira era recusada; o mesmo podia acontecer ao confirmar um campo de senha vazio.
+- **Correção:** `valor` fixo em `armazenamento` funcionava, mas o app avisava "chave não reconhecida".
+- **Ler a senha das Configurações com a câmera**: botão no pop-up de senha, para código de barras e QR Code (`seguranca.telaConfiguracoes.botaoCamera`, padrão ligado). Aceita também a etiqueta do `codigoSha256`.
+- **Correção: rodapé cortado no Android 15 ou mais novo.** No chat, o campo de mensagem e o botão de enviar ficavam em parte fora da tela. As telas do chat, "JSON do aparelho" e Documentação agora cabem entre as barras do Android e o teclado.
+- **Lentidão dos sistemas e do app** (`monitoramento.lentidao`): mede o carregamento das páginas (separado em rede, servidor, arquivos e aparelho), as chamadas que os sistemas fazem por trás, os travamentos da página e do HubWeb, o tempo de abertura do app e quando o Android o fechou. O resumo vai na telemetria e o que passa do limite vira o evento `lentidao`. Também aparece em Configurações > Suporte e no painel. Sem o bloco na lista, nada é medido.
+- **Gecko encerrado**: o motivo agora vem do registro do Android (antes, tudo aparecia como "pouca memória", até fechar o app). O sistema que cai na tela é reaberto sozinho; se cair de novo várias vezes, aparece um botão.
+- **Correção: configuração da extensão interna do Gecko.** A resposta do app ia em um formato que o Gecko não entrega, e se perdia sem erro: a detecção de usuário, a injeção de valores e a medição de lentidão não recebiam a configuração nos sistemas abertos no Gecko. O acesso da extensão aos sites também passa a ser conferido a cada início.
+- **O APK padrão passa a vir sem o Gecko**, que é baixado à parte: menos de 20 MB em vez de mais de 100. O Gecko é baixado da Mozilla, conferido por SHA-256, e pode ser removido. Atualizar o app aproveita o que já está no aparelho. O APK com o Gecko dentro continua existindo, com o nome **completo** (`-Pcompleto`).
+- **Instalar e remover o Gecko** nas Configurações (Suporte), no painel de gerência e pelos comandos `instalarGecko` e `removerGecko`.
+- **`atualizacao.gecko`**: `instalar` (a lista manda ter ou não ter), `espacoMinimoMb` (memória livre mínima para baixar; o valor preenchido nas Configurações do aparelho vale mais que o da lista), `somenteWifi` e `url` (servidor próprio).
+- **Telemetria**: versão do Gecko em `dispositivo.gecko` e situação completa em `atualizacao.gecko`. Instalar ou remover envia a telemetria na hora.
+- **Release**: traz o padrão (`HubWeb-<versão>.apk`) e o completo (`HubWeb-<versão>-completo.apk`). **Atenção:** quem atualiza da 1.0.35 ou anterior pode ficar sem o Gecko; para ele voltar sozinho, use `atualizacao.gecko.instalar: true` na lista. Os aparelhos da antiga variante sem Gecko passam para o padrão. `atualizacao.app.gecko`: `true` pede o completo e `false`, o padrão.
+- **Gecko: abertura sem tela branca.** Enquanto a página não aparece, o app mostra "Abrindo…" e a etapa. Com o hub parado, o motor já fica pronto (**`sistemas.prepararGecko`**; sem a chave, só com 3 GB de RAM ou mais). Se a primeira conexão falhar, tenta de novo uma vez sozinho. O tempo de cada etapa aparece na telemetria e, no app padrão, em Configurações > Suporte.
+- **Correção: apagar dados no Gecko.** A página nova espera a limpeza terminar; "apagar dados de todos os sistemas" passa a fechar as páginas do Gecko que estavam abertas; e a limpeza pedida com o Gecko parado, que antes se perdia, é feita quando ele inicia.
+- **Correção**: o reset do aparelho não apaga mais o Gecko baixado.
+- **Modelo de ameaças** (`THREAT_MODEL.md`): novos riscos dos comandos na resposta da telemetria, do APK já configurado, da localização em segundo plano e das notificações com resposta.
+- **Telemetria só com o que mudou** (`telemetria.modo: "delta"`, `completoMinutos`) e **comprimida** (`telemetria.compactar`). Desligadas por padrão; o servidor precisa aceitar antes.
+- **Perfil de abertura** (Baseline Profile) no build de release. O ganho ainda não foi medido.
+- **Botão de acessibilidade** (`acessibilidade` em `sistemas` e no item): texto maior, alto contraste e botões maiores.
+- **Impressão** (bloco `impressoras`, `imprimir` no item ou em `sistemas`): rede ou Bluetooth, a partir da página (`HubWebImprimir`) ou do novo comando `imprimir`. Falha gera o evento `impressao_falhou`. Não testada em impressora de verdade.
+- **Mapa de falhas do Wi-Fi** (`monitoramento.cobertura`): um ponto por falha, com mapa no painel dos aparelhos. O servidor ganha `cobertura.js`, `COBERTURA_DIAS`, `MAPA_URL` e `MAPA_CREDITO`. Não testado com queda real de Wi-Fi.
+- **Botão "Mais opções" na barra dos sistemas** (`barra.maisOpcoes`, `barra.principais`), desligado por padrão, e **`sistemas.barra`** como padrão da barra de todos os sistemas. Ainda não visto no Android.
+- **Correção: botão flutuante sobre a barra dos sistemas.** Com a barra embaixo (`barra.posicao: "baixo"`), os botões flutuantes tapavam o último botão dela. Agora param acima da barra e, com ela escondida, não tapam o botão de mostrá-la. A posição escolhida pelo usuário continua guardada. Visto no emulador (WebView).
+- **Correção: botões flutuantes um atrás do outro.** Quando a tela encolhia (teclado aberto ou barra embaixo), os que não cabiam paravam todos no mesmo ponto e só um aparecia. Agora ficam empilhados e voltam ao lugar quando a tela volta ao normal. Visto no emulador (WebView), com o teclado aberto; não testado no Gecko nem em aparelho.
+- **Barra de atalhos para outros sistemas** (`sistemas.atalhos` e `atalhos` no item): ícones para trocar de sistema sem voltar ao hub, abrindo no lugar ou em pop-up, com o botão "Mais sistemas". Desligada por padrão. Conferida no emulador (WebView); não testada no Gecko nem em aparelho.
+- **Correção: troca direta entre WebView e Gecko** (também ao abrir por notificação): o sistema anterior agora é pausado.
+- **Correção: leitor de código depois de fechar um pop-up Gecko:** a digitação volta à página Gecko que estava embaixo.
+- **Aviso de mensagem com a barra escondida**: o botão de mostrar a barra do sistema ganha um ponto vermelho quando há mensagem do chat não lida. Acima de 99, o número de não lidas aparece como "99+" e não cobre mais os três pontos do "Mais opções". A marcação de não lidas foi vista no emulador (WebView); não testada no Gecko, no chat pelo servidor nem em aparelho.
+- **`-Pprova`**: compila o "HubWeb Prova", que se instala ao lado do HubWeb normal.
+
+## [1.0.36] - 2026-12-21
+- **O mínimo passa a ser o Android 8.** Aparelhos com Android 7 ficam na versão que têm.
+- **Motor Gecko atualizado** da 139 para a 162, com as correções de segurança desde então.
+- **JSON cifrado no aparelho**: a lista em vigor e as versões anteriores ficam cifradas com uma chave do Keystore. O que já estava guardado é migrado sozinho.
+- **Gerência na rede** (bloco `gerencia`, ou Configurações > Suporte): painel no navegador e API para ver o estado, mandar comandos, capturar a tela, editar a configuração, instalar APK e consultar o histórico. Perfis de leitura, operador e administrador, tokens com validade, IPs permitidos, HTTPS com certificado do aparelho, código do autenticador e auditoria. Vem desligada. Veja `docs/10. gerencia.md`.
+- **Formulário de sistemas** no painel: criar, editar, ordenar e remover sem escrever JSON.
+- **`tools/gerencia-em-massa.ps1`**: comando, configuração ou APK para vários aparelhos em paralelo, com relatório.
+- **Comandos novos** (lista, rotinas e gerência): `recarregarPagina`, `navegar`, `limparSistema`, `limparCache`, `encerrarSessao`, `recarregarLista`, `enviarTelemetria`, `mensagem`, `localizar`, `digitar`, `bloquearTela` e `desbloquearTela`.
+- **`aparelho.grupo` e `aparelho.etiquetas`**: o `alvo` de um comando aceita `grupo:nome` e `etiqueta:nome`.
+- **Webhooks** (`monitoramento.webhooks`): avisam um endereço na hora em que algo acontece.
+- **Modo Local**: o aparelho pode usar um JSON próprio, editado nele, com conferência e versões anteriores.
+- **Código do autenticador (TOTP)** para as Configurações (`seguranca.telaConfiguracoes.totp`), como alternativa à senha (vale um ou outro, no mesmo campo) ou junto dela, com códigos de reserva.
+- **`monitoramento.telemetria.ajustarRelogio`**: acerta o relógio interno do app pela resposta da telemetria.
+- **Injeção de cookies e localStorage** (`apps[].cookies` e `apps[].armazenamento`): valor fixo, da autenticação, de outro sistema, de variável ou de um endereço. O que é do colaborador fica só na memória.
+- **Chat com canais**, na rede local e no servidor, cada um com senha, respostas, limpeza e visual próprios.
+- **Chat: limpeza do histórico** (`conversa.limpeza`), **o que aparece na tela** (`conversa.tela`) e **visual** (`conversa.aparencia`: logo, cores, tema e CSS).
+- **`conversa.redeLocal.ativo` e `conversa.servidor.ativo`** ligam cada modo separadamente.
+- **Servidor do chat**: canais compartilhados, botão "Avisar todos" e API para outros sistemas (`TOKEN_API`). Atualize o contêiner; coletores com o app antigo continuam funcionando.
+- **Correção**: a cada busca da lista, um sistema com `requer` ou `horarios` era tratado como mudado e recarregava, mesmo sem mudança.
+- **Token do MDM no Keystore**, como o da lista.
+- Organização interna: comandos, estado da telemetria, imagens da lista, leitor da lista e servidor HTTP saíram dos arquivos grandes; um teste abre a tela principal e usa a gerência de ponta a ponta.
+- Bipar um código no hub que não confere com `codigoSha256` agora deixa uma linha no histórico (só o tamanho, nunca o conteúdo), para achar o motivo.
+- **Correção: aparelho parado não recebia a lista nova**, nem no hub nem dentro de um sistema:
+  - O app só buscava ao abrir ou ao voltar ao hub. Agora repete a cada `atualizacao.sistemas.repetirMinutos` (novo, padrão 15; 0 desliga); no hub, confere também as dicas e a versão do app.
+  - Busca que falhava (por exemplo, com o Wi-Fi ainda voltando) só era tentada no gatilho seguinte. Agora tenta de novo em cerca de 5 min.
+  - A lista baixada em segundo plano ficava guardada sem aparecer no app aberto. Agora aparece em até 15 s.
+  - O botão de atualizar era ignorado enquanto uma busca automática esperava o `espalharSegundos`. Agora busca na hora.
+  - Com `repetirMinutos: 0`, ainda busca quando a lista passa de `segundoPlanoHoras` (padrão 6 h) sem atualizar.
+- **`tecladoBloqueio`** (`fechar` ou `desligar`, em `sistemas` ou no item): escolhe como o teclado `bloqueado` esconde o teclado. `fechar` (padrão) deixa o leitor que digita pelo método de entrada funcionar; `desligar` é o método antigo.
+- **Correção do teclado `bloqueado`**: o leitor de código do coletor deixava de digitar, porque o modo tirava a conexão de entrada da página. Agora o teclado da tela é só fechado, e a digitação do leitor chega.
+- **Token e chave de assinatura no Keystore**: ficam cifrados no aparelho; quem já tinha o valor em texto é migrado sozinho ao atualizar.
+- **Senha com sal**: `senhaSha256`, `codigoSha256` e `pinSha256` aceitam também `pbkdf2$iterações$sal$hash` (PBKDF2-HMAC-SHA256), além do SHA-256 simples, que continua valendo.
+- **Aviso de lista sem assinatura**: as Configurações mostram quando não há chave de assinatura, e a telemetria leva `lista.assinada`.
+- Skills do projeto em `.claude/skills/`: `hubweb-arquiteto` (padrão e organização) e `hubweb-release` (ciclo de versão). As de segurança mobile (OWASP MASVS) ficam só na máquina.
+- **Telemetria após atualizar**: o app envia uma telemetria logo depois de atualizado, mesmo sem reabrir (`telemetria.aposAtualizar`, padrão `true`; vai com `origem: "atualizacao"`).
+- **Falha de atualização na telemetria**: `falhaAtualizacao` traz a versão, o erro e quando foi.
+
+## [1.0.35] - 2026-12-12
+- **Correção na atualização do app**: ao atualizar, o app consulta o GitHub de novo e instala a versão mais nova, sem passar antes pela que tinha encontrado. O botão **Verificar atualização do app** continua visível mesmo com uma atualização já disponível.
+
 ## [1.0.34] - 2026-12-12
 - Comando **`resetarFlutuantes`**: devolve os botões flutuantes ao que a lista define.
 

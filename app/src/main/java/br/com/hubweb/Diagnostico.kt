@@ -52,7 +52,7 @@ private fun relatorio(ctx: Context, repo: ConfigRepo, telemetry: Telemetry, upda
         appendLine("APP")
         appendLine("Versão: ${updater.versaoInstalada} (código ${updater.codigoInstalado})")
         appendLine("WebView: $wv (mínimo para o motor auto: ${Motor.MINIMO_PADRAO})")
-        appendLine("Gecko: ${if (MotorGecko.disponivel) "disponível" else "indisponível (build sem Gecko ou aparelho não arm64)"}")
+        appendLine("Gecko: ${GeckoPacote.versaoPronta?.let { "$it (${if (BuildConfig.GECKO) "embutido" else "baixado"})" } ?: if (GeckoPacote.compativel) "não instalado" else "não funciona neste aparelho (não é arm64)"}")
         appendLine("Atualização: ${updater.resumo()}")
         appendLine()
         appendLine("LISTA")
@@ -64,6 +64,7 @@ private fun relatorio(ctx: Context, repo: ConfigRepo, telemetry: Telemetry, upda
         appendLine("Estado: ${repo.motivoBloqueio?.let { "BLOQUEADO ($it)" } ?: "em uso"}")
         appendLine("Telemetria: ${telemetry.status ?: "sem envio ainda"}")
         appendLine()
+        Lentidao.linhas().takeIf { it.isNotEmpty() }?.let { l -> appendLine("LENTIDÃO (desde que o app abriu)"); l.forEach { appendLine(it) }; appendLine() }
         appendLine("HISTÓRICO DO APARELHO (eventos, erros, alertas e comandos; os 40 últimos)")
         val h = AppLog.lerHistorico(40)
         if (h.isEmpty()) appendLine("(vazio)") else h.forEach { appendLine(it) }

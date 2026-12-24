@@ -5,364 +5,28 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import java.io.BufferedInputStream
-import java.io.InputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import org.json.JSONArray
-import org.json.JSONObject
 
-/**
- * Bloco `conversa`. Dois modos, que podem valer juntos: **rede local** (`redeLocal`: quem está na mesma rede abre o endereço
- * do coletor no navegador) e **servidor** (`servidor.url` e `token`: o coletor se conecta ao contêiner de `servidor-conversa/`).
- */
-data class ConversaConfig(
-    val porta: Int,
-    /** null = sem o modo local. */
-    val senhaSha256: String?,
-    /** Endereço do WebSocket do servidor; null = sem o modo servidor. */
-    val url: String?,
-    val token: String?,
-    val titulo: String,
-    val respostasRapidas: List<String>,
-    val som: Boolean,
-    val vibrar: Boolean,
-    /** Motivos do "Chamar": um toque manda a mensagem como chamado. Lista vazia esconde. */
-    val chamados: List<String>,
-    /** Nomes das variáveis do coletor mostradas a quem está conectado pela rede local. */
-    val variaveis: List<String> = emptyList(),
-    /** Origens de páginas web (CORS) que podem chamar a API local; `*` = qualquer uma; vazia = nenhuma. */
-    val origensPermitidas: List<String> = emptyList(),
-    /** Ícone flutuante do chat: "sem" (só o envelope do topo), "opcional" (o usuário liga) ou "obrigatorio". */
-    val flutuante: String = "sem",
-    /** Com o ícone opcional: ligado enquanto o usuário não escolher. */
-    val flutuanteInicial: Boolean = false,
-    val flutuanteTravado: Boolean = false,
-    val flutuantePosicao: PosicaoFab? = null,
-) {
-    /** O valor de `Access-Control-Allow-Origin` para quem veio de [origem]; null = sem CORS. */
-    fun origemLiberada(origem: String?): String? = origem?.takeIf { o -> origensPermitidas.any { it == "*" || it.equals(o, ignoreCase = true) } }
+/** Um canal na tela: as mensagens dele, as não lidas e se já foi aberto com a senha. */
+class Canal(config: CanalConfig) {
+    var config by mutableStateOf(config); internal set
+    internal val core = ConversaCore()
+    val mensagens = mutableStateListOf<Mensagem>()
+    var naoLidas by mutableIntStateOf(0); internal set
+    /** A senha do canal já foi digitada (vale até o chat fechar). */
+    var liberado by mutableStateOf(false); internal set
+    private var errosSenha = 0
+    private var trancadoAte = 0L
 
-    /** true = a rede local não pede senha (`redeLocal.senhaSha256` em branco). */
-    val semSenha: Boolean get() = senhaSha256 == SENHA_EM_BRANCO
+    /** Último valor de cada variável da limpeza. */
+    internal val valores = HashMap<String, String>()
 
-    companion object {
-        private val SENHA_EM_BRANCO = sha256Hex("")
-        const val PORTA_PADRAO = 8765
-
-        /** null = desligada: sem o bloco, com `ativo: false` ou sem nenhum dos dois modos completo. */
-        fun parse(o: JSONObject?): ConversaConfig? {
-            if (o == null || (!o.isNull("ativo") && !o.optBoolean("ativo", true))) return null
-            fun str(k: String) = if (o.isNull(k)) null else o.optString(k).trim().takeIf { it.isNotEmpty() }
-            val local = o.optJSONObject("redeLocal")
-            val remoto = o.optJSONObject("servidor")
-            fun de(b: JSONObject?, k: String) = b?.takeIf { !it.isNull(k) }?.optString(k)?.trim()?.takeIf { it.isNotEmpty() }
-            // Escrita em branco ("") = sem senha; ausente, null ou inválida = sem o modo local.
-            val emBranco = (local?.opt("senhaSha256") as? String)?.isBlank() == true
-            val senha = if (emBranco) SENHA_EM_BRANCO
-                else de(local, "senhaSha256")?.lowercase()?.takeIf { s -> s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' } }
-            // O token e as mensagens só saem criptografados.
-            val url = de(remoto, "url")?.takeIf { it.startsWith("https://", true) || it.startsWith("wss://", true) }
-            val token = de(remoto, "token")
-            val servidor = url != null && token != null
-            if (senha == null && !servidor) return null
-            fun textos(k: String) = o.optJSONArray(k)?.let { a ->
-                (0 until a.length()).map { a.optString(it).trim().take(80) }.filter { it.isNotEmpty() }.take(8)
-            }
-            val fab = o.optJSONObject("flutuante")
-            return ConversaConfig(
-                porta = (local?.optInt("porta", PORTA_PADRAO) ?: PORTA_PADRAO).takeIf { it in 1024..65535 } ?: PORTA_PADRAO,
-                senhaSha256 = senha,
-                url = url.takeIf { servidor },
-                token = token.takeIf { servidor },
-                titulo = str("titulo")?.take(60) ?: "Conversa",
-                respostasRapidas = textos("respostasRapidas") ?: listOf("Ok", "Já vou", "Não entendi"),
-                som = if (o.isNull("som")) true else o.optBoolean("som", true),
-                vibrar = if (o.isNull("vibrar")) true else o.optBoolean("vibrar", true),
-                chamados = textos("chamados") ?: listOf("Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"),
-                variaveis = local?.optJSONArray("variaveis")?.let { a ->
-                    (0 until a.length()).map { a.optString(it).trim().lowercase() }.filter { it.isNotEmpty() }.distinct().take(10)
-                }.orEmpty(),
-                origensPermitidas = local?.optJSONArray("origensPermitidas")?.let { a ->
-                    (0 until a.length()).map { a.optString(it).trim().trimEnd('/') }.filter { it.isNotEmpty() }.distinct().take(10)
-                }.orEmpty(),
-                flutuante = de(fab, "modo")?.lowercase()?.takeIf { it == "opcional" || it == "obrigatorio" } ?: "sem",
-                flutuanteInicial = fab?.optBoolean("inicial", false) ?: false,
-                flutuanteTravado = fab?.optBoolean("travado", false) ?: false,
-                flutuantePosicao = fab?.let { ConfigRepo.parsePosicao(it.opt("posicao")) },
-            )
-        }
-    }
-}
-
-class Mensagem(
-    val n: Long, val de: String, val texto: String, val hora: Long, val doColetor: Boolean, val chamado: Boolean = false,
-    /** Veio do painel do servidor: não é mostrada a quem está na rede local. */
-    val remoto: Boolean = false,
-)
-
-/** Sessões e mensagens, só na memória (nada vai para o disco). Sem rede nem tela, para poder ser testada. */
-class ConversaCore(private val agora: () -> Long = System::currentTimeMillis) {
-    private class Visitante(val nome: String, val desde: Long, var visto: Long, val pendentes: Set<Long>)
-
-    private val mensagens = ArrayList<Mensagem>()
-    private val visitantes = HashMap<String, Visitante>()
-    private val falhas = HashMap<String, Pair<Int, Long>>() // endereço -> (tentativas, bloqueado até)
-    private var ultima = 0L
-    /** O que o coletor escreveu sem ninguém conectado: vai para o primeiro que entrar. */
-    private val pendentes = LinkedHashSet<Long>()
-    private val sorteio = SecureRandom()
-
-    sealed class Entrada {
-        class Ok(val sessao: String) : Entrada()
-        class Recusada(val status: Int, val motivo: String) : Entrada()
-    }
-
-    @Synchronized
-    fun entrar(cfg: ConversaConfig, origem: String, nome: String, senha: String): Entrada {
-        val esperada = cfg.senhaSha256 ?: return Entrada.Recusada(401, "Chat local desligado.")
-        val t = agora()
-        val (tentativas, ate) = falhas[origem] ?: (0 to 0L)
-        if (ate > t) return Entrada.Recusada(429, "Muitas tentativas. Espere alguns minutos.")
-        if (!MessageDigest.isEqual(sha256Hex(senha).toByteArray(), esperada.toByteArray())) {
-            val n = tentativas + 1
-            falhas[origem] = if (n >= MAXIMO_TENTATIVAS) 0 to t + BLOQUEIO_MS else n to 0L
-            return Entrada.Recusada(401, "Senha incorreta.")
-        }
-        val limpo = nome.trim().take(40)
-        if (limpo.isEmpty()) return Entrada.Recusada(400, "Informe seu nome.")
-        falhas.remove(origem)
-        visitantes.entries.removeAll { t - it.value.visto > SESSAO_MS }
-        if (visitantes.size >= MAXIMO_VISITANTES) visitantes.entries.minByOrNull { it.value.visto }?.let { visitantes.remove(it.key) }
-        val sessao = ByteArray(24).also { sorteio.nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        visitantes[sessao] = Visitante(limpo, ultima, t, pendentes.toSet())
-        pendentes.clear()
-        return Entrada.Ok(sessao)
-    }
-
-    private fun visitante(sessao: String?): Visitante? {
-        val v = visitantes[sessao ?: return null] ?: return null
-        val t = agora()
-        if (t - v.visto > SESSAO_MS) { visitantes.remove(sessao); return null }
-        v.visto = t
-        return v
-    }
-
-    /** Mensagem de quem está no navegador; null = sessão inválida ou texto vazio. */
-    @Synchronized
-    fun doVisitante(sessao: String?, texto: String): Mensagem? = visitante(sessao)?.let { guardar(it.nome, texto, false) }
-
-    @Synchronized
-    fun doColetor(de: String, texto: String, chamado: Boolean = false): Mensagem? {
-        val sozinho = presentes().isEmpty()
-        return guardar(de, texto, true, chamado)?.also { if (sozinho) pendentes.add(it.n) }
-    }
-
-    @Synchronized
-    fun doServidor(de: String, texto: String): Mensagem? = guardar(de, texto, false, remoto = true)
-
-    /** O que o visitante ainda não viu: o que veio depois que entrou e os pendentes. null = sessão inválida. */
-    @Synchronized
-    fun novas(sessao: String?, depois: Long): List<Mensagem>? {
-        val v = visitante(sessao) ?: return null
-        return mensagens.filter { !it.remoto && it.n > depois && (it.n > v.desde || it.n in v.pendentes) }
-    }
-
-    @Synchronized
-    fun todas(): List<Mensagem> = mensagens.toList()
-
-    /** Quem falou ou consultou há pouco. */
-    @Synchronized
-    fun presentes(): List<String> = visitantes.values.filter { agora() - it.visto < PRESENTE_MS }.map { it.nome }.sorted()
-
-    @Synchronized
-    fun limpar() {
-        mensagens.clear()
-        visitantes.clear()
-        pendentes.clear()
-    }
-
-    private fun guardar(de: String, texto: String, doColetor: Boolean, chamado: Boolean = false, remoto: Boolean = false): Mensagem? {
-        val limpo = texto.trim().take(MAXIMO_TEXTO)
-        if (limpo.isEmpty()) return null
-        val m = Mensagem(++ultima, de, limpo, agora(), doColetor, chamado, remoto)
-        mensagens.add(m)
-        while (mensagens.size > MAXIMO_MENSAGENS) mensagens.removeAt(0)
-        return m
-    }
-
-    companion object {
-        const val MAXIMO_TEXTO = 500
-        private const val MAXIMO_MENSAGENS = 200
-        private const val MAXIMO_VISITANTES = 10
-        private const val MAXIMO_TENTATIVAS = 5
-        private const val BLOQUEIO_MS = 5 * 60_000L
-        private const val SESSAO_MS = 8 * 3_600_000L
-        private const val PRESENTE_MS = 10_000L
-    }
-}
-
-/**
- * Servidor HTTP mínimo para a rede local: a página (`/`), a entrada e as mensagens. Só atende endereços privados.
- * Sem HTTPS: quem consegue escutar a rede lê o que passa.
- */
-class ServidorConversa(
-    private val config: ConversaConfig,
-    private val core: ConversaCore,
-    private val pagina: () -> ByteArray,
-    /** Valor de uma variável que pode sair do aparelho; null = não mostrar. */
-    private val variavel: (String) -> String? = { null },
-    private val aoReceber: (Mensagem) -> Unit,
-) {
-    private var socket: ServerSocket? = null
-    private var atendentes: ThreadPoolExecutor? = null
-
-    /** Devolve a porta em uso, ou lança se não deu para abrir. */
-    fun iniciar(porta: Int = config.porta): Int {
-        val s = ServerSocket()
-        s.reuseAddress = true
-        s.bind(InetSocketAddress(porta))
-        socket = s
-        val pool = ThreadPoolExecutor(4, 4, 10, TimeUnit.SECONDS, ArrayBlockingQueue(32))
-        pool.allowCoreThreadTimeOut(true)
-        atendentes = pool
-        Thread({
-            while (!s.isClosed) {
-                val cliente = try { s.accept() } catch (_: Exception) { continue }
-                if (!daRede(cliente.inetAddress)) { runCatching { cliente.close() }; continue }
-                try {
-                    pool.execute { runCatching { atender(cliente) }; runCatching { cliente.close() } }
-                } catch (_: Exception) { runCatching { cliente.close() } } // fila cheia ou desligando
-            }
-        }, "hubweb-conversa").apply { isDaemon = true }.start()
-        return s.localPort
-    }
-
-    fun parar() {
-        runCatching { socket?.close() }
-        atendentes?.shutdownNow()
-        socket = null
-        atendentes = null
-    }
-
-    private fun atender(cliente: Socket) {
-        cliente.soTimeout = 5_000
-        val entrada = BufferedInputStream(cliente.getInputStream())
-        val partes = linha(entrada)?.split(' ') ?: return
-        if (partes.size < 3) return
-        val cabecalhos = HashMap<String, String>()
-        var lidos = 0
-        while (true) {
-            val l = linha(entrada) ?: return
-            if (l.isEmpty()) break
-            if (++lidos > 60) return
-            val i = l.indexOf(':')
-            if (i > 0) cabecalhos[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim()
-        }
-        val tamanho = cabecalhos["content-length"]?.toIntOrNull() ?: 0
-        // Checagem prévia do navegador (CORS): não tem corpo nem chega às rotas.
-        val (status, tipo, corpo) = if (partes[0] == "OPTIONS") Triple(204, "text/plain", ByteArray(0)) else if (tamanho !in 0..MAXIMO_CORPO) json(413, erro("Grande demais.")) else {
-            val dados = ByteArray(tamanho)
-            var n = 0
-            while (n < tamanho) {
-                val r = entrada.read(dados, n, tamanho - n)
-                if (r < 0) return
-                n += r
-            }
-            responder(partes[0], partes[1], cabecalhos, String(dados, Charsets.UTF_8), cliente.inetAddress.hostAddress ?: "?")
-        }
-        val cabeca = "HTTP/1.1 $status ${RAZOES[status] ?: "Erro"}\r\nContent-Type: $tipo\r\nContent-Length: ${corpo.size}\r\n" +
-            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
-            "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; worker-src blob:\r\n" +
-            cors(cabecalhos["origin"]) + "Connection: close\r\n\r\n"
-        cliente.getOutputStream().apply {
-            write(cabeca.toByteArray(Charsets.US_ASCII))
-            write(corpo)
-            flush()
-        }
-    }
-
-    private fun cors(origem: String?): String {
-        val liberada = config.origemLiberada(origem) ?: return "Vary: Origin\r\n"
-        return "Access-Control-Allow-Origin: $liberada\r\n" +
-            "Access-Control-Allow-Headers: Content-Type, X-Sessao\r\n" +
-            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
-            // O Chrome pede quando uma página pública chama um endereço da rede privada.
-            "Access-Control-Allow-Private-Network: true\r\n" +
-            "Access-Control-Max-Age: 600\r\nVary: Origin\r\n"
-    }
-
-    private fun responder(metodo: String, caminho: String, cabecalhos: Map<String, String>, corpo: String, origem: String): Triple<Int, String, ByteArray> {
-        val rota = caminho.substringBefore('?')
-        val sessao = cabecalhos["x-sessao"]
-        val pedido = { runCatching { JSONObject(corpo) }.getOrDefault(JSONObject()) }
-        return when {
-            metodo == "GET" && rota == "/" -> Triple(200, "text/html; charset=utf-8", pagina())
-            metodo == "GET" && rota == "/api/info" -> json(200, JSONObject().put("titulo", config.titulo).put("senha", !config.semSenha))
-            metodo == "POST" && rota == "/api/entrar" -> {
-                val o = pedido()
-                when (val r = core.entrar(config, origem, o.optString("nome"), o.optString("senha"))) {
-                    is ConversaCore.Entrada.Ok -> {
-                        AppLog.historico("conversa → ${o.optString("nome").trim().take(40)} entrou ($origem)")
-                        json(200, JSONObject().put("sessao", r.sessao))
-                    }
-                    is ConversaCore.Entrada.Recusada -> {
-                        AppLog.historico("conversa → entrada recusada ($origem)")
-                        json(r.status, erro(r.motivo))
-                    }
-                }
-            }
-            metodo == "POST" && rota == "/api/enviar" -> {
-                val m = core.doVisitante(sessao, pedido().optString("texto"))
-                if (m == null) json(401, erro("Entre de novo.")) else { aoReceber(m); json(200, JSONObject().put("ok", true)) }
-            }
-            metodo == "GET" && rota == "/api/mensagens" -> {
-                val depois = caminho.substringAfter("desde=", "0").substringBefore('&').toLongOrNull() ?: 0
-                val novas = core.novas(sessao, depois)
-                if (novas == null) json(401, erro("Entre de novo.")) else json(
-                    200,
-                    JSONObject().put(
-                        "mensagens",
-                        JSONArray(novas.map { JSONObject().put("n", it.n).put("de", it.de).put("texto", it.texto).put("hora", it.hora).put("coletor", it.doColetor).put("chamado", it.chamado) }),
-                    ).put(
-                        "variaveis",
-                        JSONArray(config.variaveis.mapNotNull { nome ->
-                            variavel(nome)?.takeIf { it.isNotEmpty() }?.let { JSONObject().put("nome", nome).put("valor", it) }
-                        }),
-                    ),
-                )
-            }
-            else -> json(404, erro("Não encontrado."))
-        }
-    }
-
-    private fun erro(motivo: String) = JSONObject().put("erro", motivo)
-
-    private fun json(status: Int, o: JSONObject) = Triple(status, "application/json; charset=utf-8", o.toString().toByteArray(Charsets.UTF_8))
-
-    private fun linha(e: InputStream): String? {
-        val b = StringBuilder()
-        while (true) {
-            val c = e.read()
-            if (c < 0) return null
-            if (c == '\n'.code) return b.toString().trimEnd('\r')
-            if (b.length >= 2_000) return null
-            b.append(c.toChar())
-        }
-    }
-
-    private fun daRede(a: InetAddress) = a.isSiteLocalAddress || a.isLinkLocalAddress || a.isLoopbackAddress
-
-    private companion object {
-        const val MAXIMO_CORPO = 4_096
-        val RAZOES = mapOf(200 to "OK", 204 to "No Content", 400 to "Bad Request", 401 to "Unauthorized", 404 to "Not Found", 413 to "Payload Too Large", 429 to "Too Many Requests")
+    /** null = liberado; senão o motivo. */
+    fun entrar(senha: String): String? {
+        val agora = Relogio.agora()
+        if (agora < trancadoAte) return "Muitas tentativas. Aguarde ${(trancadoAte - agora) / 60_000 + 1} min."
+        if (config.ehGeral(senha) || Senhas.confere(senha, config.senhaAppSha256)) { errosSenha = 0; liberado = true; return null }
+        if (++errosSenha >= 5) { errosSenha = 0; trancadoAte = agora + 5 * 60_000L }
+        return "Senha incorreta."
     }
 }
 
@@ -376,41 +40,62 @@ class Conversa(
     private val depois: (Long, () -> Unit) -> Unit,
     private val chamarAtencao: (ConversaConfig) -> Unit,
     private val variavel: (String) -> String? = { null },
+    private val imagem: (String?) -> RespostaHttp = { RespostaHttp.erro(404, "Imagem indisponível.") },
+    private val css: (AparenciaPagina) -> String = { "" },
 ) {
-    private val core = ConversaCore()
     private var fila = FilaConversa()
     private var servidor: ServidorConversa? = null
     private var cliente: ClienteConversa? = null
     private var aparelho = "" to ""
+    private var perfilExterno: Perfil? = null
+    private var limpezaEm = 0L
+    private var colaborador: String? = null
 
     var config by mutableStateOf<ConversaConfig?>(null); private set
-    val mensagens = mutableStateListOf<Mensagem>()
-    var naoLidas by mutableIntStateOf(0); private set
-    /** Mensagem que chegou com o chat fechado e ainda não foi vista. */
-    var aviso by mutableStateOf<Mensagem?>(null); private set
+    val canais = mutableStateListOf<Canal>()
+    /** O canal aberto; null = a lista de canais. */
+    var canal by mutableStateOf<Canal?>(null); private set
+    val naoLidas: Int get() = canais.sumOf { it.naoLidas }
+    /** Mensagem que chegou com o canal dela fechado e ainda não foi vista. */
+    var aviso by mutableStateOf<Pair<Canal, Mensagem>?>(null); private set
     var aberta by mutableStateOf(false); private set
     var erro by mutableStateOf<String?>(null); private set
     /** Estado do modo servidor em palavras; null = a lista não usa servidor. */
     var estadoServidor by mutableStateOf<String?>(null); private set
+    var servidorConectado by mutableStateOf(false); private set
 
     init { atual = this }
 
     /**
      * [cfg] null = a lista desligou (apaga a conversa); [ligado] false = o app saiu da tela (só para de atender).
-     * [idAparelho] e [nomeAparelho] identificam o coletor no servidor. Pode ser chamada à vontade.
+     * [externa] atende o painel dos aparelhos pela mesma conexão. [idAparelho] e [nomeAparelho] identificam o coletor no servidor. Pode ser chamada à vontade.
      */
-    fun aplicar(cfg: ConversaConfig?, ligado: Boolean, idAparelho: String, nomeAparelho: String) {
+    fun aplicar(cfg: ConversaConfig?, ligado: Boolean, idAparelho: String, nomeAparelho: String, externa: GerenciaExterna? = null) {
         val quem = idAparelho to nomeAparelho
         val rodando = servidor != null || cliente != null
-        if (cfg == config && quem == aparelho && rodando == (ligado && cfg != null)) return
+        if (cfg == config && quem == aparelho && perfilExterno == externa?.perfil && rodando == (ligado && cfg != null)) return
         parar()
-        if (cfg == null || cfg.senhaSha256 != config?.senhaSha256 || cfg.url != config?.url) esquecer()
+        if (cfg == null || cfg.url != config?.url) fila = FilaConversa()
+        // O canal que continua igual (mesma senha, mesmo modo) mantém a conversa.
+        val antigos = canais.associateBy { it.config.id }
+        val mesmoServidor = cfg?.url == config?.url
+        val novos = cfg?.canais.orEmpty().map { c ->
+            antigos[c.id]?.takeIf { a -> a.config.mesmoAcesso(c) && (c.servidor == "nao" || mesmoServidor) }
+                ?.also { it.config = c } ?: Canal(c)
+        }
+        canais.clear()
+        canais.addAll(novos)
+        if (aviso?.first !in novos) aviso = null
+        if (canal !in novos) { canal = null; if (canal == null && antigos.isNotEmpty()) aberta = false }
         config = cfg
         aparelho = quem
+        perfilExterno = externa?.perfil
         erro = null
         if (cfg == null || !ligado) { atualizarEstado(); return }
-        if (cfg.senhaSha256 != null) {
-            val s = ServidorConversa(cfg, core, pagina, variavel) { m -> naTela { chegou(m) } }
+        val locais = novos.filter { it.config.local }
+        if (locais.isNotEmpty()) {
+            val porId = locais.associateBy { it.config.id }
+            val s = ServidorConversa(cfg, locais.map { it.config to it.core }, pagina, variavel, imagem, css) { c, m -> naTela { porId[c.id]?.let { chegou(it, m) } } }
             try {
                 s.iniciar()
                 servidor = s
@@ -421,7 +106,12 @@ class Conversa(
         if (cfg.url != null && cfg.token != null) {
             cliente = ClienteConversa(
                 cfg.url, cfg.token, idAparelho, nomeAparelho, fila, naTela, depois,
-                aoReceber = { de, texto -> core.doServidor(de, texto)?.let { chegou(it) } },
+                externa = externa,
+                canais = cfg.canais.filter { it.servidor == "compartilhado" }.map { it.id to it.nome },
+                aoReceber = { id, de, texto ->
+                    canais.firstOrNull { if (id.isEmpty()) it.config.servidor == "direto" else it.config.id == id && it.config.servidor == "compartilhado" }
+                        ?.let { c -> c.core.doServidor(de, texto)?.let { chegou(c, it) } }
+                },
                 aoMudar = ::atualizarEstado,
             ).also { it.iniciar() }
         }
@@ -439,71 +129,108 @@ class Conversa(
     private fun atualizarEstado() {
         val c = cliente
         val espera = fila.pendentes.size
+        servidorConectado = c?.conectado == true
         estadoServidor = if (config?.url == null) null else when {
+            c?.conectado == true && c.semCanais -> "Servidor: conectado, mas não tem canais (atualize o servidor-conversa)"
             c?.conectado == true -> "Servidor: conectado"
             c?.erro != null -> "Servidor: ${c.erro}"
             else -> "Servidor: sem conexão"
         } + if (espera > 0) " ($espera aguardando envio)" else ""
     }
 
+    /** O canal está com a conexão de que precisa? */
+    fun conectado(c: Canal): Boolean = (c.config.local && servidor != null) || (c.config.servidor != "nao" && servidorConectado)
+
     /** Endereço do modo local; null se ele não vale ou não há rede. */
-    fun endereco(): String? = config?.takeIf { it.senhaSha256 != null }?.let { c -> DeviceInfo.ipv4()?.let { "http://$it:${c.porta}" } }
-
-    fun presentes(): List<String> = (core.presentes() + cliente?.presentes.orEmpty()).distinct()
-
-    fun abrir() {
-        aberta = true
-        naoLidas = 0
-        aviso = null
+    fun endereco(c: Canal? = null): String? = config?.takeIf { it.local && (c == null || c.config.local) }?.let { cfg ->
+        DeviceInfo.ipv4()?.let { "http://$it:${cfg.porta}" + if (c != null && canais.count { x -> x.config.local } > 1) "/?canal=${c.config.id}" else "" }
     }
 
-    fun fechar() { aberta = false }
+    fun presentes(c: Canal): List<String> = if (!c.config.mostrarPresentes) emptyList() else
+        (c.core.presentes() + when (c.config.servidor) {
+            "direto" -> cliente?.presentes.orEmpty()
+            "compartilhado" -> cliente?.presentesNoCanal?.get(c.config.id).orEmpty()
+            else -> emptyList()
+        }).distinct()
+
+    fun abrir(c: Canal? = canais.singleOrNull()) {
+        aberta = true
+        canal = c
+        if (c != null && c.config.senhaAppSha256 == null) lido(c)
+    }
+
+    /** Abre [c] no coletor com a senha dele; a senha geral abre todos os canais, até o chat fechar. null = aberto. */
+    fun entrar(c: Canal, senha: String): String? =
+        c.entrar(senha).also { erro -> if (erro == null && c.config.ehGeral(senha)) canais.forEach { it.liberado = true } }
+
+    fun voltarAosCanais() { canal = null }
+
+    /** O canal está à vista: zera as não lidas dele. */
+    fun lido(c: Canal) {
+        c.naoLidas = 0
+        if (aviso?.first === c) aviso = null
+    }
+
+    fun fechar() {
+        aberta = false
+        canal = null
+        canais.forEach { it.liberado = false }
+    }
 
     fun dispensarAviso() { aviso = null }
 
-    fun responder(de: String, texto: String, chamado: Boolean = false) {
-        val m = core.doColetor(de, texto, chamado) ?: return
-        if (config?.url != null) {
-            fila.nova(java.util.UUID.randomUUID().toString(), m.texto, m.de, chamado)
+    fun responder(c: Canal, de: String, texto: String, chamado: Boolean = false) {
+        val m = c.core.doColetor(de, texto, chamado) ?: return
+        if (config?.url != null && c.config.servidor != "nao") {
+            fila.nova(java.util.UUID.randomUUID().toString(), m.texto, m.de, chamado, c.config.id.takeIf { c.config.servidor == "compartilhado" })
             cliente?.enviarPendentes()
             atualizarEstado()
         }
-        atualizar()
-        naoLidas = 0
-        aviso = null
+        atualizar(c)
+        lido(c)
     }
 
-    /** Apaga só o que está no coletor; o histórico do servidor é apagado pelo painel. */
-    fun apagar() {
-        core.limpar()
-        limparTela()
+    /** Apaga só o que está no coletor; o navegador e o servidor continuam com a conversa deles. */
+    fun apagar(c: Canal) {
+        c.core.apagarNoColetor()
+        c.mensagens.clear()
+        lido(c)
     }
 
-    private fun esquecer() {
-        core.limpar()
-        fila = FilaConversa()
-        limparTela()
-        aberta = false
+    /** Regras de `limpeza` (a cada tick). [valor] é o valor atual de uma variável; [colab], quem está identificado. */
+    fun limpar(valor: (String) -> String, colab: String?, agora: Long = System.currentTimeMillis()) {
+        val antes = limpezaEm.takeIf { it in 1..agora } ?: agora
+        limpezaEm = agora
+        val trocou = colaborador != null && colaborador != colab
+        colaborador = colab
+        canais.forEach { c ->
+            val l = c.config.limpeza
+            // Só conta como mudança depois de o valor ter sido visto uma vez.
+            val mudou = l.variaveis.count { v -> val novo = valor(v); val velho = c.valores.put(v, novo); velho != null && velho != novo } > 0
+            if (mudou || (trocou && l.aoTrocarColaborador) || l.passouHorario(antes, agora)) {
+                if (c.mensagens.isNotEmpty()) AppLog.historico("conversa (${c.config.nome}) → apagada pela regra de limpeza")
+                apagar(c)
+            } else if (l.aposMinutos > 0) atualizar(c)
+        }
     }
 
-    private fun limparTela() {
-        mensagens.clear()
-        naoLidas = 0
-        aviso = null
-    }
-
-    private fun chegou(m: Mensagem) {
-        atualizar()
-        if (!aberta) {
-            naoLidas++
-            aviso = m
+    private fun chegou(c: Canal, m: Mensagem) {
+        atualizar(c)
+        val visto = aberta && canal === c && (c.config.senhaAppSha256 == null || c.liberado)
+        if (!visto) {
+            c.naoLidas++
+            aviso = c to m
         }
         config?.let(chamarAtencao)
     }
 
-    private fun atualizar() {
-        mensagens.clear()
-        mensagens.addAll(core.todas())
+    private fun atualizar(c: Canal) {
+        val novas = c.core.todas(c.config.limpeza)
+        if (novas.size == c.mensagens.size && novas.lastOrNull()?.n == c.mensagens.lastOrNull()?.n) return
+        c.mensagens.clear()
+        c.mensagens.addAll(novas)
+        if (c.naoLidas > novas.size) c.naoLidas = novas.size
+        if (aviso?.first === c && novas.none { it.n == aviso?.second?.n }) aviso = null
     }
 
     companion object {

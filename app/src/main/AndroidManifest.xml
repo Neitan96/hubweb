@@ -12,6 +12,19 @@
     <!-- Mantém o áudio das notificações tocando com a tela apagada. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Painel com a tela apagada (gerencia.localizar.telaApagada, ServicoGerencia.kt) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- Acordar na hora certa (gerencia.localizar.telaApagadaHorarios). Retire a USE_EXACT_ALARM em versões publicadas na Play Store: sem ela, o horário pode atrasar. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- Impressoras Bluetooth da lista (impressoras, ImpressoraEnvio.kt); só as já pareadas, sem procurar aparelhos. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Aviso de mensagem nova no chat pela rede local -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
@@ -27,6 +40,8 @@
     <!-- Urmobo MDM: saber se está instalado e pedir o nome/ID/serial do cadastro (Urmobo.kt). -->
     <queries>
         <package android:name="com.urmobo.mdm" />
+        <!-- Voz do Android (comando falarTexto). -->
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <!-- Apps do aparelho no hub (item com "pacote"): enxergar os apps que têm ícone no launcher. -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -35,15 +50,17 @@
     </queries>
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <!-- Cleartext liberado no nível do app; cada item do JSON decide (permitirHttp) e o app bloqueia o resto. -->
     <application
+        android:name=".HubWebApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="HubWeb"
+        android:label="${rotulo}"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.HubWeb">
 
@@ -64,6 +81,27 @@
             </intent-filter>
         </activity>
 
+        <!-- Compartilhar o APK gerado em Configurações > Suporte -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.arquivos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/arquivos" />
+        </provider>
+
+        <service
+            android:name=".ServicoGerencia"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|location">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Administração remota do aparelho com a tela apagada, para localizar um coletor perdido." />
+        </service>
+
+        <receiver android:name=".DespertadorGerencia" android:exported="false" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
         <receiver android:name=".UrmoboReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:exported="false">

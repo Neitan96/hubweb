@@ -20,53 +20,27 @@ $trecho = [regex]::Match($fonte, '(?s)// BLOCOS-INICIO(.*?)// BLOCOS-FIM').Group
 $esperado = @{}
 foreach ($m in [regex]::Matches($trecho, '"([^"]+)" to "([^"]*)"')) { $esperado[$m.Groups[1].Value] = @($m.Groups[2].Value -split ' ' | Where-Object { $_ }) }
 if ($esperado.Count -eq 0) { "RESULTADO: não achei os blocos em ChavesConhecidas.kt."; exit 1 }
+# Em que bloco entra o valor de cada chave ("bloco|chave" -> bloco): também é o mapa do app (FILHOS).
+$filhos = @{}
+foreach ($m in [regex]::Matches($fonte, '"([^"|]+\|[^"|]+)" to "([^"]+)"')) { $filhos[$m.Groups[1].Value] = $m.Groups[2].Value }
+if ($filhos.Count -eq 0) { "RESULTADO: não achei o mapa FILHOS em ChavesConhecidas.kt."; exit 1 }
 # Chaves que o exemplo traz mas o app não lê DE PROPÓSITO.
 # "variaveis" tem nomes livres, escolhidos por quem escreve a lista.
 $informativas = @{ 'dicas.raiz' = @('versao'); 'variaveis' = @('filial') }
 
+# Blocos com as mesmas chaves de outro: o que o exemplo já mostra lá não precisa repetir aqui.
+$iguais = @{ 'servidor.canais[]' = 'redeLocal.canais[]' }
+
 $presentes = @{}   # bloco -> HashSet de chaves vistas (sem _doc)
-$semDoc    = New-Object System.Collections.Generic.List[string]
 
 function Visita($o, [string]$bloco) {
   if ($null -eq $o -or $o -isnot [System.Management.Automation.PSCustomObject]) { return }
   if (-not $presentes.ContainsKey($bloco)) { $presentes[$bloco] = New-Object 'System.Collections.Generic.HashSet[string]' }
-  $nomes = $o.PSObject.Properties.Name
-  foreach ($n in $nomes) {
-    if ($n -like '*_doc' -or $n -eq '_doc') { continue }
-    [void]$presentes[$bloco].Add($n)
-    $filho = $o.$n
-    switch ("$bloco|$n") {
-      'raiz|configuracao' { Visita $filho 'configuracao' }
-      'raiz|servidor'     { Visita $filho 'servidor' }
-      'raiz|conversa'     { Visita $filho 'conversa'; Visita $filho.redeLocal 'conversa.redeLocal'; Visita $filho.servidor 'conversa.servidor' }
-      'raiz|aparelho'     { Visita $filho 'aparelho'; Visita $filho.desativacao 'desativacao'; Visita $filho.remocao 'remocao' }
-      'raiz|seguranca'    { Visita $filho 'seguranca'; Visita $filho.telaConfiguracoes 'seguranca.telaConfiguracoes'; Visita $filho.pinSistemas 'seguranca.pinSistemas'; Visita $filho.redes 'seguranca.redes'; foreach ($i in @($filho.redes.permitidas)) { Visita $i 'redes.permitidas[]' }; Visita $filho.cerca 'seguranca.cerca'; foreach ($i in @($filho.cerca.locais)) { Visita $i 'cerca.locais[]' }; Visita $filho.integridade 'seguranca.integridade' }
-      'raiz|sistemas'     { Visita $filho 'sistemas'; Visita $filho.atualizacaoAuto 'atualizacaoAuto'; Visita $filho.abrirAoEntrar 'abrirAoEntrar'; foreach ($i in @($filho.abertos)) { Visita $i 'sistemasAbertos[]' } }
-      'raiz|aparencia'    { Visita $filho 'aparencia'; Visita $filho.dicas 'dicas'; Visita $filho.calculadora 'calculadora'; Visita $filho.paginas 'aparencia.paginas' }
-      'raiz|autenticacao' { Visita $filho 'autenticacao'; foreach ($i in @($filho.codigos)) { Visita $i 'codigos[]' } }
-      'raiz|notificacoes' { Visita $filho 'notificacoes' }
-      'raiz|atualizacao'  { Visita $filho 'atualizacao'; Visita $filho.sistemas 'atualizacao.sistemas'; Visita $filho.dicas 'atualizacao.dicas'; Visita $filho.app 'atualizacao.app'; if ($filho.app.rollout) { Visita $filho.app.rollout 'rollout' } }
-      'raiz|automacao'    { Visita $filho 'automacao'; foreach ($i in @($filho.comandos)) { Visita $i 'comandos[]' }; foreach ($i in @($filho.rotinas)) { Visita $i 'rotinas[]' } }
-      'raiz|monitoramento' { Visita $filho 'monitoramento'; Visita $filho.telemetria 'telemetria'; Visita $filho.eventos 'eventos'; Visita $filho.uso 'registroUso'; Visita $filho.alertas 'monitoramento.alertas' }
-      'apps[]|uso'        { Visita $filho 'registroUso' }
-      'apps[]|atualizacaoAuto' { Visita $filho 'atualizacaoAuto' }
-      'raiz|apps'         { foreach ($i in @($filho)) { Visita $i 'apps[]' } }
-      'rotinas[]|horarios' { foreach ($i in @($filho)) { Visita $i 'horarios' } }
-      'raiz|telemetria'   { Visita $filho 'telemetria' }
-      'raiz|eventos'      { Visita $filho 'eventos' }
-      'raiz|calculadora'  { Visita $filho 'calculadora' }
-      'calculadora|posicao' { Visita $filho 'posicao' }
-      'apps[]|horarios'   { foreach ($i in @($filho)) { Visita $i 'horarios' } }
-      'apps[]|barra'      { Visita $filho 'barra' }
-      'apps[]|flutuantePosicao' { Visita $filho 'posicao' }
-      'apps[]|usuario'    { foreach ($u in @($filho)) { Visita $u 'usuario'; if ($u.sucesso) { Visita $u.sucesso 'usuario.sucesso' }; if ($u.logout) { Visita $u.logout 'usuario.logout' } } }
-      'apps[]|capturas'   { foreach ($u in @($filho)) { Visita $u 'usuario'; if ($u.sucesso) { Visita $u.sucesso 'usuario.sucesso' }; if ($u.logout) { Visita $u.logout 'usuario.logout' } } }
-      'apps[]|requer'     { foreach ($i in @($filho)) { Visita $i 'requer[]' } }
-      'raiz|variaveis'    { Visita $filho 'variaveis' }
-      'dicas.raiz|configuracoes' { Visita $filho 'dicas.config' }
-      'dicas.raiz|dicas'  { foreach ($i in @($filho)) { Visita $i 'dicas.item' } }
-    }
-    # toda chave deve ter a sua _doc em algum lugar do arquivo (a doc fica na primeira ocorrência)
+  foreach ($p in $o.PSObject.Properties) {
+    if ($p.Name -like '*_doc') { continue }
+    [void]$presentes[$bloco].Add($p.Name)
+    $filho = $filhos["$bloco|$($p.Name)"]
+    if ($filho) { foreach ($i in @($p.Value)) { Visita $i $filho } }
   }
 }
 
@@ -83,12 +57,16 @@ foreach ($arq in 'exemplo-apps.json', 'exemplo-dicas.json') {
   Visita $obj $(if ($arq -eq 'exemplo-apps.json') { 'raiz' } else { 'dicas.raiz' })
   foreach ($bloco in ($presentes.Keys | Sort-Object)) {
     $lidas = @($esperado[$bloco]); $vistas = @($presentes[$bloco])
-    $falta = @($lidas | Where-Object { $_ -notin $vistas })
+    $la = if ($iguais[$bloco]) { @($presentes[$iguais[$bloco]]) } else { @() }
+    $falta = @($lidas | Where-Object { $_ -notin $vistas -and $_ -notin $la })
     $sobra = @($vistas | Where-Object { $_ -notin $lidas -and $_ -notin @($informativas[$bloco]) })
     if ($falta) { "  [$bloco] FALTA NO EXEMPLO: " + ($falta -join ', '); $falhas += $falta.Count }
     if ($sobra) { "  [$bloco] SOBRA NO EXEMPLO (o app não lê): " + ($sobra -join ', '); $falhas += $sobra.Count }
     if (-not $falta -and -not $sobra) { "  [$bloco] ok ($($vistas.Count) chaves)" }
   }
+  # Bloco que o app lê e o exemplo não traz em lugar nenhum.
+  $ausentes = @($esperado.Keys | Where-Object { ($_ -like 'dicas.*') -eq ($arq -eq 'exemplo-dicas.json') -and -not $presentes.ContainsKey($_) } | Sort-Object)
+  if ($ausentes) { "  BLOCOS SEM EXEMPLO: " + ($ausentes -join ', '); $falhas += $ausentes.Count }
   $todas = @($presentes.Values | ForEach-Object { $_ } | Sort-Object -Unique)
   $sem = @($todas | Where-Object { -not $descritas.Contains($_) })
   if ($sem) { "  FALTA em docs/9. chaves.md: " + ($sem -join ', '); $falhas += $sem.Count } else { "  todas as $($todas.Count) chaves estão em docs/9. chaves.md" }

@@ -20,7 +20,7 @@ object Motor {
     fun versaoWebView(ctx: Context): String {
         if (lida) return versao
         versao = runCatching {
-            val pkg = if (Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName else null
+            val pkg = WebView.getCurrentWebViewPackage()?.versionName
             pkg?.takeIf { it.isNotBlank() }
                 ?: Regex("""Chrome/([\d.]+)""").find(WebSettings.getDefaultUserAgent(ctx))?.groupValues?.get(1).orEmpty()
         }.getOrDefault("")

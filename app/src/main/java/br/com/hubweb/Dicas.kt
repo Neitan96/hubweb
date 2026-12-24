@@ -120,7 +120,7 @@ class TipsRepo(private val ctx: Context, private val prefs: Prefs, private val r
      * `gatilho` é `"abrir"`, `"hub"` ou `"config"` (a lista acabou de chegar: só baixa se o endereço mudou ou se ainda
      * não há nada baixado dele). Endereço novo baixa já; senão vale o intervalo mínimo, guardado no aparelho.
      */
-    fun refresh(force: Boolean = false, gatilho: String = "abrir", config: Boolean = false) {
+    fun refresh(force: Boolean = false, gatilho: String = "abrir", config: Boolean = false, fim: ((Boolean) -> Unit)? = null) {
         val cfg = repo.dicas
         if (cfg == null) { // o bloco "dicas" saiu da lista: desliga e apaga o cache
             if (file.exists()) file.delete()
@@ -172,15 +172,26 @@ class TipsRepo(private val ctx: Context, private val prefs: Prefs, private val r
                     prefs.dicasUrlBaixada = cfg.url
                     error = null
                     loading = false
+                    fim?.invoke(true)
                 }
             } catch (e: Exception) {
                 main.post {
                     error = e.message ?: e.javaClass.simpleName
                     loading = false
+                    fim?.invoke(false)
                 }
             }
         }
     }
+
+    /** Busca porque a telemetria avisou que as dicas mudaram; false = não começou. */
+    fun buscarPorAviso(fim: (Boolean) -> Unit): Boolean {
+        val r = repo.atualizacao.dicas
+        if (repo.dicas == null || !r.ativo || r.somenteConfiguracoes || loading || agendado) return false
+        refresh(force = true, fim = fim)
+        return agendado
+    }
+
     /** Resumo para a tela de configurações. */
     fun resumo(): String = when {
         repo.dicas == null -> "Dicas: desligadas (a lista não define \"dicas\")."
@@ -240,7 +251,7 @@ class TipsRepo(private val ctx: Context, private val prefs: Prefs, private val r
 
         /** Aceita `{"configuracoes": {...}, "dicas": [...]}` ou só a lista de dicas `[...]`. */
         fun parse(text: String): Pair<DicasSettings, List<Dica>> {
-            val t = text.trim().removePrefix("﻿")
+            val t = text.trim().removePrefix("\uFEFF")
             val root = if (t.startsWith("[")) null else JSONObject(t)
             val arr = if (root == null) JSONArray(t) else (root.optJSONArray("dicas") ?: JSONArray())
             val c = root?.optJSONObject("configuracoes")

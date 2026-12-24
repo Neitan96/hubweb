@@ -1,0 +1,51 @@
+# Perfil de abertura: o Android compila estes caminhos logo depois da instalação, em vez de só interpretá-los na primeira
+# vez. Vale do Android 8 em diante (o androidx.profileinstaller grava o perfil na primeira abertura; a compilação vem com o
+# aparelho parado). Entra só no build de release. As bibliotecas (Compose, WorkManager...) trazem os delas.
+# H = usado muito, S = na abertura, P = logo depois; L no começo = a classe já carregada.
+
+# Abertura até o hub na tela
+HSPLbr/com/hubweb/HubWebApp;->**(**)**
+HSPLbr/com/hubweb/MainActivity;->**(**)**
+HSPLbr/com/hubweb/MainActivity$*;->**(**)**
+HSPLbr/com/hubweb/MainActivityKt**;->**(**)**
+HSPLbr/com/hubweb/VigiaApp**;->**(**)**
+HSPLbr/com/hubweb/Prefs**;->**(**)**
+HSPLbr/com/hubweb/Cofre**;->**(**)**
+HSPLbr/com/hubweb/ArquivoCifrado**;->**(**)**
+HSPLbr/com/hubweb/Config**;->**(**)**
+HSPLbr/com/hubweb/LeitorLista**;->**(**)**
+HSPLbr/com/hubweb/EstruturaLista**;->**(**)**
+HSPLbr/com/hubweb/ChavesConhecidas**;->**(**)**
+HSPLbr/com/hubweb/AppItem**;->**(**)**
+HSPLbr/com/hubweb/Models**;->**(**)**
+HSPLbr/com/hubweb/Ui**;->**(**)**
+HSPLbr/com/hubweb/ImagemRemota**;->**(**)**
+HSPLbr/com/hubweb/Recursos**;->**(**)**
+HSPLbr/com/hubweb/Teclado**;->**(**)**
+HSPLbr/com/hubweb/Variaveis**;->**(**)**
+HSPLbr/com/hubweb/UrlVars**;->**(**)**
+HSPLbr/com/hubweb/Relogio**;->**(**)**
+HSPLbr/com/hubweb/AppLog**;->**(**)**
+HSPLbr/com/hubweb/Autenticacao**;->**(**)**
+HSPLbr/com/hubweb/Acesso**;->**(**)**
+HSPLbr/com/hubweb/Guarda**;->**(**)**
+HSPLbr/com/hubweb/Seguranca**;->**(**)**
+HSPLbr/com/hubweb/Tips**;->**(**)**
+HSPLbr/com/hubweb/Dicas**;->**(**)**
+HSPLbr/com/hubweb/Floating**;->**(**)**
+HSPLbr/com/hubweb/Gecko**;->**(**)**
+
+# Primeiro sistema aberto e o trabalho de fundo que começa junto
+HPLbr/com/hubweb/WebPool**;->**(**)**
+HPLbr/com/hubweb/Entry**;->**(**)**
+HPLbr/com/hubweb/Injetor**;->**(**)**
+HPLbr/com/hubweb/Injecao**;->**(**)**
+HPLbr/com/hubweb/Sessoes**;->**(**)**
+HPLbr/com/hubweb/Telemetry**;->**(**)**
+HPLbr/com/hubweb/DeviceInfo**;->**(**)**
+HPLbr/com/hubweb/DeviceStats**;->**(**)**
+HPLbr/com/hubweb/EstadoApp**;->**(**)**
+HPLbr/com/hubweb/Notificacoes**;->**(**)**
+HPLbr/com/hubweb/Comandos**;->**(**)**
+
+Lbr/com/hubweb/**;

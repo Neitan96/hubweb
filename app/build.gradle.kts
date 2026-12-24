@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Properties
 
 // Assinatura de release: lida de keystore.properties (fora do controle de versão).
@@ -17,16 +18,45 @@ val empProps = Properties().apply {
         f.inputStream().use { load(it) }
     }
 }
-// O motor GeckoView (Firefox) vai em todas as builds (~50 MB a mais), para aparelhos com WebView antigo demais.
-// Com -PsemGecko o app sai sem ele, menor (a pasta semgecko tem um substituto vazio).
+// Todas as builds sabem usar o motor GeckoView (Firefox), para aparelhos com WebView antigo demais.
+// Com -PsemGecko o app sai sem suporte a ele, nem baixado (a pasta semgecko tem um substituto vazio).
 val gecko = !project.hasProperty("semGecko")
+
+// O APK padrão sai sem os arquivos do Gecko (~100 MB a menos), e o app os baixa e remove quando pedirem
+// (GeckoPacote.kt), direto do repositório da Mozilla. Com -Pcompleto eles vão dentro do APK. O SHA-256 é do pacote inteiro: mudou a versão, mudam os dois.
+val completo = gecko && project.hasProperty("completo")
+val geckoSeparado = gecko && !completo
+// Só para testar no emulador do computador: -PgeckoAbi=x86_64 embute o Gecko dessa arquitetura. Os aparelhos usam arm64.
+val geckoAbi = (project.findProperty("geckoAbi") as String?) ?: "arm64-v8a"
+require(completo || geckoAbi == "arm64-v8a") { "-PgeckoAbi só vale com -Pcompleto: o pacote baixado pelo app é o arm64" }
+val geckoVersao = "162.0.20261218144139"
+val geckoSha256 = "969c696efa406e6319cbb0c14e6a9987239cdf7ca149d18590b85bcd43d1d4e9"
+val geckoBytes = 198_484_284L // bibliotecas + omni.ja, já extraídos
+// Com -Pprova o app se instala ao lado do HubWeb normal, com outro nome, e não se atualiza sozinho.
+val prova = project.hasProperty("prova")
+
+val pacoteGecko by configurations.creating { isTransitive = false }
+val conferirGecko = tasks.register("conferirGecko") {
+    val arquivos: FileCollection = pacoteGecko
+    val esperado = geckoSha256
+    inputs.files(arquivos)
+    doLast {
+        val b = MessageDigest.getInstance("SHA-256").digest(arquivos.singleFile.readBytes())
+        val feito = b.joinToString("") { "%02x".format(it) }
+        require(feito == esperado) { "geckoSha256 não é o da versão usada: $feito" }
+    }
+}
+if (geckoSeparado) tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(conferirGecko) }
 
 // Extensão interna do Gecko (detecção de usuário nos sistemas abertos no Gecko): o main.js é o mesmo hubweb_user.js do
 // WebView, embrulhado para rodar na página e falar com o relay.js (que fala com o app). Gerado a cada build.
 val geckoExtDir = layout.buildDirectory.dir("generated/gecko-ext/assets/hubweb-ext")
 val gerarExtGecko by tasks.registering {
     val origem = layout.projectDirectory.file("src/main/res/raw/hubweb_user.js")
-    inputs.file(origem)
+    val tempo = layout.projectDirectory.file("src/main/res/raw/hubweb_tempo.js")
+    val acess = layout.projectDirectory.file("src/main/res/raw/hubweb_acessibilidade.js")
+    val imprimir = layout.projectDirectory.file("src/main/res/raw/hubweb_imprimir.js")
+    inputs.files(origem, tempo, acess, imprimir)
     outputs.dir(geckoExtDir)
     doLast {
         val dir = geckoExtDir.get().asFile.apply { mkdirs() }
@@ -47,6 +77,17 @@ val gerarExtGecko by tasks.registering {
             "    });\n" +
             "  });\n})();\n"
         File(dir, "main.js").writeText(glue, Charsets.UTF_8)
+        // A medição de lentidão roda no mundo isolado, junto do relay.js.
+        File(dir, "tempo.js").writeText("var hubwebTempo = " + tempo.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n", Charsets.UTF_8)
+        // Este roda na página, que precisa enxergar window.HubWebImprimir; o relay.js avisa quando o sistema pode imprimir.
+        File(dir, "imprimir.js").writeText(
+            "(function () {\n  var ps = {}, n = 0;\n  window.addEventListener('message', function (e) {\n    var d = e.data;\n" +
+                "    if (e.source !== window || !d || d.__hw !== 1) return;\n" +
+                "    if (d.t === 'imprimiu') { var f = ps[d.n]; delete ps[d.n]; if (f) f(d.r); }\n    if (d.t === 'imp') criar(function (t) {\n" +
+                "      return new Promise(function (ok) { ps[++n] = ok; window.postMessage({ __hw: 1, t: 'imprimir', n: n, pedido: t }, '*'); });\n    });\n  });\n" +
+                "  var criar = " + imprimir.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n})();\n", Charsets.UTF_8,
+        )
+        File(dir, "acess.js").writeText("function hubwebAcess() {\n" + acess.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n", Charsets.UTF_8)
     }
 }
 if (gecko) {
@@ -73,38 +114,53 @@ tasks.matching { it.name.contains("Lint", ignoreCase = true) }.configureEach { d
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "br.com.hubweb"
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 2 } } // o GeckoView 162 exige
 
     defaultConfig {
         applicationId = "br.com.hubweb"
-        minSdk = 24
+        minSdk = 26 // o GeckoView exige Android 8
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.0.34"
+        versionCode = 38
+        versionName = "1.1.0"
         // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
-        buildConfigField("boolean", "GECKO", gecko.toString())
+        buildConfigField("boolean", "GECKO", completo.toString())
+        buildConfigField("boolean", "GECKO_SEPARADO", geckoSeparado.toString())
+        buildConfigField("String", "GECKO_ABI", "\"$geckoAbi\"")
+        buildConfigField("String", "GECKO_VERSAO", "\"$geckoVersao\"")
+        buildConfigField("String", "GECKO_SHA256", "\"$geckoSha256\"")
+        buildConfigField("long", "GECKO_BYTES", "${geckoBytes}L")
+        buildConfigField("String", "GECKO_URL", "\"https://maven.mozilla.org/maven2/org/mozilla/geckoview/geckoview-arm64-v8a/$geckoVersao/geckoview-arm64-v8a-$geckoVersao.aar\"")
+        buildConfigField("boolean", "PROVA", prova.toString())
+        if (prova) applicationIdSuffix = ".prova"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["rotulo"] = if (prova) "HubWeb Prova" else "HubWeb"
         buildConfigField("String", "EMPRESA_URL", (empProps.getProperty("configUrl") ?: "").trim().paraBuildConfig())
         buildConfigField("String", "EMPRESA_TOKEN", (empProps.getProperty("token") ?: "").trim().paraBuildConfig())
         buildConfigField("String", "EMPRESA_CHAVE", (empProps.getProperty("chave") ?: "").trim().paraBuildConfig())
     }
 
     // Nome do arquivo: "HubWeb <versão>.apk" (release); nos demais tipos acrescenta o nome do tipo.
-    applicationVariants.all {
-        val variant = this
-        outputs.all {
-            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+    androidComponents.onVariants { variante ->
+        if (gecko) {
+            variante.instrumentation.transformClassesWith(DesvioGecko::class.java, com.android.build.api.instrumentation.InstrumentationScope.ALL) {}
+            variante.instrumentation.setAsmFramesComputationMode(com.android.build.api.instrumentation.FramesComputationMode.COPY_FRAMES)
+        }
+        variante.outputs.forEach {
+            it.outputFileName.set(
                 listOfNotNull(
-                    "HubWeb ${variant.versionName}",
+                    "HubWeb ${defaultConfig.versionName}",
                     empProps.getProperty("sufixo")?.trim()?.takeIf { empresa && it.isNotEmpty() },
                     "semgecko".takeIf { !gecko },
-                    variant.buildType.name.takeIf { it != "release" },
-                ).joinToString(" ") + ".apk"
+                    "completo".takeIf { completo },
+                    "prova".takeIf { prova },
+                    variante.buildType?.takeIf { it != "release" },
+                ).joinToString(" ") + ".apk",
+            )
         }
     }
 
@@ -132,9 +188,16 @@ android {
         buildConfig = true
     }
 
-    sourceSets.getByName("main").java.srcDir(if (gecko) "src/gecko/java" else "src/semgecko/java")
-    if (gecko) sourceSets.getByName("main").assets.srcDirs("src/gecko/assets", layout.buildDirectory.dir("generated/gecko-ext/assets").get().asFile)
-    if (gecko) packaging { jniLibs { useLegacyPackaging = true } }
+    sourceSets.getByName("main").kotlin.directories += if (gecko) "src/gecko/java" else "src/semgecko/java"
+    if (gecko) sourceSets.getByName("main").assets.directories += listOf("src/gecko/assets", layout.buildDirectory.dir("generated/gecko-ext/assets").get().asFile.path)
+    if (completo) packaging { jniLibs { useLegacyPackaging = true } }
+    if (geckoSeparado) {
+        packaging.jniLibs.excludes += listOf(
+            "EGL_angle", "GLESv2_angle", "clearkey", "crashhelper", "crashtools", "freebl3", "gkcodecs", "lgpllibs",
+            "mozavcodec", "mozavutil", "mozglue", "nss3", "plugin-container", "softokn3", "xul",
+        ).map { "**/lib$it.so" }
+        androidResources.ignoreAssetsPatterns += "!omni.ja"
+    }
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -144,9 +207,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    // O aviso vem das notificações de sites do GeckoView, que o app não usa: a permissão não é pedida.
+    lint { disable += "NotificationPermission" }
 }
 
 dependencies {
@@ -169,7 +231,14 @@ dependencies {
     // Motor Firefox (some com -PsemGecko). Só arm64-v8a por enquanto (os coletores e celulares atuais); mantém o APK menor.
     // Testes automatizados (app/src/test): lógica pura e leitura da lista
     testImplementation("junit:junit:4.13.2")
+    // Testes de tela, no emulador ou em um aparelho (app/src/androidTest)
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
-    if (gecko) implementation("org.mozilla.geckoview:geckoview-arm64-v8a:139.0.20250609112858")
+    if (gecko) implementation("org.mozilla.geckoview:geckoview-$geckoAbi:$geckoVersao")
+    pacoteGecko("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoVersao@aar")
 }

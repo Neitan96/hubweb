@@ -1,7 +1,7 @@
-# Gera o release assinado quando uma tag "vX.Y.Z" é enviada, e o publica no GitHub com o APK HubWeb-X.Y.Z.apk
-# (com o motor Gecko). A variante sem Gecko não é mais publicada; quem quiser a compila com -PsemGecko.
-# O anexo HubWeb-X.Y.Z-semgecko.apk.bin é uma CÓPIA do APK com Gecko: os aparelhos que ainda estão na variante sem
-# Gecko procuram esse nome e, ao instalá-lo, passam para a com Gecko. Retirar quando todos tiverem migrado.
+# Gera o release assinado quando uma tag "vX.Y.Z" é enviada, e o publica no GitHub com dois APKs: o padrão,
+# HubWeb-X.Y.Z.apk (o Gecko é baixado à parte), e o completo (-Pcompleto), HubWeb-X.Y.Z-completo.apk (com o Gecko dentro).
+# O anexo HubWeb-X.Y.Z-semgecko.apk.bin é uma cópia do padrão: é o nome que os aparelhos da antiga variante sem Gecko
+# (até a 1.0.35) procuram. Sem nenhum deles em uso, pode sair.
 #
 # Segredos necessários (Settings > Secrets and variables > Actions):
 #   KEYSTORE_BASE64    o hubweb-release.jks em base64
@@ -66,7 +66,9 @@ jobs:
           VER="${{ steps.versao.outputs.ver }}"
           ./gradlew assembleRelease --no-daemon
           cp "app/build/outputs/apk/release/HubWeb $VER.apk" "HubWeb-$VER.apk"
-          cp "HubWeb-$VER.apk" "HubWeb-$VER-semgecko.apk.bin" # migração de quem está na variante sem Gecko
+          cp "HubWeb-$VER.apk" "HubWeb-$VER-semgecko.apk.bin"
+          ./gradlew assembleRelease -Pcompleto --no-daemon
+          cp "app/build/outputs/apk/release/HubWeb $VER completo.apk" "HubWeb-$VER-completo.apk"
 
       - name: Conferir a assinatura e o conteúdo
         id: apk
@@ -75,7 +77,10 @@ jobs:
           APK="HubWeb-$VER.apk"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | head -3
-          unzip -l "$APK" | grep -q 'libxul.so' || { echo "$APK saiu sem o Gecko."; exit 1; }
+          if unzip -l "$APK" | grep -qE 'libxul.so|omni.ja'; then echo "$APK saiu com o Gecko dentro."; exit 1; fi
+          COMPLETO="HubWeb-$VER-completo.apk"
+          "$APKSIGNER" verify "$COMPLETO"
+          unzip -l "$COMPLETO" | grep 'libxul.so' > /dev/null || { echo "$COMPLETO saiu sem o Gecko."; exit 1; }
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
           echo "sha=$(sha256sum "$APK" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
@@ -89,7 +94,10 @@ jobs:
             echo
             echo "Link de download: $BASE/${{ steps.apk.outputs.apk }}"
             echo
+            echo "Link de download do completo (com o Gecko dentro): $BASE/HubWeb-${{ steps.versao.outputs.ver }}-completo.apk"
+            echo
           } > notas.md
-          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" "HubWeb-${{ steps.versao.outputs.ver }}-semgecko.apk.bin" \
+          gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.apk }}" "HubWeb-${{ steps.versao.outputs.ver }}-completo.apk" \
+            "HubWeb-${{ steps.versao.outputs.ver }}-semgecko.apk.bin" \
             --title "HubWeb ${{ steps.versao.outputs.ver }}" \
             --notes-file notas.md --generate-notes

@@ -8,7 +8,9 @@
       "mensagem": "Aparelho desativado. Entre em contato com a TI.",
       "semConexaoHoras": 72
     },
-    "remocao": {"ativo": false, "serial": "7C1E94B0A25D3F68"}
+    "remocao": {"ativo": false, "serial": "7C1E94B0A25D3F68"},
+    "grupo": "Expedição",
+    "etiquetas": ["doca", "turno-noite"]
   },
   "seguranca": {
     "telaConfiguracoes": {
@@ -17,7 +19,21 @@
       "bloqueioMinutos": 5,
       "trancarAposMinutos": 10,
       "exigirSenha": true,
-      "codigoSha256": null
+      "codigoSha256": null,
+      "botaoCamera": true,
+      "totp": {
+        "ativo": false,
+        "modo": "alternativa",
+        "chaves": [{
+          "nome": "TI",
+          "segredo": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+        }],
+        "codigosReservaSha256": ["15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225"],
+        "periodoSegundos": 30,
+        "tolerancia": 1,
+        "emissor": "HubWeb",
+        "painel": false
+      }
     },
     "kiosk": null,
     "pinSistemas": {"tentativasMaximas": 5, "bloqueioMinutos": 5},
@@ -42,13 +58,38 @@
       "verificar": ["root", "emulador", "depuracaoUsb", "opcoesDesenvolvedor", "proxy", "vpn", "assinatura"],
       "assinaturaSha256": "0000000000000000000000000000000000000000000000000000000000000000"
     },
-    "bloquearCaptura": false
+    "bloquearCaptura": false,
+    "gerarApk": "permitir"
   },
   "sistemas": {
     "teclado": "livre",
+    "atalhos": {
+      "ativo": true,
+      "visivel": true,
+      "posicao": "baixo",
+      "abrir": "direto",
+      "itens": ["Webmail", {"sistema": "Consulta de preço", "abrir": "popup"}],
+      "maisSistemas": true
+    },
+    "barra": {
+      "visivel": true,
+      "voltar": true,
+      "atualizar": true,
+      "inicio": true,
+      "posicao": "topo",
+      "maisOpcoes": false,
+      "principais": [
+        "voltar",
+        "atualizar"
+      ]
+    },
     "tecladoBotao": false,
+    "imprimir": false,
+    "acessibilidade": false,
+    "tecladoBloqueio": "fechar",
     "motor": "webview",
     "webviewMinimo": 80,
+    "prepararGecko": true,
     "atualizacaoAuto": {"ativo": false, "minutos": 30},
     "abrirAoEntrar": {
       "sistema": "Webmail",
@@ -125,6 +166,7 @@
       "espalharSegundos": 30,
       "ativo": true,
       "segundoPlanoHoras": 6,
+      "repetirMinutos": 15,
       "somenteConfiguracoes": false,
       "botaoNoHub": true
     },
@@ -145,6 +187,12 @@
       "versaoMaxima": "1.0.30",
       "versaoMinima": "1.0.20",
       "rollout": {"percentual": 25, "apartirDe": "2026-12-05 08:00", "somente": ["COLETOR-07"]}
+    },
+    "gecko": {
+      "instalar": true,
+      "espacoMinimoMb": 500,
+      "somenteWifi": true,
+      "url": "https://exemplo.com/gecko/geckoview-arm64-v8a-{versao}.aar"
     }
   },
   "conversa": {
@@ -153,21 +201,164 @@
       "porta": 8765,
       "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",
       "variaveis": ["usuario", "filial"],
-      "origensPermitidas": ["https://app.exemplo.com"]
+      "origensPermitidas": ["https://app.exemplo.com"],
+      "ativo": true,
+      "nome": "Local",
+      "canais": [{
+        "id": "balanca",
+        "nome": "Balança",
+        "logo": null,
+        "senhaSha256": "6e498cc8a89e3fcd999948d0c19432d83878e665fff9dd9e11029a142e28570c",
+        "senhaAppSha256": null,
+        "mostrarPresentes": true,
+        "respostasRapidas": ["Ok"],
+        "chamados": [],
+        "limpeza": {
+          "aposMinutos": 60
+        },
+        "aparencia": {
+          "cores": {
+            "topo": "#7c2d12"
+          }
+        },
+        "aviso": {
+          "icone": "logo"
+        },
+        "variaveis": ["usuario"]
+      }]
     },
     "servidor": {
       "url": "https://chat.exemplo.com/ws",
-      "token": "troque-pelo-TOKEN_COLETOR"
+      "token": "troque-pelo-TOKEN_COLETOR",
+      "ativo": true,
+      "nome": "Central",
+      "direto": true,
+      "canais": [{
+        "id": "manutencao",
+        "nome": "Manutenção"
+      }]
     },
     "titulo": "Conversa",
     "respostasRapidas": ["Ok", "Já vou", "Não entendi"],
     "chamados": ["Preciso de ajuda", "Problema no sistema", "Pode vir aqui?"],
     "flutuante": {"modo": "opcional", "inicial": false, "travado": false, "posicao": {"x": 0.9, "y": 0.6}},
+    "senhaGeralSha256": "01d484e3663bfd12a78886c06310f47bc5ade74ba612e65b843aeeddf3577004",
     "som": true,
-    "vibrar": true
+    "vibrar": true,
+    "aviso": {
+      "icone": "envelope",
+      "cores": {
+        "fundo": "#1f4e79",
+        "texto": "#ffffff",
+        "icone": "#ffd54f",
+        "botao": "#ffffff"
+      }
+    },
+    "tela": {
+      "mostrarEndereco": true,
+      "mostrarQr": true,
+      "mostrarPresentes": true,
+      "mostrarApagar": true,
+      "botoes": "linha"
+    },
+    "limpeza": {
+      "variaveis": ["usuario"],
+      "aoTrocarColaborador": true,
+      "aposMinutos": 480,
+      "horarios": ["22:00"],
+      "maximoMensagens": 200
+    },
+    "aparencia": {
+      "logo": "arquivo:logo.png",
+      "titulo": "Suporte da loja",
+      "tema": "auto",
+      "cores": {
+        "topo": "#1f4e79",
+        "topoTexto": "#ffffff",
+        "fundo": "#f3f4f6",
+        "texto": "#111111",
+        "enviada": "#dbeafe",
+        "recebida": "#ffffff",
+        "botao": "#1f4e79",
+        "botaoTexto": "#ffffff"
+      },
+      "imagemFundo": null,
+      "css": null,
+      "cssUrl": null,
+      "textoEntrada": "Fale com a equipe de suporte.",
+      "rodape": "Uso interno"
+    }
+  },
+  "impressoras": {
+    "modelos": [
+      {
+        "nome": "etiqueta-100x50",
+        "linguagem": "zpl",
+        "porta": 9100,
+        "conexao": "rede",
+        "larguraMm": 100,
+        "alturaMm": 50,
+        "dpi": 203,
+        "conversoes": {
+          "pdf": "converter",
+          "imagem": "converter",
+          "texto": "converter"
+        },
+        "codificacao": "cp850",
+        "girar": 0,
+        "pontilhado": false,
+        "limiar": 128,
+        "letraMm": 3.5,
+        "cortar": true,
+        "antes": "",
+        "depois": "",
+        "esperaSegundos": 10,
+        "tentativas": 3
+      }
+    ],
+    "itens": [
+      {
+        "id": "etiquetas",
+        "nome": "Etiquetas da doca",
+        "padrao": true,
+        "modelo": "etiqueta-100x50",
+        "endereco": "192.168.0.50",
+        "linguagem": "zpl",
+        "porta": 9100,
+        "conexao": "rede",
+        "larguraMm": 100,
+        "alturaMm": 50,
+        "dpi": 203,
+        "conversoes": {
+          "pdf": "converter",
+          "imagem": "converter",
+          "texto": "converter"
+        },
+        "codificacao": "cp850",
+        "girar": 0,
+        "pontilhado": false,
+        "limiar": 128,
+        "letraMm": 3.5,
+        "cortar": true,
+        "antes": "",
+        "depois": "",
+        "esperaSegundos": 10,
+        "tentativas": 3
+      }
+    ]
   },
   "automacao": {
     "comandos": [
+      {
+        "id": "etiqueta-teste",
+        "tipo": "imprimir",
+        "impressora": "etiquetas",
+        "formato": "zpl",
+        "dados": "^XA^FO50,50^A0N,50,50^FDTeste^FS^XZ",
+        "base64": false,
+        "copias": 1,
+        "alvo": "COLETOR-07"
+      },
       {
         "id": "2026-12-05-limpar",
         "tipo": "limparDados",
@@ -184,9 +375,38 @@
         "envio": "imediato",
         "envioSegundos": 300,
         "alvo": "COLETOR-07"
+      },
+      {
+        "id": "aviso-inventario",
+        "tipo": "mensagem",
+        "titulo": "Inventário",
+        "texto": "O inventário começa às 14h.",
+        "segundos": 0,
+        "sufixo": "",
+        "nivel": 50,
+        "canal": "",
+        "sinais": ["som", "vibrar", "tela"],
+        "volumeMaximo": false,
+        "formato": "",
+        "som": false,
+        "botoes": [],
+        "pedirTexto": false,
+        "alvo": "grupo:Expedição"
       }
     ],
     "rotinas": [
+      {
+        "id": "etiqueta-do-turno",
+        "tipo": "imprimir",
+        "impressora": "etiquetas",
+        "formato": "zpl",
+        "dados": "^XA^FO50,50^A0N,50,50^FDTeste^FS^XZ",
+        "base64": false,
+        "copias": 1,
+        "alvo": "COLETOR-07",
+        "diario": "06:00",
+        "ativo": false
+      },
       {
         "id": "limpar-noite",
         "tipo": "limparDados",
@@ -205,16 +425,57 @@
         "tolerarMinutos": 15,
         "somenteOcioso": true,
         "ociosoSegundos": 60
+      },
+      {
+        "id": "turno-manha",
+        "tipo": "definirVariavel",
+        "variavel": "turno",
+        "valor": "manha",
+        "manter": true,
+        "envio": "local",
+        "envioSegundos": 300,
+        "titulo": "",
+        "texto": "",
+        "segundos": 0,
+        "sufixo": "",
+        "nivel": 50,
+        "canal": "",
+        "sinais": ["som", "vibrar", "tela"],
+        "volumeMaximo": false,
+        "formato": "",
+        "som": false,
+        "botoes": [],
+        "pedirTexto": false,
+        "diario": "06:00"
       }
     ]
   },
   "monitoramento": {
+    "cobertura": {
+      "ativo": false,
+      "sinalMinimoDbm": -80,
+      "confirmarSegundos": 5,
+      "maximoPontos": 500,
+      "destino": "auto",
+      "url": null,
+      "token": null
+    },
     "telemetria": {
       "url": "/telemetria",
+      "modo": "completo",
+      "completoMinutos": 60,
+      "compactar": false,
       "frequenciaSegundos": 60,
       "localizacao": true,
+      "segundoPlano": {
+        "ativo": false,
+        "minutos": 60
+      },
+      "resposta": {"ativo": true, "periodica": "semValores", "espalharSegundos": 10, "comandos": false},
+      "aposAtualizar": true,
       "excluir": ["permissoes"],
-      "token": null
+      "token": null,
+      "ajustarRelogio": false
     },
     "eventos": {"ativo": true, "erros": true, "flutuantes": true, "url": "/eventos", "token": null},
     "uso": {
@@ -229,7 +490,24 @@
       "hub": true,
       "token": null
     },
-    "alertas": {"bateriaPercentual": 15, "armazenamentoMb": 500, "desvioRelogioMinutos": 5}
+    "alertas": {"bateriaPercentual": 15, "armazenamentoMb": 500, "desvioRelogioMinutos": 5},
+    "lentidao": {
+      "ativo": true,
+      "paginaSegundos": 8,
+      "chamadaSegundos": 5,
+      "travamentoSegundos": 3,
+      "aberturaAppSegundos": 6,
+      "encerramentos": true,
+      "eventos": true,
+      "repetirMinutos": 30,
+      "maximoPorHora": 20,
+      "ignorarChamadas": ["/tempo-real", "/notificacoes/aguardar"]
+    },
+    "webhooks": [{
+      "url": "https://avisos.exemplo.com/hubweb",
+      "token": null,
+      "quando": ["bateria_baixa", "atualizacao_falhou", "gerencia"]
+    }]
   },
   "variaveis": {"filial": "012"},
   "apps": [
@@ -237,6 +515,17 @@
       "nome": "Webmail",
       "teclado": "bloqueado",
       "tecladoBotao": true,
+      "imprimir": [
+        "etiquetas"
+      ],
+      "acessibilidade": {
+        "ativo": true,
+        "escalaTexto": true,
+        "escalaMaxima": 200,
+        "altoContraste": true,
+        "alvoMinimoDp": 48
+      },
+      "tecladoBloqueio": "fechar",
       "pasta": "Operação",
       "sessao": "operacao",
       "urlInicial": "https://mail.exemplo.com/?dispositivo={nome}&ip={ip}",
@@ -257,7 +546,8 @@
         {"de": "2026-12-01", "ate": "2026-12-31"}
       ],
       "orientacao": "retrato",
-      "barra": {"visivel": true, "voltar": true, "atualizar": true, "inicio": false},
+      "barra": {"visivel": true, "voltar": true, "atualizar": true, "inicio": false, "posicao": "topo", "maisOpcoes": true, "principais": ["voltar", "atualizar"]},
+      "atalhos": {"ativo": true, "visivel": true, "posicao": "topo", "abrir": "direto", "itens": ["Consulta de preço", {"sistema": "Manual", "abrir": "popup"}], "maisSistemas": false},
       "zoom": 100,
       "permitirCamera": true,
       "leitorCamera": true,
@@ -319,7 +609,52 @@
           "separador": ";",
           "envio": "local"
         }
-      ]
+      ],
+      "cookies": [{
+        "nome": "sessao_portal",
+        "origem": {
+          "tipo": "autenticacao",
+          "campo": "dados.sessao"
+        },
+        "dominio": "exemplo.com",
+        "caminho": "/",
+        "seguro": true,
+        "httpOnly": true,
+        "sameSite": "Lax",
+        "expiraEmMinutos": 0,
+        "sobrescrever": true
+      }, {
+        "nome": "loja",
+        "valor": "12"
+      }],
+      "armazenamento": [{
+        "chave": "token",
+        "origem": {
+          "tipo": "sistema",
+          "sistema": "Sistema legado",
+          "chave": "token",
+          "cookie": null
+        },
+        "site": "https://mail.exemplo.com",
+        "sobrescrever": true
+      }, {
+        "chave": "perfil",
+        "origem": {
+          "tipo": "endereco",
+          "url": "https://api.exemplo.com/perfil",
+          "token": null,
+          "campo": "perfil"
+        }
+      }, {
+        "chave": "filial",
+        "origem": {
+          "tipo": "variavel",
+          "variavel": "filial"
+        }
+      }, {
+        "chave": "tema",
+        "valor": "escuro"
+      }]
     },
     {
       "nome": "Sistema legado",
@@ -664,5 +999,67 @@
         }
       ]
     }
-  ]
+  ],
+  "gerencia": {
+    "ativo": false,
+    "local": true,
+    "servidor": {
+      "ativo": false,
+      "perfilMaximo": "operador"
+    },
+    "porta": 8780,
+    "usuarios": [{
+      "usuario": "suporte",
+      "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",
+      "perfil": "operador"
+    }],
+    "tokens": [{
+      "nome": "inventario",
+      "tokenSha256": "374608b54392a2320494f6a3df0d9b6d033d98c3e14bf2edbe2ea2ca81515f81",
+      "perfil": "leitura",
+      "validade": "2027-12-31"
+    }],
+    "ipsPermitidos": ["192.168.0.0/24", "10.1.5.*"],
+    "sessaoMinutos": 30,
+    "tentativasMaximas": 5,
+    "bloqueioMinutos": 5,
+    "ligarPorMinutos": 0,
+    "avisarNaTela": true,
+    "anunciarNaRede": false,
+    "https": true,
+    "capturaDeTela": true,
+    "localizar": {
+      "ativo": true,
+      "posicao": true,
+      "telaApagada": false,
+      "telaApagadaHorarios": [{"dias": "seg-sex", "horaInicio": "07:00", "horaFim": "18:00"}],
+      "telaApagadaNoCarregador": true,
+      "telaApagadaBateriaMinima": 15
+    },
+    "aparencia": {
+      "logo": "arquivo:logo.png",
+      "titulo": "Suporte da loja",
+      "tema": "auto",
+      "cores": {
+        "topo": "#1f4e79",
+        "topoTexto": "#ffffff",
+        "fundo": "#f3f4f6",
+        "texto": "#111111",
+        "enviada": "#dbeafe",
+        "recebida": "#ffffff",
+        "botao": "#1f4e79",
+        "botaoTexto": "#ffffff"
+      },
+      "imagemFundo": null,
+      "css": null,
+      "cssUrl": null,
+      "textoEntrada": "Fale com a equipe de suporte.",
+      "rodape": "Uso interno",
+      "javascript": {
+        "ativo": false,
+        "codigo": null,
+        "url": null
+      }
+    }
+  }
 }

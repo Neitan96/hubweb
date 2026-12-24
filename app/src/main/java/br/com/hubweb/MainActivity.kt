@@ -32,10 +32,12 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -58,9 +60,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var tracker: Variaveis
     private lateinit var notif: Notificacoes
     private lateinit var conversa: Conversa
+    private lateinit var comandos: Comandos
+    private lateinit var gerencia: GerenciaServico
+    private lateinit var cobertura: Cobertura
+    private val avisos = AvisosTela()
     /** Entre onStart e onStop: o chat só atende com o HubWeb na tela. */
     private var emPrimeiroPlano by mutableStateOf(false)
     private lateinit var guarda: Guarda
+    private lateinit var acesso: AcessoConfiguracoes
     private lateinit var tips: TipsRepo
     private lateinit var auth: Autenticacao
     /** Sistema que espera a identificação do colaborador (item, abrirEm, é popup). */
@@ -72,6 +79,8 @@ class MainActivity : ComponentActivity() {
     private var autoVersao = "" // versão já tentada sozinha (device owner) nesta execução
 
     private var screen by mutableStateOf(Screen.LAUNCHER)
+    /** A configuração que veio no APK, esperando alguém aceitar ou recusar. */
+    private var ofertaApk by mutableStateOf<ConfigInicial?>(null)
     private var current by mutableStateOf<Entry?>(null)
     private var geckoItem by mutableStateOf<AppItem?>(null) // sistema aberto no motor GeckoView (protótipo)
     private var geckoPopup by mutableStateOf<AppItem?>(null) // botão flutuante aberto no GeckoView
@@ -185,22 +194,38 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        VigiaApp.criouTela()
         MotorGecko.activity = this
         prefs = Prefs(this)
+        val temCamera = packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY)
+        acesso = AcessoConfiguracoes(
+            prefs, { repo.seguranca?.configuracoes?.codigoSha256 },
+            { temCamera && repo.seguranca?.configuracoes?.botaoCamera != false }, { aoLer -> startScan(aoLer) },
+        )
         Relogio.iniciar(prefs) // hora do servidor para as programações
         AppLog.instalarCrash(prefs)
         ManagedConfig.apply(this, prefs) // URL e token vindos do MDM, antes de decidir a tela inicial
         resetSessionIfRebooted()
+        GeckoPacote.ligar(this, prefs)
         repo = ConfigRepo(this, prefs).also {
+            // A versão de prova já abre com um sistema em cada motor.
+            if (BuildConfig.PROVA && !prefs.temFonte && ApkInicial.oferta(this, prefs, false) == null) it.salvarLocal(resources.openRawResource(R.raw.prova).bufferedReader().use { r -> r.readText() })
             it.loadCache()
-            SegundoPlano.agendar(this, it.atualizacao.lista.segundoPlanoEfetivo)
+            SegundoPlano.agendar(this, it.horasFechado)
+            SegundoPlano.agendarTelemetria(this, it.telemetria)
             // Lista nova pode ligar/desligar o kiosk na hora (só com a tela em primeiro plano).
             it.onRemover = { removerTudo() }
             it.onApplied = {
-                SegundoPlano.agendar(this, repo.atualizacao.lista.segundoPlanoEfetivo)
+                SegundoPlano.agendar(this, repo.horasFechado)
+                SegundoPlano.agendarTelemetria(this, repo.telemetria)
                 notif.reiniciar() // o bloco "notificacoes" pode ter mudado
                 verificarBloqueio()
-                executarComandos()
+                comandos.daLista()
+                handler.postDelayed({ // a resposta de quem aplicou pelo painel sai antes de o servidor reiniciar
+                    gerencia.verificar()
+                    // Já com as regras novas: a tela pode apagar antes do próximo tick.
+                    if (emPrimeiroPlano) prepararLocalizar() else gerencia.telaApagada()?.let { r -> ServicoGerencia.conferir(r) }
+                }, 800)
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) applyKiosk()
                 applyFabDefaults() // itens flutuantes novos na lista
                 if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) abrirAuto() // 1ª abertura: a lista acabou de chegar
@@ -208,6 +233,9 @@ class MainActivity : ComponentActivity() {
                 tips.refresh(gatilho = "config") // o bloco "dicas" pode ter aparecido, mudado de URL ou saído da lista
             }
         }
+        GeckoPacote.regra = { repo.atualizacao.gecko }
+        Lentidao.regra = { repo.lentidao }
+        Impressao.regra = { repo.impressoras }
         tips = TipsRepo(this, prefs, repo).also { it.loadCache() }
         updater = AppUpdater(this, prefs, repo)
         // O MDM pode mudar a configuração gerenciada com o app aberto: aplica e busca a lista na hora.
@@ -215,9 +243,12 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(receiverMdm, filtroMdm, android.content.Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(receiverMdm, filtroMdm)
         Teclado.iniciar(prefs)
+        Acessibilidade.iniciar(prefs)
+        Acessibilidade.aoMudar = { pool.acessibilidade(it); MotorGecko.acessibilidade(it) }
         tracker = Variaveis(prefs)
         tracker.fixas = { repo.variaveisFixas }
         MotorGecko.tracker = tracker
+        Injetor.ligar(repo, prefs, tracker)
         UrlVars.ligar(tracker, repo, prefs) // variáveis da urlInicial: {usuario}, {versaoLista}...
         pool = WebPool(this, prefs, tracker)
         telemetry = Telemetry(applicationContext, prefs, repo) {
@@ -233,9 +264,19 @@ class MainActivity : ComponentActivity() {
             depois = { ms, acao -> handler.postDelayed(acao, ms) },
             chamarAtencao = ::chamarAtencao,
             variavel = { nome -> tracker.valorExposto(nome) },
+            imagem = { ref -> Recursos.resposta(applicationContext, ref) },
+            css = { a -> a.textoCss(applicationContext) },
         )
         guarda = Guarda(this, prefs, repo)
         auth = Autenticacao(this, prefs, repo, telemetry, tracker)
+        // Depois de a tela sair dos sistemas: com a página ainda aberta, ela gravaria de novo o que foi apagado.
+        auth.aoSair = {
+            handler.post {
+                pool.descartarInjetados()
+                MotorGecko.descartarInjetados()
+                Injetor.saiu()
+            }
+        }
         uso = RegistroUso(
             applicationContext,
             config = { repo.registroUso },
@@ -249,105 +290,29 @@ class MainActivity : ComponentActivity() {
         auth.restaurar() // colaborador lembrado de antes de fechar o app (autenticacao.lembrar / lembrarColaborador)
         telemetry.colaborador = { auth.json() }
         AppLog.telemetry = telemetry
+        Webhooks.config = { repo.webhooks }
+        Webhooks.enviar = telemetry::enviarWebhook
+        comandos = Comandos(prefs, repo, telemetry, rotinasEstado, avisos, Acoes())
+        avisos.bloquear(prefs.telaBloqueada)
+        comandosAparelho.aplicarBrilho()
+        telemetry.aoResponder = respostaTelemetria::chegou
+        notif.suspensa = { respostaTelemetria.suspensa(ItemAvisado.NOTIFICACOES) }
+        gerencia = GerenciaServico(
+            applicationContext, prefs, repo,
+            GerenciaPonte(applicationContext, prefs, repo, tracker, telemetry, updater, acesso, comandos, ::abertosJson, ::capturarTela),
+        )
+        gerencia.verificar()
+        cobertura = Cobertura(applicationContext, handler, { repo.cobertura.takeUnless { prefs.removido } }, { gerencia.externa() }, telemetry::enviarCobertura)
         AppLog.repo = repo
         AppLog.arquivo = java.io.File(filesDir, "historico.log")
         AppLog.contexto = { sistema -> contextoDeErro(sistema) }
         AppLog.enviarCrashPendente(prefs)
-        telemetry.estadoApp = {
-            val nulo = org.json.JSONObject.NULL
-            fun iso(ms: Long) = if (ms > 0) DeviceStats.iso(ms) else nulo
-            org.json.JSONObject().apply {
-                put("app", org.json.JSONObject().apply {
-                    put("tela", screen.name.lowercase())
-                    put("sistemaAberto", current?.item?.nome ?: nulo)
-                    put("naMemoria", pool.resumo())
-                    // Há quanto tempo o app está rodando (processo) e há quanto não recebe toque nem tecla.
-                    put("abertoHaSegundos", (SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()) / 1000)
-                    put("ultimoToqueHaSegundos", (SystemClock.elapsedRealtime() - lastInput) / 1000)
-                })
-                put("lista", org.json.JSONObject().apply {
-                    put("aplicadaEm", iso(repo.lastUpdate))
-                    put("erro", repo.error ?: nulo)
-                    put("versao", repo.versaoLista ?: nulo)
-                    put("desativado", repo.motivoBloqueio ?: nulo)
-                    put("sistemas", repo.items.size)
-                })
-                // Políticas de segurança em vigor: o que bloqueia agora, a rede, o desvio do relógio e os sinais de adulteração.
-                put("politicas", org.json.JSONObject().apply {
-                    put("bloqueio", repo.motivoBloqueio ?: nulo)
-                    put("rede", guarda.redeTexto.ifEmpty { null } ?: nulo)
-                    put("cerca", guarda.cercaTexto.ifEmpty { null } ?: nulo)
-                    put("adulterado", org.json.JSONArray(guarda.achados))
-                    put("desvioRelogioSegundos", Relogio.desvioMs / 1000)
-                    put("versaoMinimaAtendida", !repo.versaoAbaixoDoMinimo)
-                    put("mensagem", repo.mensagemBloqueio.ifEmpty { null } ?: nulo)
-                    put("capturaBloqueada", capturaBloqueada)
-                    put("redeAtual", redeAtualJson())
-                    put("redesPermitidas", repo.seguranca?.redes?.permitidas?.size ?: nulo)
-                })
-                // Hora do servidor: quando foi a última sincronização e a diferença para o relógio do aparelho.
-                put("relogio", org.json.JSONObject().apply {
-                    put("sincronizadoNestaExecucao", Relogio.sincronizado)
-                    put("ultimaSincronizacaoEm", iso(Relogio.sincronizadoEm))
-                    put("desvioSegundos", Relogio.desvioMs / 1000)
-                })
-                // Proteção das Configurações: senhas erradas seguidas e bloqueio em vigor.
-                put("configuracoes", org.json.JSONObject().apply {
-                    val ate = prefs.senhaBloqueadaAte
-                    put("senhaDefinida", prefs.hasPassword)
-                    put("tentativasErradas", prefs.senhaErros)
-                    put("tentativasMaximas", prefs.senhaMaxTentativas)
-                    put("bloqueada", ate > Relogio.agora())
-                    put("bloqueadaAte", if (ate > Relogio.agora()) iso(ate) else nulo)
-                })
-                // Regras de atualização em vigor (o que a lista mandou) e a situação deste aparelho.
-                put("atualizacao", org.json.JSONObject().apply {
-                    val at = repo.atualizacao
-                    fun regra(r: RegraAtualizacao) = org.json.JSONObject()
-                        .put("ativo", r.ativo).put("somenteConfiguracoes", r.somenteConfiguracoes)
-                        .put("intervaloMinimoSegundos", r.intervaloSegundos)
-                    put("lista", regra(at.lista).put("botaoNoHub", at.lista.botaoNoHub ?: !at.lista.somenteConfiguracoes)
-                        .put("segundoPlanoHoras", at.lista.segundoPlanoEfetivo))
-                    put("dicas", regra(at.dicas))
-                    put("app", regra(at.app)
-                        .put("versaoMinima", at.app.versaoMinima ?: nulo).put("versaoMaxima", at.app.versaoMaxima ?: nulo)
-                        .put("rolloutPercentual", at.app.rollout?.percentual ?: nulo)
-                        .put("noRollout", updater.liberado).put("urgente", updater.urgente)
-                        .put("gecko", at.app.gecko ?: nulo).put("geckoInstalado", updater.geckoInstalado))
-                })
-                // Busca da lista com o app fechado (WorkManager): a última vez e o resultado.
-                put("segundoPlano", org.json.JSONObject().apply {
-                    put("horas", repo.atualizacao.lista.segundoPlanoEfetivo)
-                    put("ultimaEm", iso(prefs.segundoPlanoEm))
-                    put("resultado", prefs.segundoPlanoResultado.ifEmpty { null } ?: nulo)
-                })
-                put("registroUso", uso.estadoJson())
-                put("notificacoes", notif.estadoJson())
-                put("autenticacao", auth.estadoJson())
-                put("comandos", org.json.JSONObject().apply {
-                    val feitos = prefs.comandosFeitos.lines().filter { it.isNotBlank() }
-                    put("pendentes", repo.comandos.count { it.id !in feitos && comandoEhMeu(it) })
-                    put("ultimo", runCatching { org.json.JSONObject(prefs.comandoUltimo) }.getOrNull() ?: nulo)
-                    put("rotinas", org.json.JSONObject().apply {
-                        val minhas = repo.rotinas.filter { comandoEhMeu(it.comando) }
-                        put("total", minhas.size)
-                        put("ativas", minhas.count { it.ativo })
-                        put("ultima", runCatching { org.json.JSONObject(prefs.rotinaUltima) }.getOrNull() ?: nulo)
-                        val agora = Relogio.agora()
-                        val prox = minhas.mapNotNull { r ->
-                            val e = rotinasEstado.estado(r.id, agora)
-                            Agenda.proxima(r, agora, e.ultima, e.vista)?.let { r.id to it }
-                        }.minByOrNull { it.second }
-                        put("proxima", prox?.let { org.json.JSONObject().put("id", it.first).put("em", DeviceStats.iso(it.second)) } ?: nulo)
-                    })
-                })
-                put("permissoes", permissoesJson())
-                put("dicas", org.json.JSONObject().apply {
-                    put("aplicadaEm", iso(tips.lastUpdate))
-                    put("erro", tips.error ?: nulo)
-                })
-            }
-        }
+        Lentidao.enviar = { sistema, tipo, dados -> telemetry.sendEvent("lentidao", sistema, "", tipo, null, dados = dados) }
+        VigiaApp.encerramentos(applicationContext, prefs)
+        telemetry.estadoApp = EstadoApp(
+            this, prefs, repo, tips, pool, acesso, guarda, updater, uso, notif, auth, comandos, rotinasEstado,
+            tela = { screen.name.lowercase() }, sistemaAberto = { current?.item?.nome }, ultimoToque = { lastInput }, capturaBloqueada = { capturaBloqueada },
+        )::json
         tracker.telemetry = telemetry
         calcEnabled = prefs.calcButton
         fabsOn = prefs.fabsOn
@@ -359,7 +324,9 @@ class MainActivity : ComponentActivity() {
             requestAllPermissions()
         }
         // Primeiro uso (sem URL e sem senha da lista): abre direto nas configurações.
-        screen = if (prefs.configUrl.isBlank() && !prefs.hasPassword && !prefs.removido) Screen.SETTINGS else Screen.LAUNCHER
+        ofertaApk = ApkInicial.oferta(this, prefs, repo.lastUpdate > 0)
+        limparApkCompartilhado(this)
+        screen = if (ofertaApk == null && !prefs.temFonte && !acesso.pede && !prefs.removido) Screen.SETTINGS else Screen.LAUNCHER
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -377,12 +344,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
+                LaunchedEffect(Unit) { repeat(2) { androidx.compose.runtime.withFrameNanos { } }; VigiaApp.desenhou() }
                 // Gatilho "hub": toda vez que o launcher aparece (ao abrir o app e ao voltar de um sistema ou das configurações).
                 LaunchedEffect(screen) {
                     if (screen == Screen.LAUNCHER) {
                         repo.refresh(gatilho = "hub")
                         tips.refresh(gatilho = "hub")
                     }
+                }
+                // Deixa o Gecko pronto com o hub parado, se algum sistema o usa: a primeira abertura fica mais rápida.
+                LaunchedEffect(screen, repo.items, repo.prepararGecko, GeckoPacote.instalado) {
+                    if (screen != Screen.LAUNCHER || repo.items.none { Motor.usaGecko(this@MainActivity, it) }) return@LaunchedEffect
+                    kotlinx.coroutines.delay(1_500)
+                    if (GeckoAbertura.preparar(repo.prepararGecko, repo.ramMb, GeckoPacote.travou(this@MainActivity))) runCatching { MotorGecko.aquecer(this@MainActivity) }
                 }
                 // Registro de uso (bloco `uso`): cada troca do que está na tela encerra um período e abre outro.
                 val janela = janelaAtual()
@@ -411,6 +385,19 @@ class MainActivity : ComponentActivity() {
                     mostrar = screen == Screen.LAUNCHER && (updater.automatico || updater.urgente) && !updater.deviceOwner && chaveNovo != adiadoVersao,
                     onDepois = { adiadoVersao = chaveNovo ?: "" },
                 )
+                ofertaApk?.let { c ->
+                    OfertaApkDialog(
+                        c,
+                        onUsar = {
+                            ApkInicial.usar(c, prefs, repo).also { erro -> if (erro == null) { ofertaApk = null; acoesConfiguracoes.salvar() } }
+                        },
+                        onRecusar = {
+                            ApkInicial.recusar(this@MainActivity, prefs)
+                            ofertaApk = null
+                            if (!prefs.temFonte && !acesso.pede) screen = Screen.SETTINGS
+                        },
+                    )
+                }
                 val alertaAgora = notif.alerta
                 val reduzir = alertaAgora != null && alertaAgora.reduzir
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -420,39 +407,32 @@ class MainActivity : ComponentActivity() {
                         bottom = if (reduzir && !alertaAgora!!.topo) notif.alturaReduzida else 0.dp,
                     ),
                 ) {
-                    when (screen) {
+                    val sistemas = repo.items
+                    val atalhos = remember(sistemas) { AcoesAtalhos(sistemas, ::abrirAtalho) }
+                    CompositionLocalProvider(LocalAtalhos provides atalhos) { when (screen) {
                         // Com `autenticacao.app`, a tela de entrada fica no lugar do hub até o colaborador se identificar.
                         Screen.LAUNCHER -> if (auth.exigeApp()) EntradaScreen(
                             repo = repo, auth = auth,
                             onScan = { startScan { code -> codigoLido(code) } },
                             onEntrar = ::entrarComCodigo,
-                            verify = prefs::verifyPassword,
-                            hasPassword = { prefs.hasPassword },
-                            onSettings = {
-                                if (prefs.exigirSenha && !prefs.hasPassword) {
-                                    android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
-                                } else screen = Screen.SETTINGS
-                            },
+                            acesso = acesso,
+                            onSettings = ::abrirConfiguracoes,
                         ) else LauncherScreen(
                             repo = repo,
                             tips = tips,
-                            verify = prefs::verifyPassword,
-                            hasPassword = { prefs.hasPassword },
+                            acesso = acesso,
                             floatingOn = calcShown() || chatFlutuante() || repo.floating.any { it.obrigatorio || it.id in fabsOn },
                             onFloating = { showFabDialog = true },
                             onOpen = ::openApp,
                             onLimparCache = ::limparCacheSistema,
                             onRefresh = { repo.refresh(force = true, config = true) },
-                            onSettings = {
-                                if (prefs.exigirSenha && !prefs.hasPassword) {
-                                    android.widget.Toast.makeText(this@MainActivity, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
-                                } else screen = Screen.SETTINGS
-                            },
+                            onSettings = ::abrirConfiguracoes,
                             colaborador = if (auth.config?.mostrarNome != false) auth.colaborador?.nome else null,
                             onSair = if (auth.colaborador != null && auth.config?.permitirSair != false) ({ auth.sair("manual"); fecharSistemas(); pinOkEm.clear() }) else null,
                             textoSair = auth.config?.textoSair ?: "Sair",
                         )
-                        Screen.BROWSER -> current?.let { e ->
+                        // Um sistema por vez: ao trocar direto por um atalho, dica e barra do anterior não ficam.
+                        Screen.BROWSER -> current?.let { e -> key(e.item.id) {
                             BrowserScreen(
                                 entry = e,
                                 tips = tips,
@@ -467,7 +447,7 @@ class MainActivity : ComponentActivity() {
                                 onUser = if (crachaIndex(e.item) >= 0) ({ askCracha(e.item) }) else null,
                                 onAuto = autoEscolhas.let { _ -> pool.auto.botao(e.item) { autoItem = e.item } },
                             )
-                        }
+                        } }
                         Screen.GECKO -> geckoItem?.let {
                             MotorGecko.Tela(
                                 it, it.startUrl(this@MainActivity), ::closeGecko,
@@ -485,9 +465,11 @@ class MainActivity : ComponentActivity() {
                             updater = updater,
                             notif = notif,
                             guarda = guarda,
+                            acesso = acesso,
+                            gerencia = gerencia,
                             acoes = acoesConfiguracoes,
                         )
-                    }
+                    } }
                     // Botão flutuante da calculadora (escolha do usuário, sem senha); fica sobre o launcher e os sistemas.
                     if (calcShown() && screen != Screen.SETTINGS && !auth.exigeApp()) {
                         key(fabGeracao) {
@@ -505,7 +487,7 @@ class MainActivity : ComponentActivity() {
                     // URLs da lista como botões flutuantes: "obrigatorio" fica sempre ligado; as demais, por escolha do usuário.
                     if (screen != Screen.SETTINGS && !auth.exigeApp()) {
                         repo.floating.filter { it.obrigatorio || it.id in fabsOn }.forEachIndexed { i, item ->
-                            key(item.id, fabGeracao) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { openPopup(item) } }
+                            key(item.id, fabGeracao) { ItemFab(prefs, item, slot = i + 1, userLocked = fabsLocked) { popupDeAtalho = null; openPopup(item) } }
                         }
                     }
                     // Ícone flutuante do chat (`conversa.flutuante`).
@@ -603,6 +585,7 @@ class MainActivity : ComponentActivity() {
                 }
                 // Mensagem nova do chat: faixa no topo, sem roubar o foco do sistema.
                 ConversaFaixa(conversa, assinaturaConversa(), Modifier.align(Alignment.TopCenter))
+                FaixaGerencia(gerencia.aviso, Modifier.align(Alignment.BottomStart))
                 // Alerta (faixa no próprio app): por cima do app, ou reduzindo a tela dele (modo "reduzir").
                 alertaAgora?.let { a ->
                     key(a.id) {
@@ -614,8 +597,9 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 // Chat pela rede local (bloco `conversa`): liga e desliga junto com a lista e com o app na tela.
-                LaunchedEffect(repo.conversa, repo.bloqueado, repo.removido, emPrimeiroPlano) { aplicarConversa() }
+                LaunchedEffect(repo.conversa, repo.gerencia, repo.bloqueado, repo.removido, emPrimeiroPlano) { aplicarConversa() }
                 ConversaTela(conversa, assinaturaConversa())
+                AvisosNaTela(applicationContext, avisos, acesso) { avisos.bloquear(null); prefs.telaBloqueada = "" }
                 // Pop-up de notificação: janela por cima de qualquer tela.
                 notif.popup?.let { p ->
                     key(p.id) {
@@ -633,8 +617,9 @@ class MainActivity : ComponentActivity() {
     private fun aplicarConversa() {
         val nome = prefs.nomeLista.ifEmpty { prefs.nomeLocal.ifEmpty { DeviceInfo.name(this) } }
         conversa.aplicar(
-            repo.conversa.takeIf { !repo.bloqueado && !repo.removido }, emPrimeiroPlano,
-            DeviceInfo.androidId(this).ifEmpty { nome }, nome,
+            // Desativado pelo painel, o chat continua: é por ele que o servidor manda reativar.
+            repo.conversa.takeIf { (!repo.bloqueado || repo.motivoBloqueio == "painel") && !repo.removido }, emPrimeiroPlano || ServicoGerencia.acordado,
+            DeviceInfo.androidId(this).ifEmpty { nome }, nome, gerencia.externa(),
         )
     }
 
@@ -643,12 +628,7 @@ class MainActivity : ComponentActivity() {
         if (cfg.som) runCatching {
             android.media.RingtoneManager.getRingtone(this, android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION))?.play()
         }
-        if (cfg.vibrar) runCatching {
-            @Suppress("DEPRECATION")
-            val v = getSystemService(android.os.Vibrator::class.java)
-            if (android.os.Build.VERSION.SDK_INT >= 26) v.vibrate(android.os.VibrationEffect.createOneShot(400, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
-            else @Suppress("DEPRECATION") v.vibrate(400)
-        }
+        if (cfg.vibrar) vibrar(this, 400)
     }
 
     private val receiverMdm = object : android.content.BroadcastReceiver() {
@@ -663,6 +643,9 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         emPrimeiroPlano = true
+        handler.removeCallbacks(vigiaApagada)
+        // Com a tela apagada: chegou a hora, entrou no carregador, a bateria caiu...
+        ServicoGerencia.aoMudar = { if (!emPrimeiroPlano) { gerencia.verificar(); aplicarConversa(); telemetry.foraDaTela(ServicoGerencia.acordado) } }
         aplicarConversa()
         if (repo.abrirAoEntrar?.quando == "sempre") autoFeito = false // voltou ao app: pode abrir de novo
         if (ManagedConfig.apply(this, prefs)) { // mudou enquanto o app estava parado
@@ -676,9 +659,42 @@ class MainActivity : ComponentActivity() {
         updater.verificar(gatilho = "abrir")
     }
 
+    /** Liga ou desliga o que mantém o painel alcançável com a tela apagada, e pede a permissão que a lista quer. */
+    private fun prepararLocalizar() {
+        if ((gerencia.config()?.localizar?.pedirPermissao == true || repo.cobertura != null) && !pediuLocalizacao &&
+            androidx.core.content.ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            pediuLocalizacao = true
+            locationLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        } else if (!pediuBluetooth && repo.impressoras.any { it.bluetooth } && ImpressoraEnvio.faltaPermissao(this)) {
+            pediuBluetooth = true
+            if (android.os.Build.VERSION.SDK_INT >= 31) storageLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        val regras = gerencia.telaApagada()
+        if (regras != null) ServicoGerencia.ligar(this, regras) else ServicoGerencia.desligar(this)
+    }
+
+    private var pediuLocalizacao = false
+    private var pediuBluetooth = false
+
+    /** Com o app fora da tela o tick não roda: confere aqui se o prazo acabou ou a lista mudou. */
+    private val vigiaApagada = object : Runnable {
+        override fun run() {
+            gerencia.verificar()
+            val regras = gerencia.telaApagada()
+            if (regras == null) { ServicoGerencia.desligar(this@MainActivity); conversa.parar(); telemetry.foraDaTela(false); return }
+            ServicoGerencia.conferir(regras)
+            aplicarConversa()
+            telemetry.foraDaTela(ServicoGerencia.acordado)
+            handler.postDelayed(this, 60_000)
+        }
+    }
+
     override fun onStop() {
         emPrimeiroPlano = false
-        conversa.parar()
+        if (gerencia.telaApagada() != null && ServicoGerencia.ativo) handler.postDelayed(vigiaApagada, 60_000)
+        if (!ServicoGerencia.acordado) conversa.parar()
+        telemetry.foraDaTela(gerencia.telaApagada() != null && ServicoGerencia.acordado)
         super.onStop()
     }
 
@@ -688,6 +704,7 @@ class MainActivity : ComponentActivity() {
         current?.takeIf { screen == Screen.BROWSER }?.webView?.onResume()
         popupEntry?.webView?.onResume()
         AppStats.visivel(true)
+        VigiaApp.naFrente(true)
         uso.voltou(janelaAtual())
         // Voltou de um app do aparelho aberto pelo hub: registra quanto tempo ficou nele.
         AppStats.fecharExterno()?.let { u ->
@@ -698,6 +715,7 @@ class MainActivity : ComponentActivity() {
         UrmoboInfo.pedir(this) // nome/ID/serial do cadastro no Urmobo (se instalado); a resposta chega depois
         abrirAuto()
         telemetry.start()
+        cobertura.iniciar()
         notif.iniciar()
         handler.removeCallbacks(tick)
         handler.post(tick)
@@ -706,8 +724,10 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         handler.removeCallbacks(tick)
         AppStats.visivel(false)
+        VigiaApp.naFrente(false)
         uso.saiu()
         telemetry.stop()
+        cobertura.parar()
         notif.parar()
         guarda.parar()
         pool.pauseAll()
@@ -735,7 +755,14 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         try { unregisterReceiver(receiverMdm) } catch (_: Exception) {}
         UrlVars.limpar()
+        Injetor.desligar()
+        gerencia.parar()
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(vigiaApagada)
+        comandosAparelho.pararSinais()
+        ServicoGerencia.aoMudar = null
+        telemetry.stop()
+        ServicoGerencia.desligar(this)
         pool.destroyAll()
         super.onDestroy()
     }
@@ -747,6 +774,7 @@ class MainActivity : ComponentActivity() {
         return super.dispatchTouchEvent(ev)
     }
 
+    @android.annotation.SuppressLint("RestrictedApi") // o método é público no Android; só a cópia do androidx é marcada
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         lastInput = SystemClock.elapsedRealtime()
         if (BuildConfig.DEBUG) {
@@ -761,6 +789,12 @@ class MainActivity : ComponentActivity() {
         }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("tecla")
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun abrirConfiguracoes() {
+        if (acesso.trancado) {
+            android.widget.Toast.makeText(this, "Configurações bloqueadas: a lista ainda não trouxe a senha de administração.", android.widget.Toast.LENGTH_LONG).show()
+        } else screen = Screen.SETTINGS
     }
 
     private val leituraNoHub = LeituraTeclado()
@@ -792,7 +826,12 @@ class MainActivity : ComponentActivity() {
                 if (c != 0 && !event.isCtrlPressed) leituraNoHub.caracteres(c.toChar().toString(), agora) else null
             }
         }
-        if (lido == null || sha256Hex(lido.trim()) != esperado) return false
+        if (lido == null) return false
+        if (!Senhas.confere(lido.trim(), esperado)) {
+            // Ajuda a achar o motivo: a leitura chegou, mas não é o código (o conteúdo não é registrado).
+            AppLog.historico("hub → leitura de ${lido.trim().length} caracteres não confere com o código das configurações")
+            return false
+        }
         leituraNoHub.limpar()
         AppLog.historico("configurações → abertas pelo código lido no hub")
         screen = Screen.SETTINGS
@@ -817,6 +856,38 @@ class MainActivity : ComponentActivity() {
         return runCatching { MotorGecko.digitar(texto.filterNot { it.isISOControl() }.trim()) }.getOrDefault(false)
     }
 
+    /** A resposta da telemetria: o que buscar quando o servidor avisa que mudou, e os comandos que vêm nela. */
+    private val respostaTelemetria by lazy {
+        RespostaTelemetria(prefs, repo, object : RespostaTelemetria.Acoes {
+            override fun buscar(item: ItemAvisado, fim: (Boolean) -> Unit): Boolean = when (item) {
+                ItemAvisado.LISTA, ItemAvisado.COMANDOS -> repo.buscarPorAviso(fim)
+                ItemAvisado.DICAS -> tips.buscarPorAviso(fim)
+                ItemAvisado.NOTIFICACOES -> notif.buscarPorAviso(fim)
+                ItemAvisado.APP -> updater.verificar(gatilho = AppUpdater.GATILHO_AVISO, fim = fim)
+            }
+            override fun executar(comandos: List<Comando>, permite: (String) -> Boolean) = this@MainActivity.comandos.daTelemetria(comandos, permite)
+        })
+    }
+    /** Última vez que as dicas e a versão do app foram conferidas com o aparelho parado. */
+    private var conferidoEm = System.currentTimeMillis()
+
+    /**
+     * Aparelho parado: busca a lista de tempos em tempos; no hub, aproveita para conferir as dicas e a versão do app. Cada um
+     * para enquanto a telemetria avisa o que mudou (`telemetria.resposta.periodica`).
+     */
+    private fun conferirParado() {
+        val listaParada = respostaTelemetria.suspensa(ItemAvisado.LISTA)
+        val buscou = repo.verificarAtraso(listaParada)
+        val agora = System.currentTimeMillis()
+        if (!buscou && !(listaParada && deveRepetir(conferidoEm, agora, repo.atualizacao.lista.repetirEfetivo, false, 0))) return
+        if (screen != Screen.LAUNCHER) return
+        conferidoEm = agora
+        for (g in listOf("abrir", "hub")) {
+            if (!respostaTelemetria.suspensa(ItemAvisado.DICAS)) tips.refresh(gatilho = g)
+            if (!respostaTelemetria.suspensa(ItemAvisado.APP)) updater.verificar(gatilho = g)
+        }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             val min = prefs.timeoutMin
@@ -829,6 +900,7 @@ class MainActivity : ComponentActivity() {
                 else if (screen == Screen.SETTINGS) screen = Screen.LAUNCHER
             }
             if (auth.verificar(idleMs)) { fecharSistemas(); pinOkEm.clear() } // prazo da identificação do colaborador
+            conversa.limpar({ tracker.valor(it) }, auth.colaborador?.codigo) // regras de `conversa.limpeza`
             repo.atualizarRelogio() // prazo de desativarSemListaHoras
             runCatching { guarda.verificar() } // rede permitida, cerca, aparelho adulterado, relógio
             // Configurações abertas e paradas por mais de `trancarAposMinutos`: voltam ao launcher (e pedem a senha de novo).
@@ -841,10 +913,27 @@ class MainActivity : ComponentActivity() {
             verificarBloqueio()
             runCatching { tracker.enviarPeriodicos() }
             runCatching { pool.verificarMudancas() } // urlInicial com variáveis que mudaram: volta à página inicial
+            runCatching { conferirParado() }
             runCatching { atualizarAutomatico(idleMs) } // atualizacaoAuto dos sistemas
-            runCatching { executarRotinas(idleMs) } // rotinas programadas da lista
+            runCatching { comandos.daRotina() } // rotinas programadas e comandos agendados pela gerência
+            runCatching { gerencia.verificar(); prepararLocalizar() }
+            runCatching { verificarGecko(idleMs) } // Gecko à parte: o que a lista manda baixar ou remover
             handler.postDelayed(this, 15_000)
         }
+    }
+
+    private fun verificarGecko(idleMs: Long) {
+        val remover = GeckoPacote.verificar(this, updater.regra.espalharSegundos, System.currentTimeMillis()) { telemetry.enviarAgora() }
+        // Com o motor em uso o app reinicia: só no hub e com o aparelho parado.
+        if (remover && (!MotorGecko.iniciado || (screen == Screen.LAUNCHER && idleMs > 60_000))) removerGecko()
+    }
+
+    /** Apaga o Gecko baixado, avisa a telemetria e, se o motor já tinha sido usado, reinicia o app. */
+    private fun removerGecko() {
+        fecharSistemas()
+        val reiniciar = GeckoPacote.remover(this, MotorGecko.iniciado)
+        telemetry.enviarAgora()
+        if (reiniciar) handler.postDelayed({ reiniciarProcesso(this) }, 1_500) // dá tempo de responder a quem pediu
     }
 
     /** Atualização automática: WebView pelo pool; o Gecko (só o sistema da tela) por aqui. */
@@ -871,7 +960,6 @@ class MainActivity : ComponentActivity() {
         openApp(item, a.url)
     }
 
-    /** A calculadora aparece: a lista a habilita e ela é obrigatória ou o usuário a ligou. */
     /** O ícone flutuante do chat está ligado? Obrigatório pela lista, ou opcional e escolhido pelo usuário. */
     private fun chatFlutuante(): Boolean {
         val c = conversa.config ?: return false
@@ -882,6 +970,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A calculadora aparece: a lista a habilita e ela é obrigatória ou o usuário a ligou. */
     private fun calcShown(): Boolean {
         val c = repo.calculadora
         return !repo.bloqueado && c.habilitada && (c.obrigatoria || calcEnabled)
@@ -950,7 +1039,7 @@ class MainActivity : ComponentActivity() {
     private fun verificarPin(item: AppItem, pw: String): String? {
         val agora = System.currentTimeMillis()
         if (agora < pinBloqueadoAte) return "Muitas tentativas. Aguarde ${(pinBloqueadoAte - agora) / 60_000 + 1} min."
-        if (java.security.MessageDigest.isEqual(sha256Hex(pw).toByteArray(), item.pinSha256.orEmpty().toByteArray())) {
+        if (Senhas.confere(pw, item.pinSha256)) {
             pinFalhas = 0
             return null
         }
@@ -962,91 +1051,6 @@ class MainActivity : ComponentActivity() {
             return "PIN incorreto. Bloqueado por ${pc.bloqueioMinutos} min."
         }
         return "PIN incorreto ($pinFalhas/${pc.tentativasMaximas})."
-    }
-
-    /**
-     * Comandos remotos da lista (`comandos`): cada `id` roda uma vez neste aparelho (a lista pode continuar com ele) e o
-     * resultado volta como evento `comando`. Comando com `alvo` só vale para o aparelho citado (nome, id ou serial).
-     */
-    private fun executarComandos() {
-        val feitos = prefs.comandosFeitos.lines().filter { it.isNotBlank() }.toMutableList()
-        var mudou = false
-        for (c in repo.comandos) {
-            if (c.id in feitos) continue
-            if (!comandoEhMeu(c)) continue
-            feitos += c.id
-            mudou = true
-            val resultado = runCatching { executarComando(c) }.getOrElse { "erro: ${it.message ?: it.javaClass.simpleName}" }
-            prefs.comandoUltimo = org.json.JSONObject().put("id", c.id).put("tipo", c.tipo)
-                .put("em", DeviceStats.iso(Relogio.agora())).put("resultado", resultado).toString()
-            AppLog.historico("comando ${c.id} · ${c.tipo}" + (if (c.sistema != null) " · ${c.sistema}" else "") + " → $resultado")
-            telemetry.sendEvent(
-                "comando", c.sistema.orEmpty(), "", c.id, null,
-                org.json.JSONObject().put("categoria", "comando").put("tipo", c.tipo).put("resultado", resultado),
-            )
-        }
-        if (mudou) prefs.comandosFeitos = feitos.takeLast(200).joinToString("\n")
-    }
-
-    /**
-     * Rotinas programadas da lista (`rotinas`): executa os comandos cujo horário chegou (todo dia, data fixa ou intervalo).
-     * Cada execução volta como evento `comando` com `categoria: "rotina"`. Só roda com o app aberto; a `tolerarMinutos`
-     * de cada rotina cobre o tempo em que ele esteve fechado ou o aparelho em uso.
-     */
-    private fun executarRotinas(idleMs: Long) {
-        val rotinas = repo.rotinas
-        if (rotinas.isEmpty()) return
-        val agora = Relogio.agora()
-        val estado = rotinasEstado
-        estado.podar(rotinas.map { it.id }.toSet())
-        for (r in rotinas) {
-            if (!comandoEhMeu(r.comando)) continue
-            val e = estado.estado(r.id, agora)
-            val quando = Agenda.devida(r, agora, e.vista, e.ultima) ?: continue
-            if (r.somenteOcioso && idleMs < r.ociosoSegundos * 1000L) continue // espera o aparelho ficar parado
-            val resultado = runCatching { executarComando(r.comando) }.getOrElse { "erro: ${it.message ?: it.javaClass.simpleName}" }
-            if (resultado == "aparelho em uso") continue // tenta de novo no próximo tick, dentro da tolerância
-            estado.executou(r.id, quando, agora)
-            prefs.rotinaUltima = org.json.JSONObject().put("id", r.id).put("tipo", r.comando.tipo).put("em", DeviceStats.iso(agora))
-                .put("agendadoPara", DeviceStats.iso(quando)).put("resultado", resultado).toString()
-            AppLog.historico("rotina ${r.id} · ${r.comando.tipo}" + (if (r.comando.sistema != null) " · ${r.comando.sistema}" else "") + " → $resultado")
-            telemetry.sendEvent(
-                "comando", r.comando.sistema.orEmpty(), "", r.id, null,
-                org.json.JSONObject().put("categoria", "rotina").put("tipo", r.comando.tipo).put("resultado", resultado)
-                    .put("agendadoPara", DeviceStats.iso(quando)),
-            )
-        }
-    }
-
-    /** O comando vale para este aparelho? (sem `alvo`, vale para todos; com `alvo`, só nome, id ou serial dele) */
-    private fun comandoEhMeu(c: Comando): Boolean {
-        val alvo = c.alvo ?: return true
-        return alvo.equals(DeviceInfo.serial(this), true) || alvo.equals(DeviceInfo.androidId(this), true) || DeviceInfo.ehMeuNome(alvo, this)
-    }
-
-    /** Rede atual para a telemetria: tipo e, no Wi-Fi, nome e BSSID (só aparecem com a permissão de localização). */
-    private fun redeAtualJson(): Any {
-        val nulo = org.json.JSONObject.NULL
-        return when (val r = guarda.redeAtual) {
-            null -> nulo
-            is RedeAtual.Wifi -> org.json.JSONObject().put("tipo", "wifi").put("ssid", r.ssid ?: nulo).put("bssid", r.bssid ?: nulo)
-            RedeAtual.Movel -> org.json.JSONObject().put("tipo", "movel")
-            RedeAtual.Cabo -> org.json.JSONObject().put("tipo", "ethernet")
-            RedeAtual.Nenhuma -> org.json.JSONObject().put("tipo", "nenhuma")
-            RedeAtual.Outra -> org.json.JSONObject().put("tipo", "outra")
-        }
-    }
-
-    /** Permissões e ajustes do Android que mudam o que o app consegue fazer (localização, câmera, bateria...). */
-    private fun permissoesJson(): org.json.JSONObject {
-        fun tem(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
-        return org.json.JSONObject().apply {
-            put("localizacao", tem(Manifest.permission.ACCESS_FINE_LOCATION))
-            put("localizacaoLigada", runCatching { androidx.core.location.LocationManagerCompat.isLocationEnabled(getSystemService(android.location.LocationManager::class.java)) }.getOrNull() ?: org.json.JSONObject.NULL)
-            put("camera", tem(Manifest.permission.CAMERA))
-            put("armazenamento", if (android.os.Build.VERSION.SDK_INT < 29) tem(Manifest.permission.WRITE_EXTERNAL_STORAGE) else org.json.JSONObject.NULL)
-            put("ignoraOtimizacaoBateria", runCatching { getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) }.getOrNull() ?: org.json.JSONObject.NULL)
-        }
     }
 
     /** FLAG_SECURE: sem captura de tela, gravação nem miniatura nos recentes, no app todo ou no sistema aberto. */
@@ -1071,27 +1075,157 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
-    private fun executarComando(c: Comando): String = when (c.tipo) {
-        "voltarAoHub" -> { fecharSistemas(); "ok" }
-        "abrirSistema" -> {
-            val item = repo.items.firstOrNull { it.nome.equals(c.sistema, ignoreCase = true) }
-            when {
+    private val comandosAparelho by lazy { ComandosAparelho(this, prefs, repo) }
+
+    /** O que os comandos (da lista, das rotinas e da gerência) fazem nesta tela. */
+    private inner class Acoes : AcoesComando {
+        override fun voltarAoHub() = fecharSistemas()
+        override fun abrirSistema(nome: String?, url: String?): String {
+            val item = repo.items.firstOrNull { it.nome.equals(nome, ignoreCase = true) }
+            return when {
                 item == null -> "sistema não encontrado ou fora do horário"
-                screen != Screen.LAUNCHER -> "aparelho em uso"
+                screen != Screen.LAUNCHER -> Comandos.EM_USO
                 requisitoPendente(item) != null -> "variável não preenchida"
-                else -> { openApp(item, c.url, pinOk = true); "ok" }
+                else -> { openApp(item, url, pinOk = true); Comandos.OK }
             }
         }
-        "limparDados" -> { fecharSistemas(); limparDadosWeb(); tracker.limparTudo(); "ok" }
-        "definirVariavel" -> tracker.definir(c.variavel, UrlVars.expandir(c.valor, this, null, paraUrl = false), c.manter, c.envio, c.envioSegundos)
-        "resetarFlutuantes" -> { resetarFlutuantes(); "ok" }
-        "atualizarApp" -> {
+        override fun recarregarPagina(url: String?): String {
+            val item = itemNaTela() ?: return "nenhum sistema na tela"
+            if (url != null && !item.allows(Uri.parse(url))) return "endereço fora de urlPermitida de ${item.nome}"
+            val e = popupEntry ?: current?.takeIf { screen == Screen.BROWSER }
+            if (e != null) { if (url != null) e.webView.loadUrl(url) else e.webView.reload(); return Comandos.OK }
+            return if (MotorGecko.recarregar(url)) Comandos.OK else "nenhum sistema na tela"
+        }
+        override fun limparDados() { fecharSistemas(); limparDadosWeb(); tracker.limparTudo() }
+        override fun limparSistema(nome: String?): String {
+            val item = repo.items.firstOrNull { it.nome.equals(nome, ignoreCase = true) } ?: return "sistema não encontrado ou fora do horário"
+            if (itemNaTela()?.id == item.id) fecharSistemas()
+            apagarSistema(item)
+            return Comandos.OK
+        }
+        /** Só o cache de arquivos: os logins continuam. */
+        override fun limparCache() {
+            android.webkit.WebView(this@MainActivity).apply { clearCache(true); destroy() }
+            MotorGecko.limparCache()
+        }
+        override fun encerrarSessao(): String {
+            if (auth.colaborador == null) return "ninguém identificado"
+            fecharSistemas()
+            auth.sair("administracao")
+            return Comandos.OK
+        }
+        override fun definirVariavel(c: Comando) =
+            tracker.definir(c.variavel, UrlVars.expandir(c.valor, this@MainActivity, null, paraUrl = false), c.manter, c.envio, c.envioSegundos)
+        override fun resetarFlutuantes() = this@MainActivity.resetarFlutuantes()
+        override fun atualizarApp(): String {
             updater.verificar(force = true)
             handler.postDelayed({ if (updater.disponivel) updater.instalar() }, 15_000)
-            "verificando"
+            return "verificando"
         }
-        "reiniciarApp" -> { fecharSistemas(); pool.destroyAll(); handler.post { recreate() }; "ok" }
-        else -> "tipo desconhecido"
+        override fun instalarGecko(aoFim: (String) -> Unit) =
+            GeckoPacote.instalar(this@MainActivity) { aoFim(it); telemetry.enviarAgora() }
+        override fun removerGecko(): String = when {
+            BuildConfig.GECKO -> "o Gecko faz parte deste app: troque pelo app padrão (atualizacao.app.gecko)"
+            GeckoPacote.progresso >= 0 -> { GeckoPacote.cancelar(); "download cancelado" }
+            !GeckoPacote.instalado -> "o Gecko não está instalado"
+            repo.atualizacao.gecko.instalar == true -> "a lista manda manter o Gecko (atualizacao.gecko.instalar)"
+            else -> { this@MainActivity.removerGecko(); Comandos.OK }
+        }
+        override val aparelho get() = comandosAparelho
+        override fun fecharSistema(nome: String?): String {
+            val item = repo.items.firstOrNull { it.nome.equals(nome, ignoreCase = true) } ?: return "sistema não encontrado ou fora do horário"
+            val naTela = itemNaTela()?.id == item.id
+            if (naTela) fecharSistemas()
+            return if (pool.fechar(item) || naTela) Comandos.OK else "o sistema não estava aberto"
+        }
+        override fun desativarSistemas(mensagem: String?): String {
+            repo.desativarPeloPainel(mensagem)
+            verificarBloqueio()
+            return Comandos.OK
+        }
+        override fun tocarAudio(url: String, aoFim: (String) -> Unit) = notif.tocarComando(url, aoFim)
+        override fun imprimir(t: Trabalho, aoFim: (String) -> Unit) {
+            // Sempre depois de o comando ficar registrado como "imprimindo".
+            handler.post { Impressao.pedir(this@MainActivity, t, null, aoFim) }
+        }
+        override fun apagarConversa(canal: String): String {
+            val alvos = conversa.canais.filter { canal.isEmpty() || it.config.id.equals(canal, true) || it.config.nome.equals(canal, true) }
+            if (alvos.isEmpty()) return if (canal.isEmpty()) "o chat está desligado" else "canal não encontrado"
+            alvos.forEach(conversa::apagar)
+            return Comandos.OK
+        }
+        override fun apagarVariaveis() = "ok: ${tracker.limparMenosAutenticacao()} apagadas"
+        override fun notificar(c: Comando, aoFim: (String) -> Unit) = notif.notificar(c, aoFim)
+        override fun consultarNotificacoes(aoFim: (String) -> Unit) = notif.consultarAgora(aoFim)
+        override fun fecharAvisos(): String {
+            val mensagens = avisos.fecharTudo()
+            comandosAparelho.calar()
+            return if (notif.fecharNaTela() || mensagens) Comandos.OK else "nenhum aviso na tela"
+        }
+        /** Configurações, PIN dos sistemas e identificação do colaborador. */
+        override fun liberarConfiguracoes(): String {
+            prefs.liberarAcesso()
+            prefs.authBloqueadoAte = 0
+            pinFalhas = 0
+            pinBloqueadoAte = 0
+            return Comandos.OK
+        }
+        override fun usarServidor(aoFim: (String) -> Unit): String {
+            if (!prefs.modoLocal) return "já usa o servidor"
+            if (prefs.configUrl.isBlank()) return "sem a URL da lista"
+            repo.usarServidor()
+            return repo.buscarAgora(aoFim)
+        }
+        override fun reiniciarApp() {
+            fecharSistemas()
+            pool.destroyAll()
+            handler.postDelayed({ recreate() }, 800) // dá tempo de a gerência responder a quem pediu
+        }
+        override fun recarregarLista(aoFim: (String) -> Unit): String {
+            tips.refresh(force = true, config = true)
+            return repo.buscarAgora(aoFim)
+        }
+        override fun enviarTelemetria() = telemetry.enviarAgora()
+        override fun digitar(texto: String, sufixo: String): String {
+            itemNaTela() ?: return "nenhum sistema na tela"
+            val e = popupEntry ?: current?.takeIf { screen == Screen.BROWSER }
+            if (e != null) { KeyInjector.type(e.webView, texto, sufixo); return Comandos.OK }
+            return if (MotorGecko.digitarComSufixo(texto, sufixo)) Comandos.OK else "nenhum campo para digitar"
+        }
+        override fun ehMeu(c: Comando) = Comando.alcanca(
+            c.alvo, listOfNotNull(DeviceInfo.serial(this@MainActivity), DeviceInfo.androidId(this@MainActivity), DeviceInfo.name(this@MainActivity), DeviceInfo.nomeApp(this@MainActivity)),
+            repo.grupo, repo.etiquetas,
+        )
+        override fun ociosoMs() = SystemClock.elapsedRealtime() - lastInput
+    }
+
+    /** O sistema na frente (o flutuante, se houver um aberto); null no hub e nas Configurações. */
+    private fun itemNaTela(): AppItem? = popupEntry?.item ?: geckoPopup ?: when (screen) {
+        Screen.BROWSER -> current?.item
+        Screen.GECKO -> geckoItem
+        else -> null
+    }
+
+    /** Sistemas na memória e o da tela, com o endereço sem a parte que pode ter dados pessoais. */
+    private fun abertosJson(): org.json.JSONArray = org.json.JSONArray().apply {
+        val frente = itemNaTela()
+        val memoria = pool.enderecos()
+        memoria.forEach { (nome, url) -> put(org.json.JSONObject().put("nome", nome).put("url", AppLog.limpa(url) ?: org.json.JSONObject.NULL).put("naTela", nome == frente?.nome)) }
+        if (frente != null && memoria.none { it.first == frente.nome }) put(
+            org.json.JSONObject().put("nome", frente.nome).put("url", AppLog.limpa(popupEntry?.webView?.url ?: MotorGecko.endereco()) ?: org.json.JSONObject.NULL).put("naTela", true),
+        )
+    }
+
+    private fun capturarTela(pronto: (android.graphics.Bitmap?, String?) -> Unit) {
+        when {
+            capturaBloqueada -> pronto(null, "A captura está bloqueada pela lista (bloquearCaptura).")
+            !emPrimeiroPlano -> pronto(null, "O app não está na tela.")
+            screen == Screen.SETTINGS -> pronto(null, "As Configurações estão abertas: a captura mostraria senhas e tokens.")
+            else -> Captura.tirar(this, screen == Screen.GECKO || geckoPopup != null) { b, motivo ->
+                pronto(b, motivo)
+                if (b != null) android.widget.Toast.makeText(this, "A administração capturou esta tela", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /** Bloco `erro.contexto` dos eventos de erro e alerta: onde, em que aparelho e em que condição a falha aconteceu. */
@@ -1171,7 +1305,7 @@ class MainActivity : ComponentActivity() {
         runCatching { pool.destroyAll() }
         prefs.resetar()
         uso.apagar()
-        runCatching { filesDir.listFiles()?.forEach { if (it.name != "mozilla") it.deleteRecursively() } }
+        runCatching { filesDir.listFiles()?.forEach { if (it.name != "mozilla" && it.name != "gecko-motor") it.deleteRecursively() } }
         runCatching { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
         limparDadosWeb()
         recreate()
@@ -1253,23 +1387,33 @@ class MainActivity : ComponentActivity() {
             org.json.JSONObject().put("tipo", tipo).put("pacote", pacote ?: org.json.JSONObject.NULL))
     }
 
+    /** Sistema cujo pop-up foi pedido por um atalho: não conta como botão flutuante. */
+    private var popupDeAtalho: String? = null
+
+    /** Atalho de [BarraAtalhos]: abre por cima do sistema atual ou no lugar dele, com as mesmas regras do hub. */
+    private fun abrirAtalho(item: AppItem, popup: Boolean) {
+        AppLog.historico("atalho ${item.nome} → ${if (popup) "pop-up" else "direto"}")
+        popupDeAtalho = if (popup) item.id else null
+        if (popup) openPopup(item) else openApp(item)
+    }
+
     private fun openPopup(item: AppItem, pinOk: Boolean = false) {
         if (pedirEntrada(item, null, true)) return
         if (faltaVariavel(item)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
         // App do aparelho: não há como mostrá-lo num popup; o botão é um atalho que abre o app em tela cheia.
-        if (item.pacote != null) { if (abrirPacote(item)) flutuanteAberto("app", item.nome, item.pacote); return }
+        if (item.pacote != null) { if (abrirPacote(item) && popupDeAtalho != item.id) flutuanteAberto("app", item.nome, item.pacote); return }
         // Motor GeckoView (protótipo): o popup também usa o Gecko; sem ele nesta build, abre no WebView.
         if (Motor.usaGecko(this, item)) {
             geckoPopup = item
-            flutuanteAberto("sistema", item.nome)
+            if (popupDeAtalho != item.id) flutuanteAberto("sistema", item.nome)
             if (needsCracha(item)) askCracha(item)
             return
         }
         val e = pool.popup(item)
         popupEntry = e
         pool.setPopupActive(e)
-        flutuanteAberto("sistema", item.nome)
+        if (popupDeAtalho != item.id) flutuanteAberto("sistema", item.nome)
         if (needsCracha(item)) askCracha(item)
     }
 
@@ -1329,6 +1473,9 @@ class MainActivity : ComponentActivity() {
         // Motor GeckoView (protótipo): só nas builds que o incluem; nas demais o item abre no WebView normal.
         if (Motor.usaGecko(this, item)) {
             geckoItem = item
+            // Veio de outro sistema, por atalho ou notificação: o do WebView fica pausado, como ao voltar ao hub.
+            current = null
+            pool.setActive(null)
             AppStats.abrirSistema(item.nome)
             screen = Screen.GECKO
             aplicarOrientacao(item)
@@ -1338,6 +1485,7 @@ class MainActivity : ComponentActivity() {
         }
         val e = pool.open(item, abrirEm)
         current = e
+        geckoItem = null
         AppStats.abrirSistema(item.nome)
         screen = Screen.BROWSER
         aplicarOrientacao(item)
@@ -1359,7 +1507,7 @@ class MainActivity : ComponentActivity() {
         if (tracker.valor(r.variavel).isNotEmpty()) return@firstOrNull false
         fun grava(i: AppItem) = i.capturas.any { it.variavel == r.variavel }
         val soEle = grava(item) && repo.items.none { it.id != item.id && grava(it) } &&
-            (repo.comandos + repo.rotinas.map { it.comando }).none { it.tipo == "definirVariavel" && it.variavel.equals(r.variavel, true) }
+            (repo.comandos + comandos.rotinas().map { it.comando }).none { it.tipo == "definirVariavel" && it.variavel.equals(r.variavel, true) }
         if (soEle && requisitosIgnorados.add("${item.id}|${r.variavel}")) {
             AppLog.historico("${item.nome}: requer '${r.variavel}', que só ele captura → regra ignorada")
         }
@@ -1466,6 +1614,11 @@ class MainActivity : ComponentActivity() {
         val am = getSystemService(ActivityManager::class.java)
         val locked = am.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
         val ctrl = WindowInsetsControllerCompat(window, window.decorView)
+        // No Android 15+ o fundo claro do app aparece atrás das barras: relógio e ícones precisam ser escuros.
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            ctrl.isAppearanceLightStatusBars = true
+            ctrl.isAppearanceLightNavigationBars = true
+        }
         if (prefs.kiosk) {
             // Só fixa a tela como device owner. Sem ele o Android mostraria o aviso de como desafixar,
             // então o kiosk "simples" só esconde as barras e bloqueia o Voltar.

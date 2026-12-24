@@ -28,6 +28,29 @@ class Prefs(ctx: Context) {
             if (sp.getString("chaveLista", "").isNullOrEmpty()) ed.putString("chaveLista", BuildConfig.EMPRESA_CHAVE)
             ed.apply()
         }
+        // Token e chave de assinatura guardados em texto (versões antigas, ou recém-semeados): passam para o Keystore.
+        for (k in listOf("token", "chaveLista", "managedToken")) {
+            val v = sp.getString(k, "").orEmpty()
+            if (v.isNotEmpty() && !Cofre.cifrado(v)) Cofre.cifrar(v)?.let { sp.edit().putString(k, it).apply() }
+        }
+    }
+
+    /** Lê um segredo guardado (cifrado ou, sem Keystore, em texto). */
+    private fun segredo(chave: String): String {
+        val guardado = sp.getString(chave, "").orEmpty()
+        if (!Cofre.cifrado(guardado)) return guardado
+        val c = abertos[chave]
+        if (c != null && c.first == guardado) return c.second
+        return Cofre.abrir(guardado).also { abertos[chave] = guardado to it }
+    }
+
+    /** Segredos já abertos (guardado -> aberto): o Keystore não é consultado a cada leitura. */
+    private val abertos = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+
+    /** Guarda um segredo cifrado; sem Keystore, em texto, para não perdê-lo. */
+    private fun guardarSegredo(chave: String, valor: String) {
+        val v = valor.trim()
+        sp.edit().putString(chave, if (v.isEmpty()) "" else Cofre.cifrar(v) ?: v).apply()
     }
 
     /** URL da lista: a do MDM (configuração gerenciada), quando houver; senão a das Configurações (digitada, ou trocada pela lista). */
@@ -39,21 +62,63 @@ class Prefs(ctx: Context) {
         }
 
     var token: String
-        get() = managedToken.ifEmpty { sp.getString("token", "") ?: "" }
-        set(v) = sp.edit().putString("token", v.trim()).apply()
+        get() = managedToken.ifEmpty { segredo("token") }
+        set(v) = guardarSegredo("token", v)
 
     /**
      * Chave secreta da assinatura da lista. Com ela, só vale a lista cujo cabeçalho `X-HubWeb-Assinatura` traz o
      * HMAC-SHA256 (hex) do corpo; lista sem assinatura ou adulterada é recusada. Vazia = não confere.
      */
     var chaveLista: String
-        get() = sp.getString("chaveLista", "") ?: ""
-        set(v) = sp.edit().putString("chaveLista", v.trim()).apply()
+        get() = segredo("chaveLista")
+        set(v) = guardarSegredo("chaveLista", v)
 
     /** Quantas buscas seguidas da lista trouxeram `remover` (o app só se reseta na segunda). */
     var removerVistas: Int
         get() = sp.getInt("removerVistas", 0)
         set(v) = sp.edit().putInt("removerVistas", v).apply()
+
+    /** Gerência ligada nas Configurações: o bloco `gerencia` deste aparelho; "" = nenhum. */
+    var gerenciaLocal: String
+        get() = segredo("gerenciaLocal")
+        set(v) = guardarSegredo("gerenciaLocal", v)
+
+    /** Identifica este aparelho no painel do servidor (`gerencia.servidor`); criada na primeira vez. */
+    val chaveServidor: String
+        get() = segredo("chaveServidor").ifEmpty {
+            ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }.also { guardarSegredo("chaveServidor", it) }
+        }
+
+    /** Hash da configuração do APK que alguém recusou na primeira abertura ([ApkInicial]); outro APK pergunta de novo. */
+    var apkRecusado: String
+        get() = sp.getString("apkRecusado", "") ?: ""
+        set(v) = sp.edit().putString("apkRecusado", v).apply()
+
+    /** Até quando a gerência com `ligarPorMinutos` fica ligada. */
+    var gerenciaAte: Long
+        get() = sp.getLong("gerenciaAte", 0)
+        set(v) = sp.edit().putLong("gerenciaAte", v).apply()
+
+    /** Tokens da API criados pelo painel (só o hash) e os hashes dos revogados neste aparelho. */
+    var gerenciaTokens: String
+        get() = sp.getString("gerenciaTokens", "") ?: ""
+        set(v) = sp.edit().putString("gerenciaTokens", v).apply()
+    var gerenciaRevogados: Set<String>
+        get() = sp.getStringSet("gerenciaRevogados", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("gerenciaRevogados", HashSet(v)).apply()
+
+    /** Comandos da gerência (últimos e agendados) e rotinas criadas por ela, em JSON. */
+    var gerenciaComandos: String
+        get() = segredo("gerenciaComandos")
+        set(v) = guardarSegredo("gerenciaComandos", v)
+    var gerenciaRotinas: String
+        get() = segredo("gerenciaRotinas")
+        set(v) = guardarSegredo("gerenciaRotinas", v)
+
+    /** Mensagem da tela bloqueada pelo comando `bloquearTela` (continua depois de reiniciar o app); "" = livre. */
+    var telaBloqueada: String
+        get() = sp.getString("telaBloqueada", "") ?: ""
+        set(v) = sp.edit().putString("telaBloqueada", v).apply()
 
     /** Ids dos comandos remotos já executados (um por linha, os mais recentes no fim). */
     var comandosFeitos: String
@@ -66,10 +131,38 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("managedUrl", v).apply()
 
     var managedToken: String
-        get() = sp.getString("managedToken", "") ?: ""
-        set(v) = sp.edit().putString("managedToken", v).apply()
+        get() = segredo("managedToken")
+        set(v) = guardarSegredo("managedToken", v)
 
     val urlGerenciada: Boolean get() = managedUrl.isNotEmpty()
+
+    /** Fonte da configuração escolhida no aparelho: true = JSON próprio (modo Local). A URL do MDM manda: com ela, é sempre Servidor. */
+    var fonteLocal: Boolean
+        get() = sp.getBoolean("fonteLocal", false)
+        set(v) = sp.edit().putBoolean("fonteLocal", v).apply()
+    val modoLocal: Boolean get() = fonteLocal && !urlGerenciada
+
+    /** O app já tem de onde ler a configuração (URL ou modo Local)? */
+    val temFonte: Boolean get() = modoLocal || configUrl.isNotBlank()
+
+    /** O bloco `totp` da última lista que trouxe um (é segredo: fica cifrado). */
+    var totpJson: String
+        get() = segredo("totpJson")
+        set(v) = guardarSegredo("totpJson", v)
+
+    /** O que os valores do colaborador gravaram nos navegadores dos sistemas (onde, nunca o valor), para apagar quando ele sair. */
+    var injetados: String
+        get() = sp.getString("injetados", "") ?: ""
+        set(v) = sp.edit().putString("injetados", v).apply()
+
+    /** Códigos de reserva do TOTP já gastos (hash) e os últimos códigos aceitos ("nome#passo"), que não valem de novo. */
+    var totpReservaUsados: Set<String>
+        get() = sp.getStringSet("totpReservaUsados", emptySet())?.toSet() ?: emptySet()
+        set(v) = sp.edit().putStringSet("totpReservaUsados", HashSet(v)).apply()
+    var totpUsados: List<String>
+        get() = (sp.getString("totpUsados", "") ?: "").split('\n').filter { it.isNotEmpty() }
+        set(v) = sp.edit().putString("totpUsados", v.takeLast(30).joinToString("\n")).apply()
+
     val tokenGerenciado: Boolean get() = managedToken.isNotEmpty()
 
     /** Minutos sem toque/tecla até voltar ao launcher; 0 desativa. Vem da lista (ConfigRepo.aplicarLimites). */
@@ -200,6 +293,19 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("appTentativaEm", 0)
         set(v) = sp.edit().putLong("appTentativaEm", v).apply()
 
+    /** Alguém mandou instalar o Gecko neste aparelho (app padrão) e não o removeu depois. */
+    var geckoQuerido: Boolean
+        get() = sp.getBoolean("geckoQuerido", false)
+        set(v) = sp.edit().putBoolean("geckoQuerido", v).apply()
+    /** Última vez que o download do Gecko começou (ou foi recusado) sozinho. */
+    var geckoTentativaEm: Long
+        get() = sp.getLong("geckoTentativaEm", 0)
+        set(v) = sp.edit().putLong("geckoTentativaEm", v).apply()
+    /** Memória livre exigida para baixar o Gecko, definida nas Configurações (MB; 0 = vale a da lista). Vale mais que a lista. */
+    var geckoEspacoMinimoMb: Int
+        get() = sp.getInt("geckoEspacoMinimoMb", 0)
+        set(v) = sp.edit().putInt("geckoEspacoMinimoMb", v).apply()
+
     /** Variante (com ou sem Gecko) pedida na última consulta; null = nunca consultou. */
     var appTentativaGecko: Boolean?
         get() = if (sp.contains("appTentativaGecko")) sp.getBoolean("appTentativaGecko", true) else null
@@ -213,6 +319,19 @@ class Prefs(ctx: Context) {
         get() = sp.getString("appNovaJson", "") ?: ""
         set(v) = sp.edit().putString("appNovaJson", v).apply()
 
+    /** Última falha ao atualizar o app (JSON {versao, erro, em}); vai na telemetria até o app ser atualizado. */
+    var appFalhaJson: String
+        get() = sp.getString("appFalhaJson", "") ?: ""
+        set(v) = sp.edit().putString("appFalhaJson", v).apply()
+    /** Versão entregue ao instalador do Android (para dizer qual falhou). */
+    var appInstalandoVersao: String
+        get() = sp.getString("appInstalandoVersao", "") ?: ""
+        set(v) = sp.edit().putString("appInstalandoVersao", v).apply()
+    /** Quando a última telemetria foi recebida pelo servidor (relógio do aparelho, ms). */
+    var telemetriaOkEm: Long
+        get() = sp.getLong("telemetriaOkEm", 0)
+        set(v) = sp.edit().putLong("telemetriaOkEm", v).apply()
+
     /** Último crash do app (JSON), guardado até ser enviado na abertura seguinte. */
     var crashJson: String
         get() = sp.getString("crashJson", "") ?: ""
@@ -220,6 +339,11 @@ class Prefs(ctx: Context) {
 
     /** Usuários identificados por sistema (JSON); vale até o aparelho reiniciar, como os cookies. */
     /** O modo de teclado que o usuário escolheu em cada sistema (botão da barra). */
+    /** Escolhas do botão de acessibilidade, por sistema. */
+    var acessibilidadeJson: String
+        get() = sp.getString("acessibilidadeJson", "") ?: ""
+        set(v) = sp.edit().putString("acessibilidadeJson", v).apply()
+
     var tecladoJson: String
         get() = sp.getString("tecladoJson", "") ?: ""
         set(v) = sp.edit().putString("tecladoJson", v).apply()
@@ -298,6 +422,11 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putBoolean("semLocalizacaoBloqueia", v).apply()
 
     /** Proteção das Configurações (`seguranca.configuracoes` da lista): tentativas de senha, bloqueio, senha obrigatória. */
+    /** Até quando os encerramentos do app registrados pelo Android já foram vistos ([VigiaApp]); 0 = nunca. */
+    var encerramentosVistosAte: Long
+        get() = sp.getLong("encerramentosVistosAte", 0)
+        set(v) = sp.edit().putLong("encerramentosVistosAte", v).apply()
+
     var senhaMaxTentativas: Int
         get() = sp.getInt("senhaMaxTentativas", 5)
         set(v) = sp.edit().putInt("senhaMaxTentativas", v).apply()
@@ -326,6 +455,19 @@ class Prefs(ctx: Context) {
         set(v) = sp.edit().putString("nomeLista", v.trim().take(60)).apply()
 
     /** Última vez (relógio do aparelho, ms) em que a lista foi baixada com sucesso; base do `desativarSemListaHoras`. */
+    /** Última vez que a resposta da telemetria confirmou que a lista daqui é a atual. */
+    var listaConfirmadaEm: Long
+        get() = sp.getLong("listaConfirmadaEm", 0)
+        set(v) = sp.edit().putLong("listaConfirmadaEm", v).apply()
+
+    /** O que a resposta da telemetria já avisou e o aparelho já buscou. */
+    val respostaTelemetria = EstadoResposta({ sp.getString("respostaTelemetria", "") ?: "" }) { sp.edit().putString("respostaTelemetria", it).apply() }
+
+    /** Ids dos comandos que vieram na resposta da telemetria e já rodaram (um por linha). */
+    var telemetriaComandosFeitos: String
+        get() = sp.getString("telemetriaComandosFeitos", "") ?: ""
+        set(v) = sp.edit().putString("telemetriaComandosFeitos", v).apply()
+
     var listaOkEm: Long
         get() = sp.getLong("listaOkEm", 0)
         set(v) = sp.edit().putLong("listaOkEm", v).apply()
@@ -349,17 +491,29 @@ class Prefs(ctx: Context) {
             .commit()
     }
 
+    /** Comando `liberarConfiguracoes`: esquece os erros de senha e o bloqueio. */
+    fun liberarAcesso() = sp.edit().putInt("failCount", 0).putLong("lockUntil", 0).apply()
+
+    /** Brilho pedido pela gerência (0 a 100); -1 = o do Android. */
+    var brilho: Int
+        get() = sp.getInt("brilho", -1)
+        set(v) = sp.edit().putInt("brilho", v).apply()
+
+    /** Mensagem do comando `desativarSistemas`; vazio = em uso. */
+    var sistemasDesativados: String
+        get() = sp.getString("sistemasDesativados", "") ?: ""
+        set(v) = sp.edit().putString("sistemasDesativados", v).apply()
+
     val hasPassword: Boolean get() = passSha256.isNotEmpty()
 
-    /** Retorna null se a senha confere; senão a mensagem de erro. Erros demais bloqueiam por um tempo (padrão 5 em 5 min). */
-    fun verifyPassword(pw: String): String? {
-        if (!hasPassword) return null
+    /** Uma tentativa de abrir as Configurações: conta os erros e bloqueia quando passam do limite. null = liberado. */
+    fun tentarAcesso(recusa: () -> String, confere: () -> Boolean): String? {
         val now = Relogio.agora() // hora do servidor: mudar a data do aparelho não livra do bloqueio
         val lock = sp.getLong("lockUntil", 0)
         val max = senhaMaxTentativas
         val bloqueio = senhaBloqueioMin
         if (now < lock) return "Muitas tentativas. Aguarde ${(lock - now) / 60_000 + 1} min."
-        if (MessageDigest.isEqual(sha256Hex(pw).toByteArray(), passSha256.toByteArray())) {
+        if (confere()) {
             sp.edit().putInt("failCount", 0).apply()
             return null
         }
@@ -367,10 +521,10 @@ class Prefs(ctx: Context) {
         if (fails >= max) {
             sp.edit().putInt("failCount", 0).putLong("lockUntil", now + bloqueio * 60_000L).apply()
             AppLog.alerta("configuracoes_bloqueadas", "$max senhas erradas: bloqueado por $bloqueio min")
-            return "Senha incorreta. Bloqueado por $bloqueio min."
+            return "${recusa()}. Bloqueado por $bloqueio min."
         }
         sp.edit().putInt("failCount", fails).apply()
         AppLog.alerta("senha_incorreta", "tentativa $fails/$max nas Configurações")
-        return "Senha incorreta ($fails/$max)."
+        return "${recusa()} ($fails/$max)."
     }
 }

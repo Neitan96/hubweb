@@ -141,6 +141,7 @@ object DeviceInfo {
             .put("android", Build.VERSION.RELEASE.orEmpty())
             .put("app", appVersion(ctx))
             .put("webview", Motor.versaoWebView(ctx).ifEmpty { null } ?: org.json.JSONObject.NULL)
+            .put("gecko", GeckoPacote.versaoPronta ?: org.json.JSONObject.NULL)
             .also { runCatching { UrmoboInfo.acrescentar(ctx, it) } }, // urmobo_* se o Urmobo respondeu
     ).toString().toByteArray(Charsets.UTF_8)
 

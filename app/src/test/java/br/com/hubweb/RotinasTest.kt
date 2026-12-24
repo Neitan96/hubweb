@@ -16,7 +16,7 @@ import java.util.Calendar
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RotinasTest {
-    private fun rotinas(json: String) = ConfigRepo.parseRotinas(JSONArray(json))
+    private fun rotinas(json: String) = LeitorLista.parseRotinas(JSONArray(json))
 
     private fun t(ano: Int, mes: Int, dia: Int, h: Int, m: Int, s: Int = 0): Long =
         Calendar.getInstance().apply { clear(); set(ano, mes - 1, dia, h, m, s) }.timeInMillis
@@ -49,7 +49,7 @@ class RotinasTest {
                 {"id":"d","tipo":"voltarAoHub","cadaMinutos":60}]""",
         )
         assertEquals(listOf("d"), l.map { it.id })
-        assertTrue(ConfigRepo.parseRotinas(null).isEmpty())
+        assertTrue(LeitorLista.parseRotinas(null).isEmpty())
     }
 
     @Test fun diario_rodaNoHorarioEDentroDaTolerancia() {

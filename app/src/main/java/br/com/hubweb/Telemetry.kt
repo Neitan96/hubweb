@@ -35,7 +35,8 @@ import kotlin.concurrent.thread
 
 /**
  * Envia um POST JSON periódico (config "telemetria" da lista) com dados do aparelho, rede, bateria e
- * localização. Só roda com o app em primeiro plano (entre onResume e onPause).
+ * localização. Roda com o app em primeiro plano (entre onResume e onPause) e, se a lista pedir (`segundoPlano`), também
+ * enquanto o [ServicoGerencia] mantém o aparelho acordado. Com o app fechado, quem envia é o [TelemetriaWorker].
  */
 class Telemetry(
     private val ctx: Context,
@@ -47,6 +48,9 @@ class Telemetry(
     private val handler = Handler(Looper.getMainLooper())
     private val lm = ctx.getSystemService(LocationManager::class.java)
     private var running = false
+        set(v) { field = v; emAndamento = v }
+    private var foraDaTela = false // rodando sem o app na tela
+    private var posicaoPedidaEm = 0L
     private var sentSinceStart = false // já enviou nesta entrada no app
     private var lastSendAt = 0L // SystemClock.elapsedRealtime() do último envio
     private var askedPermission = false
@@ -71,6 +75,9 @@ class Telemetry(
     @Volatile private var sonda: Sonda? = null
     private var sondando = false
 
+    /** Recebe o corpo da resposta de cada telemetria que deu certo (na thread principal). */
+    var aoResponder: ((String) -> Unit)? = null
+
     /** Resultado do último envio, para mostrar nas configurações. */
     var status by mutableStateOf<String?>(null); private set
 
@@ -81,7 +88,7 @@ class Telemetry(
     fun enviarAgora() {
         handler.post {
             val cfg = repo.telemetria
-            if (cfg == null) status = "telemetria desligada (a lista não define \"telemetria\")" else send(cfg)
+            if (cfg == null) status = "telemetria desligada (a lista não define \"telemetria\")" else send(cfg, completo = true)
         }
     }
 
@@ -119,8 +126,12 @@ class Telemetry(
             var delayMs = 30_000L
             if (cfg != null) {
                 delayMs = cfg.frequenciaSegundos * 1000L
-                if (cfg.localizacao) ensureLocation(cfg.frequenciaSegundos) else stopLocation()
-                send(cfg)
+                if (foraDaTela) {
+                    if (cfg.localizacao) pedirPosicao { if (running && foraDaTela) send(cfg) } else send(cfg)
+                } else {
+                    if (cfg.localizacao) ensureLocation(cfg.frequenciaSegundos) else stopLocation()
+                    send(cfg)
+                }
             } else {
                 stopLocation()
             }
@@ -135,10 +146,25 @@ class Telemetry(
      */
     fun start() {
         running = true
+        foraDaTela = false
         sentSinceStart = false
         handler.removeCallbacks(tick)
         val espera = (MIN_ENTRE_ENVIOS_MS - (SystemClock.elapsedRealtime() - lastSendAt)).coerceAtLeast(0)
         handler.postDelayed(tick, espera)
+    }
+
+    /**
+     * Sem o app na tela: [acordado] = o aparelho não vai dormir agora. Continua na mesma frequência, contada do último
+     * envio, ou para. Pode ser chamada à vontade.
+     */
+    fun foraDaTela(acordado: Boolean) {
+        val cfg = repo.telemetria
+        if (!acordado || cfg == null || !cfg.segundoPlano) { if (running) stop(); return }
+        if (running && foraDaTela) return
+        stop()
+        running = true
+        foraDaTela = true
+        handler.postDelayed(tick, (cfg.frequenciaSegundos * 1000L - (SystemClock.elapsedRealtime() - lastSendAt)).coerceAtLeast(0))
     }
 
     /**
@@ -156,6 +182,7 @@ class Telemetry(
 
     fun stop() {
         running = false
+        foraDaTela = false
         handler.removeCallbacks(tick)
         stopLocation()
     }
@@ -204,6 +231,33 @@ class Telemetry(
         if (any) listeningEvery = everySec
     }
 
+    /**
+     * Fora da tela o GPS não fica ligado: uma leitura nova no máximo a cada 5 minutos, com até 20 s de espera. Entre elas
+     * vai a última posição, com a idade dela.
+     */
+    @android.annotation.SuppressLint("MissingPermission") // hasPermission() confere antes
+    private fun pedirPosicao(depois: () -> Unit) {
+        val agora = SystemClock.elapsedRealtime()
+        if (!hasPermission() || posicaoPedidaEm > 0 && agora - posicaoPedidaEm < POSICAO_A_CADA_MS) { depois(); return }
+        posicaoPedidaEm = agora
+        val fontes = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
+        val cancelar = android.os.CancellationSignal()
+        var faltam = fontes.size
+        var pronto = false
+        fun fim() { if (!pronto) { pronto = true; cancelar.cancel(); depois() } }
+        if (fontes.isEmpty()) { fim(); return }
+        handler.postDelayed({ fim() }, ESPERA_POSICAO_MS)
+        for (p in fontes) {
+            runCatching {
+                androidx.core.location.LocationManagerCompat.getCurrentLocation(lm, p, cancelar, ContextCompat.getMainExecutor(ctx)) { l: Location? ->
+                    if (l != null && better(l)) best = l
+                    faltam--
+                    if (faltam <= 0 || l != null && p == LocationManager.GPS_PROVIDER) fim()
+                }
+            }.onFailure { faltam--; if (faltam <= 0) fim() } // sem a permissão precisa, o GPS recusa
+        }
+    }
+
     private fun stopLocation() {
         try { lm.removeUpdates(listener) } catch (_: Exception) {}
         listeningEvery = 0
@@ -211,7 +265,10 @@ class Telemetry(
 
     // ------------------------------------------------------------ envio
 
-    private fun send(cfg: TelemetriaConfig) {
+    private val delta = TelemetriaDelta()
+    @Volatile private var recusouGzip = false
+
+    private fun send(cfg: TelemetriaConfig, completo: Boolean = false) {
         sentSinceStart = true
         lastSendAt = SystemClock.elapsedRealtime()
         if (!cfg.url.startsWith("https://", ignoreCase = true)) {
@@ -219,21 +276,62 @@ class Telemetry(
             return
         }
         val uso = AppStats.retirarUso() // uso por sistema desde o último envio; volta se este envio falhar
+        val lentidao = Lentidao.retirar() // idem, com as medidas de lentidão
+        var envio: TelemetriaDelta.Envio? = null
         val body = try {
-            envelope("telemetria", payload(cfg, uso))
+            val p = payload(cfg, uso, lentidao).apply { if (foraDaTela) put("origem", "segundoPlano") }
+            if (cfg.delta) envelopeDelta(delta.montar(p, cfg.completoMinutos, SystemClock.elapsedRealtime(), completo).also { envio = it })
+            else { delta.esquecer(); envelope("telemetria", p) }
         } catch (e: Exception) {
-            AppStats.devolverUso(uso)
+            AppStats.devolverUso(uso); Lentidao.devolver(lentidao)
             status = "erro ao montar: ${e.message}"
             return
         }
         sondar(cfg.url)
         ultimoEnvio = runCatching { JSONObject(body).toString(2) }.getOrDefault(body)
-        post(cfg.url, tokenFor(cfg.url, cfg.token), body) { result ->
-            if (result != "OK") AppStats.devolverUso(uso)
+        var resposta = ""
+        val bytes = body.toByteArray(Charsets.UTF_8).size
+        post(cfg.url, tokenFor(cfg.url, cfg.token), body, { resposta = it }, cfg.compactar) { result ->
+            envio?.let { delta.terminou(it, result == "OK", SystemClock.elapsedRealtime()) }
+            if (cfg.delta && TelemetriaDelta.pediuCompleta(resposta)) delta.esquecer()
+            if (result == "OK") prefs.telemetriaOkEm = System.currentTimeMillis() else { AppStats.devolverUso(uso); Lentidao.devolver(lentidao) }
             val hora = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            status = "$hora · $result"
+            status = "$hora · $result" + (if (cfg.delta || cfg.compactar) " · ${envio?.modo ?: TelemetriaDelta.COMPLETO}, $bytes bytes" + (if (cfg.compactar && !recusouGzip) " antes do gzip" else "") else "")
+            if (result == "OK" && cfg.resposta.ativo) aoResponder?.invoke(resposta)
         }
     }
+
+    /**
+     * Uma telemetria com o app fechado (bloqueia a thread; devolve "OK", "HTTP nnn" ou "erro: ..."): logo depois de
+     * atualizado ([origem] "atualizacao") ou pelo agendamento do Android ("agendado"). Vai sem os blocos que só o app aberto conhece (estado, usuários,
+     * variáveis e uso), para o servidor não os ler como vazios.
+     */
+    @android.annotation.SuppressLint("MissingPermission") // hasPermission() confere antes
+    fun enviarFechado(cfg: TelemetriaConfig, origem: String, aoLer: ((String) -> Unit)? = null): String {
+        // No agendado, sem posição: com o app fechado o Android exige a permissão "o tempo todo", que o app não pede.
+        val comPosicao = cfg.localizacao && origem != AGENDADO
+        if (comPosicao && hasPermission()) {
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                runCatching { lm.getLastKnownLocation(p)?.let { if (better(it)) best = it } }
+            }
+        }
+        val body = try {
+            val p = payload(cfg, null).put("origem", origem).apply { if (!comPosicao && has("localizacao")) put("localizacao", JSONObject.NULL) }
+            // Com o app fechado vai sempre completo: a base do delta só vive enquanto o app está aberto.
+            if (cfg.delta) envelopeDelta(delta.montar(p, cfg.completoMinutos, SystemClock.elapsedRealtime(), completo = true)) else envelope("telemetria", p)
+        } catch (e: Exception) {
+            return "erro: ${e.message}"
+        }
+        val r = postBloqueante(cfg.url, tokenFor(cfg.url, cfg.token), body, aoLer, cfg.compactar)
+        if (r == "OK") prefs.telemetriaOkEm = System.currentTimeMillis()
+        return r
+    }
+
+    /** A falha de atualização guardada, como vai no payload; null se não houver. */
+    private fun falhaAtualizacao(): JSONObject? = runCatching {
+        val o = JSONObject(prefs.appFalhaJson)
+        JSONObject().put("versao", o.optString("versao")).put("erro", o.optString("erro")).put("quando", isoAt(o.optLong("em")))
+    }.getOrNull()
 
     /**
      * Mede a conexão com o servidor da telemetria: 5 conexões TCP seguidas (limite de 3 s cada), de onde saem a latência
@@ -275,6 +373,10 @@ class Telemetry(
         evento: String, sistema: String, login: String, fonte: String, anterior: String?, erro: JSONObject? = null, extra: JSONObject? = null,
         dados: JSONObject? = null, variaveis: JSONArray? = null,
     ) {
+        if (evento != "erro" && evento != "alerta") { // os dois já avisam por conta própria, no AppLog
+            Webhooks.avisar(evento, null, JSONObject().put("sistema", sistema.ifEmpty { null } ?: JSONObject.NULL).put("usuario", login.ifEmpty { null } ?: JSONObject.NULL).put("fonte", fonte)
+                .apply { if (dados != null) put("dados", dados); if (erro != null) put("resultado", erro) })
+        }
         val ev = repo.eventos
         val resumo = "$evento · $sistema" + (if (login.isNotEmpty()) " · $login" else "") + (if (anterior != null) " (era $anterior)" else "") + " · $fonte"
         val usuario = evento == "login" || evento == "logout" || evento == "troca" // erro, alerta e comando já entram no histórico
@@ -328,6 +430,12 @@ class Telemetry(
         }
     }
 
+    /** Aviso a um webhook (`tipo: "webhook"`), com quem é o aparelho; sem rede, entra na fila dos eventos. */
+    fun enviarWebhook(w: WebhookConfig, corpo: JSONObject) {
+        val p = JSONObject(corpo.toString()).put("timestamp", isoNow()).put("dispositivo", deviceJson())
+        handler.post { enviarPayload(w.url, w.token, "webhook", p, "webhook ${corpo.optString("evento")}") }
+    }
+
     /**
      * POST do registro de uso (`tipo: "uso"`), sem a fila dos eventos: quem chama guarda os registros até a confirmação.
      * Destino: `uso.url`, senão o da telemetria, senão o dos eventos. `onDone(null)` = o servidor recebeu.
@@ -342,6 +450,15 @@ class Telemetry(
         val own = cfg.token ?: tel?.takeIf { it.url == url }?.token ?: repo.eventos?.takeIf { it.url == url }?.token
         val body = envelope("uso", JSONObject().put("timestamp", isoNow()).put("dispositivo", deviceJson()).put("registros", registros))
         post(url, tokenFor(url, own), body) { r -> onDone(if (r == "OK") null else r) }
+    }
+
+    /** Pontos onde o Wi-Fi falhou (`tipo: "cobertura"`); a fila é de quem chama. `onDone(null)` = o servidor recebeu. */
+    fun enviarCobertura(cfg: CoberturaConfig, pontos: JSONArray, onDone: (String?) -> Unit) {
+        val tel = repo.telemetria
+        val url = cfg.url ?: tel?.url
+        if (url == null || !url.startsWith("https://", ignoreCase = true)) { onDone("sem endpoint https"); return }
+        val body = envelope("cobertura", JSONObject().put("timestamp", isoNow()).put("dispositivo", deviceJson()).put("pontos", pontos))
+        post(url, tokenFor(url, cfg.token ?: tel?.takeIf { it.url == url }?.token), body) { r -> onDone(if (r == "OK") null else r) }
     }
 
     // ------------------------------------------------------------ fila de eventos (sem rede)
@@ -385,20 +502,46 @@ class Telemetry(
         }
     }
 
+    /** Lê tudo, ou null se passar de [limite] bytes. */
+    private fun lerAte(ins: java.io.InputStream, limite: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8_192)
+        while (true) {
+            val n = ins.read(buf)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > limite) return null
+            out.write(buf, 0, n)
+        }
+    }
+
     /** Todo POST do app tem só duas chaves: `tipo` ("telemetria", "evento") e `payload` (o conteúdo). */
     private fun envelope(tipo: String, payload: JSONObject): String =
         JSONObject().put("tipo", tipo).put("payload", payload).toString()
 
+    /** No modo delta o envelope diz também o que é o conteúdo (`modo`), o número deste envio e, no pedaço, a base dele. */
+    private fun envelopeDelta(e: TelemetriaDelta.Envio): String =
+        JSONObject().put("tipo", "telemetria").put("modo", e.modo).put("envio", e.id).apply { if (e.base != null) put("base", e.base) }.put("payload", e.payload).toString()
+
     /** POST JSON em outra thread; `onDone` recebe "OK", "HTTP nnn" ou "erro: ..." na thread principal. */
-    private fun post(url: String, token: String?, body: String, onDone: (String) -> Unit) {
+    private fun post(url: String, token: String?, body: String, aoLer: ((String) -> Unit)? = null, gzip: Boolean = false, onDone: (String) -> Unit) {
         thread(name = "hubweb-telemetria") {
-            val result = postBloqueante(url, token, body)
+            val result = postBloqueante(url, token, body, aoLer, gzip)
             handler.post { onDone(result) }
         }
     }
 
-    /** O POST em si (bloqueia a thread): devolve "OK", "HTTP nnn" ou "erro: ...". */
-    private fun postBloqueante(url: String, token: String?, body: String): String = try {
+    /** O POST em si (bloqueia a thread): devolve "OK", "HTTP nnn" ou "erro: ...". [aoLer] recebe o corpo da resposta 2xx. */
+    private fun postBloqueante(url: String, token: String?, body: String, aoLer: ((String) -> Unit)? = null, gzip: Boolean = false): String {
+        if (!gzip || recusouGzip) return enviarCorpo(url, token, body, aoLer, false)
+        val r = enviarCorpo(url, token, body, aoLer, true)
+        if (r != "HTTP 400" && r != "HTTP 415") return r
+        // O servidor pode não entender gzip: tenta sem ele e, se der certo, segue assim até o app fechar.
+        val sem = enviarCorpo(url, token, body, aoLer, false)
+        if (sem == "OK") { recusouGzip = true; AppLog.historico("telemetria → o servidor não aceitou gzip ($r); segue sem comprimir") }
+        return sem
+    }
+
+    private fun enviarCorpo(url: String, token: String?, body: String, aoLer: ((String) -> Unit)?, gzip: Boolean): String = try {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -407,9 +550,22 @@ class Telemetry(
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             if (!token.isNullOrBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val corpo = body.toByteArray(Charsets.UTF_8).let { if (gzip) TelemetriaDelta.gzip(it) else it }
+            if (gzip) conn.setRequestProperty("Content-Encoding", "gzip")
+            conn.setFixedLengthStreamingMode(corpo.size)
+            val t0 = System.currentTimeMillis()
+            conn.outputStream.use { it.write(corpo) }
             val code = conn.responseCode
-            (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() }
+            val tel = repo.telemetria
+            if (code in 200..299 && tel?.ajustarRelogio == true && url == tel.url) {
+                Relogio.atualizar(conn.getHeaderFieldDate("Date", 0L), t0, System.currentTimeMillis())
+            }
+            if (code in 200..299 && aoLer != null) {
+                // O envio já valeu: uma resposta cortada ou grande demais só é ignorada.
+                runCatching { conn.inputStream.use { lerAte(it, RespostaLida.MAX_BYTES) } }.getOrNull()?.let { aoLer(String(it, Charsets.UTF_8)) }
+            } else {
+                (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() }
+            }
             if (code in 200..299) "OK" else "HTTP $code"
         } finally {
             conn.disconnect()
@@ -423,7 +579,8 @@ class Telemetry(
 
     // ------------------------------------------------------------ payload
 
-    private fun payload(cfg: TelemetriaConfig, uso: Uso): JSONObject {
+    /** [uso] null = envio com o app fechado: sem os blocos que só o app aberto conhece. */
+    private fun payload(cfg: TelemetriaConfig, uso: Uso?, lentidao: ResumoLentidao? = null): JSONObject {
         return JSONObject().apply {
             put("timestamp", isoNow())
             put("dispositivo", deviceJson())
@@ -432,7 +589,12 @@ class Telemetry(
             put("localizacao", if (cfg.localizacao) location() else JSONObject.NULL)
             put("hardware", DeviceStats.hardware(ctx))
             put("seguranca", DeviceStats.seguranca(ctx, prefs.kiosk))
-            put("uso", usoJson(uso))
+            if (uso != null) put("uso", usoJson(uso))
+            if (lentidao != null) put("lentidao", lentidao.json(SystemClock.elapsedRealtime()))
+            put("falhaAtualizacao", falhaAtualizacao() ?: JSONObject.NULL)
+            // O que o aparelho já buscou por aviso do servidor: ele pode comparar e responder só o que mudou.
+            put("resposta", JSONObject().put("ativo", cfg.resposta.ativo).put("periodica", cfg.resposta.periodica.chave).put("comandos", cfg.resposta.comandos)
+                .put("atualizadoEm", JSONObject().apply { for (i in ItemAvisado.entries) put(i.chave, prefs.respostaTelemetria.atendido(i) ?: JSONObject.NULL) }))
             // Estado do app: chaves "app", "lista" e "dicas" (veja MainActivity).
             runCatching { estadoApp?.invoke() }.getOrNull()?.let { e -> e.keys().forEach { k -> put(k, e.get(k)) } }
             put("colaborador", runCatching { colaborador?.invoke() }.getOrNull() ?: JSONObject.NULL)
@@ -460,6 +622,7 @@ class Telemetry(
                     )
                 }
             })
+            if (uso == null) for (k in listOf("colaborador", "usuarios", "usuarioAtual", "variaveis")) remove(k)
             // `telemetria.excluir`: o administrador tira os blocos que não quer receber (menos o timestamp e o dispositivo).
             for (k in cfg.excluir) if (k != "timestamp" && k != "dispositivo") remove(k)
         }
@@ -492,6 +655,7 @@ class Telemetry(
         put("android", Build.VERSION.RELEASE.orEmpty())
         put("app", appVersion())
         put("webview", Motor.versaoWebView(ctx).ifEmpty { null } ?: JSONObject.NULL)
+        put("gecko", GeckoPacote.versaoPronta ?: JSONObject.NULL)
         runCatching { UrmoboInfo.acrescentar(ctx, this) } // urmobo_* se o Urmobo respondeu
     }
 
@@ -602,9 +766,14 @@ class Telemetry(
         }
     }
 
-    private companion object {
+    companion object {
+        const val AGENDADO = "agendado"
+        /** O app já está enviando por conta própria: o envio agendado não repete. */
+        @Volatile var emAndamento = false; private set
         /** Intervalo mínimo entre o envio ao entrar no app e o anterior. */
-        const val MIN_ENTRE_ENVIOS_MS = 10_000L
-        const val ESPERA_URMOBO_MS = 10_000L
+        private const val MIN_ENTRE_ENVIOS_MS = 10_000L
+        private const val ESPERA_URMOBO_MS = 10_000L
+        private const val POSICAO_A_CADA_MS = 300_000L
+        private const val ESPERA_POSICAO_MS = 20_000L
     }
 }

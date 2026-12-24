@@ -1,7 +1,5 @@
 package br.com.hubweb
 
-import android.app.Activity
-import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -32,34 +30,28 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +67,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
@@ -130,8 +123,7 @@ fun PasswordDialog(title: String, verify: (String) -> String?, onOk: () -> Unit,
 fun LauncherScreen(
     repo: ConfigRepo,
     tips: TipsRepo,
-    verify: (String) -> String?,
-    hasPassword: () -> Boolean,
+    acesso: AcessoConfiguracoes,
     floatingOn: Boolean,
     onFloating: () -> Unit,
     onOpen: (AppItem) -> Unit,
@@ -147,7 +139,7 @@ fun LauncherScreen(
     val ap = repo.aparencia
     val logo = repo.logo
     // Sem senha ainda (a lista não trouxe uma), as configurações abrem direto para o primeiro setup.
-    val openSettings = { if (hasPassword()) askPassword = true else onSettings() }
+    val openSettings = { if (acesso.pede) askPassword = true else onSettings() }
     // Segredo para abrir as configurações com a engrenagem oculta: vários toques rápidos no título ou na logo.
     var taps by remember { mutableStateOf(0) }
     var lastTap by remember { mutableStateOf(0L) }
@@ -272,12 +264,7 @@ fun LauncherScreen(
     }
 
     if (askPassword) {
-        PasswordDialog(
-            title = "Configurações",
-            verify = verify,
-            onOk = { askPassword = false; onSettings() },
-            onDismiss = { askPassword = false },
-        )
+        AcessoDialog(acesso, etiqueta = true, onOk = { askPassword = false; onSettings() }, onDismiss = { askPassword = false })
     }
 }
 
@@ -415,7 +402,7 @@ private fun buildRows(items: List<AppItem>): List<Any> {
 }
 
 /** Descrição curta de uma regra de atualização, para as configurações. */
-internal fun regraTexto(r: RegraAtualizacao): String {
+internal fun regraTexto(r: RegraAtualizacao, repete: Boolean = false): String {
     if (!r.ativo) return "desativada"
     if (r.somenteConfiguracoes) return "só pelas Configurações do app"
     if (r.quando.isEmpty()) return "só pelo botão"
@@ -423,7 +410,8 @@ internal fun regraTexto(r: RegraAtualizacao): String {
     val s = r.intervaloSegundos
     val min = if (s < 120) "$s s" else "${s / 60} min"
     val espalhar = if (r.espalharSegundos > 0) ", espalhada em até ${r.espalharSegundos} s" else ""
-    return "$quando, no mínimo a cada $min$espalhar"
+    val repetir = if (repete && r.repetirEfetivo > 0) "; com o app parado, a cada ${r.repetirEfetivo} min" else ""
+    return "$quando, no mínimo a cada $min$espalhar$repetir"
 }
 
 @Composable
@@ -498,7 +486,7 @@ private fun AppTile(item: AppItem, ajuste: AjusteNome, onHold: (() -> Unit)? = n
 
 /** Ícone do sistema (ou do app instalado); sem ícone, a inicial num círculo. */
 @Composable
-private fun IconeSistema(item: AppItem, tamanho: Dp) {
+internal fun IconeSistema(item: AppItem, tamanho: Dp) {
     val ctx = LocalContext.current
     val icon = remember(item.icone, item.pacote) { decodeIcon(item.icone) ?: item.pacote?.let { iconeDoApp(ctx, it) } }
     if (icon != null) {
@@ -607,7 +595,8 @@ fun BrowserScreen(
 /**
  * Tela de um sistema com a barra do HubWeb (launcher, voltar, atualizar, início, leitor, usuário), igual para o WebView e
  * para o Gecko. A barra segue o item: `barra.visivel` (já abre visível ou oculta; o usuário alterna pelo botão),
- * `barra.voltar/atualizar/inicio` e `barra.posicao` ("topo", padrão, ou "baixo"). [conteudo] é a página.
+ * `barra.voltar/atualizar/inicio`, `barra.maisOpcoes`/`principais` ([Barra]) e `barra.posicao` ("topo", padrão, ou "baixo"). [conteudo] é a página.
+ * Os atalhos para outros sistemas ([BarraAtalhos]) ficam no lado que a lista escolher; no mesmo lado, entre esta barra e a página.
  */
 @Composable
 fun TelaComBarra(
@@ -623,40 +612,55 @@ fun TelaComBarra(
 ) {
     var barVisible by remember(item.id) { mutableStateOf(item.barraVisivel) }
     val embaixo = item.barraPosicao == "baixo"
+    val altura = if (Acessibilidade.de(item).alvo) 56.dp else 44.dp
+    val atalhos = atalhosDe(item)
+    val atalhosEmbaixo = atalhos?.embaixo == true
+    var atalhosVisiveis by remember(item.id) { mutableStateOf(item.atalhos?.visivel != false) }
+    // O que está embaixo: as barras à mostra e, por cima delas, os botões de mostrar as escondidas.
+    val embaixoVisiveis = listOfNotNull(barVisible.takeIf { embaixo }, atalhosVisiveis.takeIf { atalhos != null && atalhosEmbaixo })
+    val ocupado = altura * embaixoVisiveis.count { it } + if (false in embaixoVisiveis) 32.dp else 0.dp
+    DisposableEffect(ocupado) {
+        Barra.alturaEmbaixo = ocupado
+        onDispose { Barra.alturaEmbaixo = 0.dp }
+    }
     val barra: @Composable () -> Unit = {
         if (barVisible) {
             Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).height(44.dp),
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).height(altura),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onLauncher) { Icon(Icons.Default.Menu, "Launcher") }
-                if (item.barraVoltar) IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Voltar") }
-                if (item.barraAtualizar) IconButton(onClick = onReload) { Icon(Icons.Default.Refresh, "Atualizar página") }
-                if (item.barraInicio) IconButton(onClick = onHome) { Icon(Icons.Default.Home, "Página inicial") }
-                onScan?.let { scan ->
-                    IconButton(onClick = scan) { Icon(painterResource(R.drawable.ic_qr_scan), "Ler código com a câmera") }
-                }
-                onUser?.let { user ->
-                    IconButton(onClick = user) { Icon(Icons.Default.Person, "Trocar usuário") }
-                }
-                onAuto?.let { a ->
-                    IconButton(onClick = a.aoClicar) {
-                        Icon(painterResource(R.drawable.ic_auto_refresh), a.descricao,
-                            tint = if (a.ativo) MaterialTheme.colorScheme.primary else LocalContentColor.current)
-                    }
-                }
-                BotaoTeclado(item)
-                BotaoConversa()
+                val esconder = BotaoBarra(
+                    Barra.ESCONDER, "Esconder barra",
+                    rememberVectorPainter(if (embaixo) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp),
+                ) { barVisible = false }
+                val (principais, outros) = Barra.dividir(
+                    listOfNotNull(
+                        if (item.barraVoltar) BotaoBarra(Barra.VOLTAR, "Voltar", rememberVectorPainter(Icons.Default.ArrowBack), aoClicar = onBack) else null,
+                        if (item.barraAtualizar) botaoAtualizar(onReload) else null,
+                        if (item.barraInicio) botaoInicio(onHome) else null,
+                        onScan?.let { botaoLeitor(it) },
+                        onUser?.let { botaoUsuario(it) },
+                        onAuto?.let { BotaoBarra(Barra.AUTO, it.descricao, painterResource(R.drawable.ic_auto_refresh), it.ativo, aoClicar = it.aoClicar) },
+                        botaoTeclado(item), botaoAcessibilidade(item), botaoConversa(), esconder,
+                    ),
+                    item.barraPrincipais,
+                ) { it.id }
+                // O de esconder fica sempre na ponta.
+                principais.forEach { if (it !== esconder) BotaoNaBarra(it) }
                 Text(item.nome, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                IconButton(onClick = { barVisible = false }) {
-                    Icon(if (embaixo) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp, "Esconder barra")
-                }
+                MaisOpcoes(outros)
+                if (esconder in principais) BotaoNaBarra(esconder)
             }
         }
     }
+    val barraAtalhos: @Composable () -> Unit = {
+        if (atalhos != null && atalhosVisiveis) BarraAtalhos(item, atalhos, altura) { atalhosVisiveis = false }
+    }
     Column(Modifier.fillMaxSize()) {
         if (!embaixo) barra()
+        if (!atalhosEmbaixo) barraAtalhos()
         Box(Modifier.weight(1f).fillMaxWidth()) {
             conteudo()
             if (!barVisible) {
@@ -664,9 +668,25 @@ fun TelaComBarra(
                     onClick = { barVisible = true },
                     modifier = Modifier.align(if (embaixo) Alignment.BottomEnd else Alignment.TopEnd).size(32.dp)
                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), CircleShape),
-                ) { Icon(Icons.Default.Menu, "Mostrar barra", Modifier.size(18.dp)) }
+                ) {
+                    // O envelope está escondido com a barra: um ponto avisa que há mensagem não lida.
+                    val novas = Conversa.atual?.takeIf { it.config != null }?.naoLidas ?: 0
+                    Box(Modifier.size(22.dp), Alignment.Center) {
+                        Icon(Icons.Default.Menu, "Mostrar barra" + if (novas > 0) ", $novas não lidas" else "", Modifier.size(18.dp))
+                        if (novas > 0) Badge(Modifier.align(Alignment.TopEnd).size(9.dp)) // dentro do círculo, para não ser cortado
+                    }
+                }
+            }
+            if (atalhos != null && !atalhosVisiveis) {
+                // No canto esquerdo: não disputa o lugar com o de cima.
+                IconButton(
+                    onClick = { atalhosVisiveis = true },
+                    modifier = Modifier.align(if (atalhosEmbaixo) Alignment.BottomStart else Alignment.TopStart).size(32.dp).semFoco()
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f), CircleShape),
+                ) { Icon(painterResource(R.drawable.ic_apps), "Mostrar atalhos", Modifier.size(18.dp)) }
             }
         }
+        if (atalhosEmbaixo) barraAtalhos()
         if (embaixo) barra()
     }
 }

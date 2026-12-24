@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Aparelhos HubWeb</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { color-scheme: light dark; --topo: #1f4e79; --fundo: light-dark(#f3f4f6, #14181d); --quadro: light-dark(#fff, #1f252c); --texto: light-dark(#111, #eee); --linha: light-dark(#d5d9df, #3a424c); --botao: light-dark(#1f4e79, #3b78b3); --ok: light-dark(#15803d, #4ade80); --ruim: light-dark(#b00020, #ff8a8a); }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--fundo); color: var(--texto); }
+  header { background: var(--topo); color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; }
+  header div { flex: 1; min-width: 0; } h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0 0 10px; } #quem { font-size: 12px; opacity: .85; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px; } nav button { background: transparent; color: var(--texto); } nav button[aria-current=page] { background: var(--botao); color: #fff; }
+  main { max-width: 1200px; margin: 0 auto; padding: 4px 12px 40px; }
+  section { background: var(--quadro); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  input, select, button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #9aa1ab; } input, select { width: 100%; background: transparent; color: inherit; } option { color: #111; background: #fff; }
+  input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+  button { background: var(--botao); color: #fff; border-color: transparent; cursor: pointer; } button.leve { background: transparent; color: inherit; border-color: currentColor; } button:disabled { opacity: .5; cursor: default; }
+  label { display: block; margin: 8px 0; } label > span { display: block; font-size: 13px; opacity: .8; margin-bottom: 2px; }
+  label.marca { display: flex; gap: 8px; align-items: center; } label.marca > span { margin: 0; font-size: 15px; opacity: 1; }
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 14px; }
+  .linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } .linha > input, .linha > select { flex: 1; width: auto; min-width: 150px; }
+  .rola { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 14px; } th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--linha); vertical-align: middle; }
+  .bola { white-space: nowrap; } .bola::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #9aa1ab; margin-right: 6px; } .bola.on::before { background: var(--ok); }
+  .nota { font-size: 13px; opacity: .8; margin: 4px 0; } .ruim { color: var(--ruim); } pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 0; max-height: 60vh; overflow: auto; } code { overflow-wrap: anywhere; }
+  .mapa { display: block; width: 100%; height: min(60vh, 520px); border: 1px solid var(--linha); border-radius: 10px; touch-action: none; cursor: grab; }
+  #aviso { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 8px; max-width: 90vw; } #entrada { max-width: 360px; margin: 32px auto; }
+  @media (max-width: 700px) {
+    header { padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; } header button { padding: 8px 10px; }
+    nav { flex-wrap: nowrap; overflow-x: auto; position: sticky; top: 0; z-index: 1; background: var(--fundo); scrollbar-width: none; } nav button { flex: none; white-space: nowrap; }
+    main { padding: 4px 8px calc(72px + env(safe-area-inset-bottom)); } section { padding: 12px; } #entrada { margin: 12px auto; }
+    input, select, textarea { font-size: 16px; } /* menor que isso, o iPhone amplia a página ao tocar no campo */
+    input:not([type=checkbox]), select, button { min-height: 44px; } input[type=checkbox] { width: 22px; height: 22px; } label.marca { min-height: 44px; } summary { padding: 8px 0; }
+    .rola { overflow: visible; } table, tbody, tr, td { display: block; } thead { display: none; }
+    tr { border: 1px solid #9aa1ab55; border-radius: 10px; padding: 6px 10px; margin-bottom: 8px; } td { border: 0; padding: 4px 0; } td:empty { display: none; }
+    td[data-rotulo]:not([data-rotulo=""])::before { content: attr(data-rotulo) ": "; opacity: .7; font-size: 13px; } td > * { vertical-align: middle; } td > div:not(.linha) { display: inline-block; max-width: 100%; }
+    #aviso { width: calc(100vw - 24px); bottom: calc(12px + env(safe-area-inset-bottom)); }
+  }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><div><h1>Aparelhos HubWeb</h1><span id="quem"></span></div><button class="leve" id="sair" hidden>Sair</button></header>
+<nav id="abas" hidden aria-label="Seções"></nav>
+<main>
+  <section id="entrada"><form id="formEntrada">
+    <label><span>Usuário</span><input id="usuario" required autocomplete="username" autocapitalize="none"></label>
+    <label><span>Senha</span><input id="senha" type="password" required autocomplete="current-password"></label>
+    <label id="linhaCodigo" hidden><span>Código do autenticador</span><input id="codigo" inputmode="numeric" autocomplete="one-time-code"></label>
+    <button>Entrar</button> <p id="erro" class="ruim" role="alert"></p>
+  </form></section>
+  <div id="tela"></div>
+</main>
+<div id="aviso" role="status" hidden></div>
+<script nonce="__NONCE__">
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var NIVEIS = ["leitura", "operador", "administrador"], sessao = null, eu = {}, perfil = 0, relogio = null, aparelhos = [], marcados = new Set();
+  // Os comandos são os mesmos do painel do aparelho (gerencia.html); o servidor os copia para cá.
+  /*COMANDOS*/
+
+  // Todo texto entra como texto (nunca como HTML): os nomes vêm dos aparelhos.
+  function el(tag, attrs) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) { if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]); else if (k in e) e[k] = attrs[k]; else e.setAttribute(k, attrs[k]); });
+    [].slice.call(arguments, 2).forEach(function juntar(f) { if (f == null || f === false) return; if (Array.isArray(f)) f.forEach(juntar); else e.append(f); });
+    return e;
+  }
+  function botao(t, f, classe) { return el("button", { type: "button", className: classe || "", onclick: f }, t); }
+  function secao(t) { return el.apply(null, ["section", {}, t && el("h2", {}, t)].concat([].slice.call(arguments, 1))); }
+  function campo(t, e) { return el("label", {}, el("span", {}, t), e); }
+  function marca(t, f) { var c = el("input", { type: "checkbox", onchange: f || function () {} }); return { no: el("label", { className: "marca" }, c, el("span", {}, t)), campo: c }; }
+  function tabela(cab, linhas) {
+    if (!linhas.length) return el("p", { className: "nota" }, "Nada por aqui.");
+    return el("div", { className: "rola" }, el("table", {}, el("thead", {}, el("tr", {}, cab.map(function (c) { return el("th", {}, c); }))), el("tbody", {}, linhas.map(function (l) { return el("tr", {}, l.map(function (c, i) { return el("td", { "data-rotulo": cab[i] }, c || null); })); }))));
+  }
+  var some;
+  function avisar(t) { $("aviso").textContent = t; $("aviso").hidden = false; clearTimeout(some); some = setTimeout(function () { $("aviso").hidden = true; }, 5000); }
+  function falhou(e) { avisar(e.message); }
+  function hora(t) { return t ? new Date(t).toLocaleString("pt-BR") : ""; }
+  function plural(n, um, varios) { return n + " " + (n === 1 ? um : varios); }
+
+  function chamar(metodo, rota, corpo) {
+    var op = { method: metodo, headers: {}, cache: "no-store" };
+    if (sessao) op.headers["X-Sessao"] = sessao;
+    if (corpo !== undefined) op.body = JSON.stringify(corpo);
+    return fetch("api/" + rota, op).catch(function () { throw new Error("O servidor não respondeu."); }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (o) {
+        if (r.status === 401 && sessao) fechar();
+        if (!r.ok) throw new Error(o.erro || "Falhou (" + r.status + ").");
+        return o;
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- seções
+  var ABAS = [["Aparelhos", 0, telaAparelhos], ["Comandos enviados", 0, telaLotes], ["Cobertura do Wi-Fi", 1, telaCobertura], ["Usuários", 2, telaUsuarios], ["Quem fez o quê", 2, telaAuditoria], ["Minha conta", 0, telaConta]];
+  function abrir(nome) {
+    clearInterval(relogio);
+    [].forEach.call($("abas").children, function (b) { if (b.textContent === nome) { b.setAttribute("aria-current", "page"); b.scrollIntoView({ block: "nearest", inline: "center" }); } else b.removeAttribute("aria-current"); });
+    var alvo = el("div"); $("tela").replaceChildren(alvo);
+    ABAS.filter(function (a) { return a[0] === nome; })[0][2](alvo);
+  }
+  function entrou(o) {
+    eu = o; perfil = NIVEIS.indexOf(o.perfil); $("quem").textContent = o.usuario + " (" + o.perfil + ")";
+    $("entrada").hidden = true; $("abas").hidden = $("sair").hidden = false;
+    $("abas").replaceChildren.apply($("abas"), ABAS.filter(function (a) { return a[1] <= perfil; }).map(function (a) { return botao(a[0], function () { abrir(a[0]); }); }));
+    abrir("Aparelhos");
+  }
+  function fechar() {
+    sessao = null; clearInterval(relogio); marcados.clear(); try { sessionStorage.removeItem("sessao"); } catch (e) {}
+    $("tela").replaceChildren(); $("abas").hidden = $("sair").hidden = true; $("entrada").hidden = false; $("quem").textContent = "";
+  }
+
+  function telaAparelhos(t) {
+    var filtro = el("input", { placeholder: "Procurar por nome, modelo, grupo, colaborador…", "aria-label": "Procurar", oninput: mostrar }), qual = el("select", { "aria-label": "Situação", onchange: mostrar }, ["Todos", "Conectados", "Sem conexão"].map(function (x) { return el("option", {}, x); }));
+    var novos = el("div"), contagem = el("p", { className: "nota" }), area = el("div", { id: "lista" }), quantos = el("p", { className: "nota" });
+    function aprovar(ids) { chamar("POST", "aprovar", { aparelhos: ids }).then(function (o) { avisar(plural(o.aprovados, "aparelho aprovado.", "aparelhos aprovados.")); ler(); }).catch(falhou); }
+    function remover(a) { if (confirm("Remover " + a.nome + "? Se ele se conectar de novo, volta como novo e espera aprovação.")) chamar("DELETE", "aparelhos/" + encodeURIComponent(a.id)).then(ler).catch(falhou); }
+    function ler() {
+      if (document.hidden) return;
+      chamar("GET", "lista").then(function (o) { aparelhos = o.aparelhos.sort(function (a, b) { return a.nome.localeCompare(b.nome, "pt-BR", { numeric: true }); }); mostrar(); }).catch(falhou);
+    }
+    function mostrar() {
+      var pendentes = aparelhos.filter(function (a) { return !a.aprovado || a.chaveMudou; }), aprovados = aparelhos.filter(function (a) { return a.aprovado; });
+      novos.replaceChildren();
+      if (pendentes.length) novos.append(secao("Esperando aprovação", el("p", { className: "nota" }, "Aprove só o que você reconhece: um aparelho aprovado recebe comandos e configurações daqui."),
+        tabela(["Aparelho", "Id", "Desde", ""], pendentes.map(function (a) {
+          return [el("span", {}, a.nome, a.chaveMudou && el("span", { className: "ruim" }, " — conectou com outra chave (app reinstalado, ou alguém se passando por ele)")), el("code", {}, a.id), hora(a.chaveMudou || a.desde),
+            perfil === 2 && el("div", { className: "linha" }, botao("Aprovar", function () { if (!a.chaveMudou || confirm("Aprovar a nova chave de " + a.nome + "? Faça isso só se o app foi reinstalado ou o aparelho foi restaurado.")) aprovar([a.id]); }), !a.aprovado && botao("Remover", function () { remover(a); }, "leve"))];
+        })), perfil < 2 && el("p", { className: "nota" }, "Um administrador precisa aprovar.")));
+      var p = filtro.value.trim().toLowerCase(), vistos = aprovados.filter(function (a) {
+        return (qual.value === "Todos" || a.online === (qual.value === "Conectados")) && (!p || [a.nome, a.id].concat(Object.keys(a.resumo).map(function (k) { return a.resumo[k]; })).join(" ").toLowerCase().indexOf(p) >= 0);
+      });
+      contagem.textContent = plural(aprovados.length, "aparelho", "aparelhos") + ", " + plural(aprovados.filter(function (a) { return a.online; }).length, "conectado", "conectados") + (vistos.length < aprovados.length ? ". Mostrando " + vistos.length : "");
+      var todos = marca("Marcar todos os que aparecem", function () { vistos.forEach(function (a) { if (todos.campo.checked) marcados.add(a.id); else marcados.delete(a.id); }); mostrar(); });
+      todos.campo.checked = vistos.length > 0 && vistos.every(function (a) { return marcados.has(a.id); });
+      area.replaceChildren(perfil > 0 && vistos.length ? todos.no : "", tabela(["", "Aparelho", "Situação", "Bateria", "Usando", "App", ""], vistos.map(function (a) {
+        var r = a.resumo;
+        return [perfil > 0 && el("input", { type: "checkbox", title: "Marcar " + a.nome, checked: marcados.has(a.id), onchange: function (e) { if (e.target.checked) marcados.add(a.id); else marcados.delete(a.id); contar(); } }),
+          el("div", {}, a.nome, el("div", { className: "nota" }, [r.modelo, r.grupo, r.ip].filter(Boolean).join(" · "))),
+          el("div", {}, el("span", { className: "bola" + (a.online ? " on" : "") }, a.online ? "Conectado" : "Sem conexão"), !a.online && el("div", { className: "nota" }, "visto em " + hora(a.visto)), r.erro && el("div", { className: "nota ruim" }, r.erro)),
+          r.bateria == null ? "" : r.bateria + "%" + (r.carregando ? " (carregando)" : ""),
+          (r.sistema || r.colaborador) && el("div", {}, r.sistema || "", r.colaborador && el("div", { className: "nota" }, r.colaborador)),
+          el("div", {}, r.versaoApp || "", r.modo === "local" && el("div", { className: "nota" }, "lista local")),
+          el("div", { className: "linha" }, a.online && botao("Abrir", function () { location.href = "a/" + encodeURIComponent(a.id) + "/"; }), perfil === 2 && botao("Remover", function () { remover(a); }, "leve"))];
+      })));
+      contar();
+    }
+    function contar() { var n = marcados.size; quantos.textContent = n ? "Vai para " + plural(n, "aparelho marcado.", "aparelhos marcados.") : "Marque na lista quem vai receber."; if (enviar) enviar.disabled = !n; }
+    var enviar = null;
+    t.append(novos, secao("Aparelhos", el("div", { className: "linha" }, filtro, qual), contagem, area));
+    if (perfil > 0) t.append(formulario());
+    function formulario() {
+      var tipo = el("select", {}, Object.keys(NOMES).filter(function (k) { return perfil > 1 || SO_ADMIN.indexOf(k) < 0; }).map(function (k) { return el("option", { value: k }, NOMES[k]); })), extras = el("div", { className: "grade" }), campos = {};
+      var espera = el("select", {}, [[24, "Guardar por 24 horas e entregar quando ele voltar"], [168, "Guardar por 7 dias"], [0, "Não enviar para ele"]].map(function (x) { return el("option", { value: x[0] }, x[1]); }));
+      function montar() {
+        campos = {};
+        extras.replaceChildren.apply(extras, (EXTRAS[tipo.value] || []).map(function (k) {
+          if (/^(manter|volumeMaximo|som|pedirTexto)$/.test(k)) { var m = marca(ROTULOS[k]); campos[k] = m.campo; return m.no; }
+          var e = (ESCOLHAS[tipo.value + "." + k] || ESCOLHAS[k]) ? el("select", {}, (ESCOLHAS[tipo.value + "." + k] || ESCOLHAS[k]).map(function (x) { return el("option", { value: x[0] }, x[1]); })) : el("input", k === "segundos" ? { type: "number", min: 0, max: 3600 } : k === "nivel" ? { type: "number", min: 0, max: 100 } : {});
+          campos[k] = e; return campo(k === "sistema" ? "Sistema (nome como na lista)" : ROTULOS[k], e);
+        }));
+      }
+      tipo.onchange = montar; montar();
+      enviar = botao("Enviar", function () {
+        var alvo = [...marcados].filter(function (id) { return aparelhos.some(function (a) { return a.id === id && a.aprovado; }); });
+        if (!alvo.length) return avisar("Marque pelo menos um aparelho.");
+        if ((alvo.length > 1 || CONFIRMA.indexOf(tipo.value) >= 0) && !confirm(NOMES[tipo.value] + " em " + plural(alvo.length, "aparelho", "aparelhos") + "?")) return;
+        var c = { tipo: tipo.value };
+        Object.keys(campos).forEach(function (k) { var e = campos[k]; if (e.type === "checkbox") { if (e.checked) c[k] = true; } else if (e.value !== "" || k === "valor") c[k] = e.type === "number" ? Number(e.value) : e.value; });
+        enviar.disabled = true;
+        chamar("POST", "lotes", { aparelhos: alvo, comando: c, esperarHoras: Number(espera.value) }).then(function () { avisar("Enviado. O resultado está em “Comandos enviados”."); abrir("Comandos enviados"); }).catch(falhou).then(function () { enviar.disabled = false; });
+      });
+      return secao("Mandar um comando", quantos, el("div", { className: "grade" }, campo("Comando", tipo), campo("Se o aparelho estiver sem conexão", espera)), extras, enviar);
+    }
+    ler(); relogio = setInterval(ler, 10000);
+  }
+
+  function telaLotes(t) {
+    var ESTADOS = { aguardando: "esperando conexão", enviando: "enviando", entregue: "entregue", falhou: "falhou", vencido: "venceu sem entregar", cancelado: "cancelado" };
+    var abertos = new Set();
+    function ler() {
+      if (document.hidden) return;
+      chamar("GET", "lotes").then(function (o) {
+        t.replaceChildren(secao("Últimos comandos enviados daqui", !o.lotes.length && el("p", { className: "nota" }, "Nenhum ainda."), o.lotes.map(function (l) {
+          var n = {}; l.aparelhos.forEach(function (a) { n[a.estado] = (n[a.estado] || 0) + 1; });
+          return el("details", { open: abertos.has(l.id), ontoggle: function (e) { if (e.target.open) abertos.add(l.id); else abertos.delete(l.id); } },
+            el("summary", {}, (NOMES[l.tipo] || l.tipo) + " · " + hora(l.em) + " · " + l.quem + " · " + Object.keys(n).map(function (k) { return n[k] + " " + ESTADOS[k]; }).join(", ")),
+            tabela(["Aparelho", "Situação", "Resultado"], l.aparelhos.map(function (a) { return [a.nome, ESTADOS[a.estado], a.resultado]; })),
+            n.aguardando && (perfil === 2 || l.quem === eu.usuario) && botao("Cancelar o que não foi entregue", function () { chamar("DELETE", "lotes/" + encodeURIComponent(l.id)).then(ler).catch(falhou); }, "leve"));
+        })));
+      }).catch(falhou);
+    }
+    ler(); relogio = setInterval(ler, 5000);
+  }
+
+  // ---------------------------------------------------------------- cobertura do Wi-Fi
+  /** Mapa simples num canvas: arrastar, aproximar e pontos agrupados. [url] é o endereço dos desenhos do mapa, ou "" (só a escala). */
+  function criarMapa(url, credito, aoTocar) {
+    var tela = el("canvas", { tabIndex: 0, className: "mapa", role: "img", "aria-label": "Mapa das falhas. Setas movem, mais e menos aproximam. Os mesmos dados estão na tabela abaixo." }), pontos = [], grupos = [], cx = .5, cy = .5, z = 2, desenhos = new Map(), pedido = 0;
+    var X = function (lon) { return (lon + 180) / 360; }, Y = function (lat) { var s = Math.sin(lat * Math.PI / 180); return .5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); };
+    function lado() { return 256 * Math.pow(2, z); }
+    function pintar() { if (!pedido) pedido = requestAnimationFrame(desenhar); }
+    function mudarZoom(d, px, py) {
+      var w = tela.clientWidth, h = tela.clientHeight, a = lado(); if (px == null) { px = w / 2; py = h / 2; }
+      var mx = cx + (px - w / 2) / a, my = cy + (py - h / 2) / a;
+      z = Math.max(2, Math.min(21, z + d)); a = lado(); cx = mx - (px - w / 2) / a; cy = my - (py - h / 2) / a; pintar();
+    }
+    function desenho(q, x, y) {
+      var k = q + "/" + x + "/" + y, i = desenhos.get(k);
+      if (!i) {
+        i = new Image(); i.referrerPolicy = "origin"; i.onload = pintar; i.src = url.replace("{z}", q).replace("{x}", x).replace("{y}", y); desenhos.set(k, i);
+        if (desenhos.size > 300) desenhos.delete(desenhos.keys().next().value);
+      }
+      return i.complete && i.naturalWidth ? i : null;
+    }
+    function desenhar() {
+      pedido = 0;
+      var w = tela.clientWidth, h = tela.clientHeight, d = window.devicePixelRatio || 1, a = lado(), c = tela.getContext("2d"), estilo = getComputedStyle(tela);
+      if (!w) return;
+      if (tela.width !== Math.round(w * d) || tela.height !== Math.round(h * d)) { tela.width = Math.round(w * d); tela.height = Math.round(h * d); }
+      c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
+      var x0 = cx * a - w / 2, y0 = cy * a - h / 2;
+      if (url) {
+        var q = Math.max(0, Math.min(19, Math.round(z))), n = Math.pow(2, q), t = a / n;
+        for (var ty = Math.max(0, Math.floor(y0 / t)); ty < n && ty * t < y0 + h; ty++) for (var tx = Math.floor(x0 / t); tx * t < x0 + w; tx++) {
+          var im = tx >= 0 && tx < n && desenho(q, tx, ty); if (im) c.drawImage(im, tx * t - x0, ty * t - y0, t + .5, t + .5);
+        }
+      }
+      // Escala: metros por ponto da tela, na latitude do centro.
+      var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * cy))), mpp = 40075016 * Math.cos(lat) / a, passo = Math.pow(10, Math.floor(Math.log10(mpp * 120))); [5, 2].some(function (m) { if (passo * m <= mpp * 120) { passo *= m; return true; } });
+      var barra = passo / mpp;
+      if (!url) {
+        c.strokeStyle = estilo.borderTopColor; c.lineWidth = 1; c.beginPath();
+        for (var gx = barra - x0 % barra; gx < w; gx += barra) { c.moveTo(gx, 0); c.lineTo(gx, h); } for (var gy = barra - y0 % barra; gy < h; gy += barra) { c.moveTo(0, gy); c.lineTo(w, gy); } c.stroke();
+      }
+      grupos = agrupar(pontos, function (p) { return [p.x * a - x0, p.y * a - y0]; }, 34).filter(function (g) { return g.x > -40 && g.y > -40 && g.x < w + 40 && g.y < h + 40; });
+      grupos.forEach(function (g) {
+        g.r = Math.min(26, 7 + 4 * Math.sqrt(g.itens.length)); var sem = g.itens.filter(function (p) { return p.tipo === "semRede"; }).length, fraco = sem * 2 < g.itens.length;
+        c.beginPath(); c.arc(g.x, g.y, g.r, 0, 7); c.fillStyle = fraco ? "#fff" : "#b00020"; c.globalAlpha = .9; c.fill(); c.globalAlpha = 1; c.lineWidth = fraco ? 4 : 2; c.strokeStyle = fraco ? "#c2570c" : "#fff"; c.stroke();
+        if (g.itens.length > 1) { c.fillStyle = fraco ? "#111" : "#fff"; c.font = "bold 12px system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(g.itens.length, g.x, g.y); }
+      });
+      c.fillStyle = "#ffffffd9"; c.fillRect(8, h - 30, barra + 16, 22); c.fillStyle = "#111"; c.fillRect(16, h - 14, barra, 2); c.font = "12px system-ui, sans-serif"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.fillText(passo >= 1000 ? passo / 1000 + " km" : passo + " m", 16, h - 17);
+      if (url && credito) { var l = c.measureText(credito).width; c.fillStyle = "#ffffffd9"; c.fillRect(w - l - 12, h - 20, l + 12, 20); c.fillStyle = "#111"; c.fillText(credito, w - l - 6, h - 6); }
+    }
+    var dedos = new Map(), andou = 0;
+    tela.onpointerdown = function (e) { tela.setPointerCapture(e.pointerId); if (!dedos.size) andou = 0; dedos.set(e.pointerId, [e.offsetX, e.offsetY]); };
+    tela.onpointermove = function (e) {
+      var antes = dedos.get(e.pointerId); if (!antes) return;
+      var outro = [...dedos].filter(function (x) { return x[0] !== e.pointerId; })[0], dx = e.offsetX - antes[0], dy = e.offsetY - antes[1];
+      andou += Math.abs(dx) + Math.abs(dy); dedos.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (outro) { var o = outro[1], d1 = Math.hypot(antes[0] - o[0], antes[1] - o[1]), d2 = Math.hypot(e.offsetX - o[0], e.offsetY - o[1]); if (d1 > 0 && d2 > 0) mudarZoom(Math.log2(d2 / d1), (o[0] + e.offsetX) / 2, (o[1] + e.offsetY) / 2); }
+      else { cx -= dx / lado(); cy -= dy / lado(); pintar(); }
+    };
+    tela.onpointercancel = function (e) { dedos.delete(e.pointerId); andou = 99; };
+    tela.onpointerup = function (e) {
+      dedos.delete(e.pointerId); if (andou > 8 || dedos.size) return;
+      var g = grupos.filter(function (k) { return Math.hypot(k.x - e.offsetX, k.y - e.offsetY) <= Math.max(k.r, 22); })[0]; if (g) aoTocar(g.itens);
+    };
+    tela.addEventListener("wheel", function (e) { e.preventDefault(); mudarZoom(-e.deltaY / 300, e.offsetX, e.offsetY); }, { passive: false });
+    tela.onkeydown = function (e) {
+      var m = { ArrowLeft: [-60, 0], ArrowRight: [60, 0], ArrowUp: [0, -60], ArrowDown: [0, 60] }[e.key];
+      if (m) { cx += m[0] / lado(); cy += m[1] / lado(); pintar(); } else if (e.key === "+" || e.key === "=") mudarZoom(.5); else if (e.key === "-") mudarZoom(-.5); else return;
+      e.preventDefault();
+    };
+    var vigia = new ResizeObserver(pintar); vigia.observe(tela);
+    function enquadrar(quais) {
+      var xs = quais.map(function (p) { return p.x; }), ys = quais.map(function (p) { return p.y; }); if (!xs.length) return pintar();
+      var a = Math.min.apply(null, xs), b = Math.max.apply(null, xs), c = Math.min.apply(null, ys), d = Math.max.apply(null, ys), w = tela.clientWidth || 600, h = tela.clientHeight || 400;
+      cx = (a + b) / 2; cy = (c + d) / 2; z = Math.max(2, Math.min(18, Math.log2(Math.min((w - 90) / Math.max(b - a, 1e-9), (h - 90) / Math.max(d - c, 1e-9)) / 256))); pintar();
+    }
+    return { tela: tela, zoom: mudarZoom, enquadrar: enquadrar, todos: function () { enquadrar(pontos); }, mostrar: function (l) { pontos = l; l.forEach(function (p) { p.x = X(p.lon); p.y = Y(p.lat); }); pintar(); } };
+  }
+  /** Junta o que está perto: cada ponto entra no grupo do quadrado dele, e o grupo fica no meio dos seus. */
+  function agrupar(l, onde, tamanho) {
+    var m = new Map();
+    l.forEach(function (p) { var o = onde(p), k = Math.floor(o[0] / tamanho) + "," + Math.floor(o[1] / tamanho), g = m.get(k); if (!g) m.set(k, g = { x: 0, y: 0, itens: [] }); g.x += o[0]; g.y += o[1]; g.itens.push(p); });
+    var saem = [];
+    // Vizinhos separados só pela borda do quadrado viram um: do maior para o menor.
+    [...m.values()].map(function (g) { g.x /= g.itens.length; g.y /= g.itens.length; return g; }).sort(function (a, b) { return b.itens.length - a.itens.length; }).forEach(function (g) {
+      var v = saem.length < 1500 && saem.filter(function (o) { return Math.hypot(o.x - g.x, o.y - g.y) < tamanho; })[0];
+      if (!v) return saem.push(g);
+      var a = v.itens.length, b = g.itens.length; v.x = (v.x * a + g.x * b) / (a + b); v.y = (v.y * a + g.y * b) / (a + b); v.itens = v.itens.concat(g.itens);
+    });
+    return saem;
+  }
+  function telaCobertura(t) {
+    var dias = el("select", { onchange: ler }, [[1, "Últimas 24 horas"], [7, "Últimos 7 dias"], [30, "Últimos 30 dias"], [90, "Últimos 90 dias"]].map(function (x) { return el("option", { value: x[0], selected: x[0] === 7 }, x[1]); }));
+    var rede = el("select", { onchange: mostrar }), quem = el("select", { onchange: mostrar }), tipo = el("select", { onchange: mostrar }, [["", "Todas"], ["semRede", "Sem rede"], ["sinalFraco", "Sinal fraco"]].map(function (x) { return el("option", { value: x[0] }, x[1]); }));
+    var area = el("div"), resumo = el("p", { className: "nota" }), tabelas = el("div"), detalhe = el("div", { role: "status" }), dados = { pontos: [], nomes: {} }, mapa = null, primeira = true;
+    var nomeDe = function (id) { return dados.nomes[id] || id; }, SEM_NOME = "(sem o nome)";
+    function tempo(s) { return s == null ? "" : s < 60 ? s + " s" : s < 3600 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1).replace(".", ",") + " h"; }
+    function opcoes(s, l, todos) { var v = s.value; s.replaceChildren.apply(s, [el("option", { value: "" }, todos)].concat(l.map(function (x) { return el("option", { value: x[0] }, x[1]); }))); s.value = v; if (s.selectedIndex < 0) s.value = ""; }
+    function contar(l, f) { var m = {}; l.forEach(function (p) { var k = f(p); m[k] = (m[k] || 0) + 1; }); return Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }); }
+    function soma(l) { return l.reduce(function (n, p) { return n + (p.segundos || 0); }, 0); }
+    function detalhar(l) {
+      detalhe.replaceChildren(secao(plural(l.length, "falha neste lugar", "falhas neste lugar"), tabela(["Quando", "O que houve", "Rede", "Durou", "Aparelho", "Precisão"], l.slice().sort(function (a, b) { return b.em - a.em; }).slice(0, 50).map(function (p) {
+        return [hora(p.em), (p.tipo === "semRede" ? "Sem rede" : "Sinal fraco") + (p.dbm != null ? " (" + p.dbm + " dBm)" : ""), p.rede || SEM_NOME, tempo(p.segundos), nomeDe(p.aparelho), p.precisao == null ? "" : "± " + Math.round(p.precisao) + " m"];
+      })), l.length > 50 && el("p", { className: "nota" }, "Mostrando as 50 mais novas.")));
+    }
+    function mostrar() {
+      var l = dados.pontos.filter(function (p) { return (!rede.value || (p.rede || SEM_NOME) === rede.value) && (!quem.value || p.aparelho === quem.value) && (!tipo.value || p.tipo === tipo.value); }), no = l.filter(function (p) { return p.lat != null; });
+      detalhe.replaceChildren(); mapa.mostrar(no); if (primeira && no.length) { primeira = false; mapa.todos(); }
+      resumo.textContent = plural(l.length, "falha", "falhas") + (l.length > no.length ? ", " + (l.length - no.length) + " sem posição (o aparelho não tinha a localização na hora)" : "") + ". Toque num ponto para ver os detalhes.";
+      // 1 grau de latitude tem cerca de 111 km: quadrados de uns 30 metros.
+      var lugares = agrupar(no, function (p) { return [p.lon * 111320 * Math.cos(p.lat * Math.PI / 180), p.lat * 111320]; }, 30).sort(function (a, b) { return b.itens.length - a.itens.length; });
+      tabelas.replaceChildren(secao("Onde mais falha", tabela(["Falhas", "Tempo somado", "Rede", "Aparelhos", "Última", ""], lugares.slice(0, 20).map(function (g) {
+        return [String(g.itens.length), tempo(soma(g.itens)), contar(g.itens, function (p) { return p.rede || SEM_NOME; }).slice(0, 3).join(", "), String(contar(g.itens, function (p) { return p.aparelho; }).length), hora(g.itens.reduce(function (n, p) { return Math.max(n, p.em); }, 0)), botao("Ver no mapa", function () { mapa.enquadrar(g.itens); detalhar(g.itens); mapa.tela.scrollIntoView({ block: "center" }); }, "leve")];
+      }))), secao("Por rede", tabela(["Rede", "Falhas", "Sem rede", "Tempo somado"], contar(l, function (p) { return p.rede || SEM_NOME; }).map(function (r) { var d = l.filter(function (p) { return (p.rede || SEM_NOME) === r; }); return [r, String(d.length), String(d.filter(function (p) { return p.tipo === "semRede"; }).length), tempo(soma(d))]; }))),
+        perfil === 2 && dados.pontos.length && botao("Apagar todos os pontos", function () { if (confirm("Apagar todos os pontos guardados, de todos os aparelhos? Não dá para desfazer.")) chamar("DELETE", "cobertura").then(ler).catch(falhou); }, "leve"));
+    }
+    function ler() {
+      chamar("GET", "cobertura/" + dias.value).then(function (o) {
+        dados = o;
+        if (!mapa) { mapa = criarMapa(o.mapa || "", o.credito, detalhar); area.append(mapa.tela, el("div", { className: "linha" }, botao("Aproximar", function () { mapa.zoom(1); }, "leve"), botao("Afastar", function () { mapa.zoom(-1); }, "leve"), botao("Ver tudo", function () { mapa.todos(); }, "leve"), el("span", { className: "nota" }, "Cheio: mais quedas de rede. Vazado: mais sinal fraco.")), !o.mapa && el("p", { className: "nota" }, "Sem o desenho das ruas: defina MAPA_URL no servidor para mostrá-lo.")); }
+        opcoes(rede, contar(o.pontos, function (p) { return p.rede || SEM_NOME; }).map(function (r) { return [r, r]; }), "Todas");
+        opcoes(quem, contar(o.pontos, function (p) { return p.aparelho; }).map(function (i) { return [i, nomeDe(i)]; }).sort(function (a, b) { return a[1].localeCompare(b[1], "pt-BR", { numeric: true }); }), "Todos"); mostrar();
+      }).catch(falhou);
+    }
+    t.append(secao("Onde o Wi-Fi falha", el("div", { className: "grade" }, campo("Período", dias), campo("Rede", rede), campo("Aparelho", quem), campo("Falha", tipo)), resumo, area), detalhe, tabelas); ler();
+  }
+
+  function telaUsuarios(t) {
+    var area = el("div"), nome = el("input", { autocapitalize: "none", autocomplete: "off" }), senha = el("input", { type: "password", autocomplete: "new-password" }), nivel = el("select", {}, NIVEIS.map(function (x) { return el("option", {}, x); }));
+    function mudar(u, o) { return chamar("PUT", "usuarios/" + encodeURIComponent(u), o).then(function () { avisar("Salvo."); ler(); }).catch(falhou); }
+    function ler() {
+      chamar("GET", "usuarios").then(function (o) {
+        area.replaceChildren(tabela(["Usuário", "Perfil", "Código do autenticador", ""], o.usuarios.map(function (u) {
+          if (u.fixo) return [u.usuario, u.perfil, u.codigo ? "ligado" : "desligado", el("span", { className: "nota" }, "senha definida no servidor")];
+          var p = el("select", { "aria-label": "Perfil de " + u.usuario, onchange: function () { mudar(u.usuario, { perfil: p.value }); } }, NIVEIS.map(function (x) { return el("option", { selected: x === u.perfil }, x); }));
+          return [u.usuario, p, u.codigo ? "ligado" : "desligado", el("div", { className: "linha" }, u.codigo && botao("Tirar o código", function () { if (confirm("Tirar o código de " + u.usuario + "? Use quando a pessoa perdeu o autenticador.")) mudar(u.usuario, { perfil: u.perfil, semCodigo: true }); }, "leve"),
+            botao("Apagar", function () { if (confirm("Apagar " + u.usuario + "?")) chamar("DELETE", "usuarios/" + encodeURIComponent(u.usuario)).then(ler).catch(falhou); }, "leve"))];
+        })));
+      }).catch(falhou);
+    }
+    t.append(secao("Usuários", area), secao("Criar, ou trocar a senha de um que já existe", el("div", { className: "grade" }, campo("Usuário", nome), campo("Senha (10 caracteres ou mais)", senha), campo("Perfil", nivel)),
+      el("p", { className: "nota" }, "leitura: ver. operador: também mandar comandos e ver a tela. administrador: tudo, inclusive JSON, APK e usuários. Cada aparelho ainda limita o que aceita daqui."),
+      botao("Salvar", function () { mudar(nome.value.trim().toLowerCase(), { perfil: nivel.value, senha: senha.value }).then(function () { senha.value = ""; }); }))); ler();
+  }
+
+  function telaAuditoria(t) { chamar("GET", "auditoria").then(function (o) { t.append(secao("Quem fez o quê", el("pre", {}, o.linhas.join("\n") || "Nada ainda."))); }).catch(falhou); }
+
+  function telaConta(t) {
+    var fixo = eu.usuario === "admin", atual = el("input", { type: "password", autocomplete: "current-password" }), nova = el("input", { type: "password", autocomplete: "new-password" }), confirma = el("input", { type: "password", autocomplete: "current-password" }), codigo = el("input", { inputmode: "numeric", autocomplete: "one-time-code" }), area = el("div");
+    function recarregar() { chamar("GET", "eu").then(function (o) { eu = o; abrir("Minha conta"); }).catch(falhou); }
+    t.append(secao("Senha", fixo ? el("p", {}, "A senha do admin é a ADMIN_SENHA do servidor.") : [campo("Senha atual", atual), campo("Senha nova (10 caracteres ou mais)", nova), botao("Trocar", function () { chamar("POST", "senha", { atual: atual.value, nova: nova.value }).then(function () { atual.value = nova.value = ""; avisar("Senha trocada."); }).catch(falhou); })]));
+    if (eu.codigo) area.append(el("p", {}, "Ligado: a entrada pede o código além da senha."), campo("Senha atual", confirma), botao("Desligar", function () { chamar("POST", "codigo/desligar", { senha: confirma.value }).then(function () { avisar("Código desligado."); recarregar(); }).catch(falhou); }, "leve"));
+    else area.append(el("p", {}, "Opcional, e recomendado: além da senha, a entrada pede o código de um app como Google Authenticator."), botao("Ligar", function () {
+      chamar("POST", "codigo/novo", {}).then(function (o) {
+        area.replaceChildren(el("p", {}, "1. No app autenticador, escolha digitar a chave e informe: ", el("code", {}, o.segredo.match(/.{1,4}/g).join(" "))), el("p", { className: "nota" }, "Se o app está neste celular, ", el("a", { href: o.endereco }, "toque aqui para adicionar"), "."),
+          campo("2. Código que o app mostra", codigo), campo("3. Sua senha atual", confirma), botao("Confirmar", function () { chamar("POST", "codigo/ligar", { codigo: codigo.value, senha: confirma.value }).then(function () { avisar("Código ligado."); recarregar(); }).catch(falhou); }));
+      }).catch(falhou);
+    }));
+    t.append(secao("Código do autenticador", area));
+  }
+
+  // ---------------------------------------------------------------- entrada
+  $("formEntrada").onsubmit = function (ev) {
+    ev.preventDefault(); $("erro").textContent = "";
+    chamar("POST", "entrar", { usuario: $("usuario").value, senha: $("senha").value, codigo: $("codigo").value }).then(function (o) {
+      if (o.pedeCodigo) { $("linhaCodigo").hidden = false; $("codigo").focus(); return; }
+      sessao = o.sessao; try { sessionStorage.setItem("sessao", sessao); } catch (e) {}
+      $("senha").value = $("codigo").value = ""; $("linhaCodigo").hidden = true;
+      return chamar("GET", "eu").then(entrou);
+    }).catch(function (e) { $("erro").textContent = e.message; });
+  };
+  $("sair").onclick = function () { chamar("POST", "sair", {}).catch(function () {}).then(fechar); };
+  try { sessao = sessionStorage.getItem("sessao"); } catch (e) {}
+  if (sessao) chamar("GET", "eu").then(entrou).catch(function () {});
+})();
+</script>
+</body>
+</html>

@@ -44,14 +44,14 @@ data class CapturaConfig(
 }
 
 /** Uma entrada de `requer`: a variável exigida e a mensagem mostrada quando ela está vazia. */
-class Requisito(val variavel: String, val mensagem: String?)
+data class Requisito(val variavel: String, val mensagem: String?)
 
 /**
  * Uma janela em que o sistema funciona (`horarios` do item). Todos os limites são opcionais e valem juntos:
  * [de]/[ate] (ms; período de datas), [dias] (Calendar.DAY_OF_WEEK: 1 = domingo ... 7 = sábado; vazio = todos) e
  * [inicioMin]/[fimMin] (minutos desde 0h; início inclusive, fim exclusive; início maior que o fim atravessa a meia-noite).
  */
-class Horario(
+data class Horario(
     val de: Long?,
     val ate: Long?,
     val dias: Set<Int>,
@@ -117,8 +117,12 @@ data class AppItem(
     val barraVoltar: Boolean = true,
     val barraAtualizar: Boolean = true,
     val barraInicio: Boolean = true,
+    /** Botões em destaque na barra; os outros ficam em "Mais opções". null = todos na barra (veja [Barra]). */
+    val barraPrincipais: List<String>? = null,
     /** Onde fica a barra: "topo" (padrão) ou "baixo". */
     val barraPosicao: String = "topo",
+    /** Barra de atalhos para outros sistemas (`atalhos`); null = sem ela. */
+    val atalhos: AtalhosConfig? = null,
     /** Botão flutuante travado: não pode ser arrastado e fica em `flutuantePosicao` (padrão: canto inferior direito). */
     val flutuanteTravado: Boolean = false,
     val flutuantePosicao: PosicaoFab? = null,
@@ -158,6 +162,12 @@ data class AppItem(
     val teclado: String = "livre",
     /** A barra ganha um botão para o usuário alternar o modo do teclado. */
     val tecladoBotao: Boolean = false,
+    /** Como o modo "bloqueado" esconde o teclado: "fechar" ou "desligar" (veja [Teclado]). */
+    val tecladoBloqueio: String = "fechar",
+    /** Impressoras que as páginas deste sistema podem usar (`window.HubWebImprimir`); null = nenhuma. */
+    val imprimir: ImprimirItem? = null,
+    /** Botão de acessibilidade na barra; null = sem botão (veja [Acessibilidade]). */
+    val acessibilidade: AcessibilidadeConfig? = null,
     /** Variáveis que precisam estar preenchidas para o sistema abrir. */
     val requer: List<Requisito> = emptyList(),
     /** Página do hub (1, 2, 3...) em que o cartão aparece; 0 = automático. Só vale com páginas ligadas (veja `aparencia.itensPorPagina`). */
@@ -176,8 +186,14 @@ data class AppItem(
     val lembrarColaborador: Boolean? = null,
     /** Recarrega a página sozinha de tempos em tempos (bloco `atualizacaoAuto`); desligada por padrão. */
     val atualizacaoAuto: AtualizacaoAutoConfig = AtualizacaoAutoConfig(),
+    /** Cookies e chaves do localStorage gravados antes de o sistema abrir (veja [Injetor]). */
+    val cookies: List<CookieInjetado> = emptyList(),
+    val armazenamento: List<ArmazenamentoInjetado> = emptyList(),
 ) {
     val id: String get() = "$nome|$urlInicial"
+
+    /** A lista mudou algo que pede abrir a página de novo? Os atalhos não: a barra deles já segue a lista em vigor. */
+    fun mudouPara(novo: AppItem) = copy(atalhos = null) != novo.copy(atalhos = null)
 
     /** Hosts do sistema (da urlInicial e das urlPermitida sem curinga no início), para limpar cookies e dados dele. */
     fun hosts(): Set<String> {

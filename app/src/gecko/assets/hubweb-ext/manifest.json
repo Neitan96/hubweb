@@ -1,24 +1,25 @@
 {
   "manifest_version": 3,
   "name": "HubWeb",
-  "version": "1.0",
+  "version": "1.7",
   "description": "Detecção do usuário logado nos sistemas abertos no Gecko (HubWeb).",
   "browser_specific_settings": {
     "gecko": { "id": "hubweb@hubweb.com.br" }
   },
-  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons"],
+  "permissions": ["nativeMessaging", "nativeMessagingFromContent", "geckoViewAddons", "cookies"],
   "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["main.js"],
+      "js": ["main.js", "imprimir.js"],
       "run_at": "document_start",
       "all_frames": true,
       "world": "MAIN"
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["relay.js"],
+      "js": ["tempo.js", "acess.js", "relay.js"],
       "run_at": "document_start",
       "all_frames": true
     }

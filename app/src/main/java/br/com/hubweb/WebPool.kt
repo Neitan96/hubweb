@@ -39,6 +39,14 @@ class Entry(val item: AppItem) {
 
     /** A urlInicial (só variáveis estáveis) no último carregamento; mudou = volta à página inicial. */
     var chave: String? = null
+
+    /** Os valores injetados na última abertura (veja [Injetor.marca]). */
+    var injetado: String = ""
+
+    /** Quando a página abriu a última caixa de diálogo (alert, confirm, prompt); 0 = nenhuma. */
+    var dialogoEm = 0L
+
+    @Volatile var destruido = false
 }
 
 /**
@@ -71,14 +79,18 @@ class WebPool(
      */
     fun open(item: AppItem, abrirEm: String? = null): Entry {
         var entry = entries.remove(item.id)
-        if (entry != null && entry.item != item) {
+        if (entry != null && entry.item.mudouPara(item)) {
             destroy(entry)
             entry = null
         }
         val destino = abrirEm?.let { UrlVars.resolve(it, activity, item) }
             ?.takeIf { u -> runCatching { Uri.parse(u).let { item.allows(it) && item.schemeAllowed(it) } }.getOrDefault(false) }
         val e = entry ?: create(item, destino)
-        if (entry != null && destino != null) e.webView.loadUrl(destino) // já estava aberto: vai para a página pedida
+        if (entry != null) {
+            // Já estava aberto: os valores a injetar mudaram (outro login)? Grava os novos e abre de novo.
+            if (Injetor.usa(item) && Injetor.marca(item) != e.injetado) carregar(e, destino)
+            else if (destino != null) e.webView.loadUrl(destino) // vai para a página pedida
+        }
         entries[item.id] = e
         while (entries.size > prefs.maxAlive.coerceAtLeast(1)) {
             val oldest = entries.values.first { it !== e }
@@ -133,6 +145,9 @@ class WebPool(
     }
 
     /** Sistemas na memória e o estado de cada um (telemetria): carregando, primeira carga feita e último erro. */
+    /** Nome e endereço atual de cada sistema na memória. */
+    fun enderecos(): List<Pair<String, String?>> = entries.values.map { it.item.nome to it.webView.url }
+
     fun resumo(): org.json.JSONArray = org.json.JSONArray().apply {
         entries.values.forEach { e ->
             put(
@@ -148,13 +163,22 @@ class WebPool(
 
     fun popup(item: AppItem): Entry {
         var entry = popups[item.id]
-        if (entry != null && entry.item != item) {
+        if (entry != null && entry.item.mudouPara(item)) {
             destroy(entry)
             popups.remove(item.id)
             entry = null
         }
-        return entry ?: create(item).also { popups[item.id] = it }
+        if (entry == null) entry = create(item)
+        // Os dos botões flutuantes ficam prontos; os abertos só por atalho seguem o limite de sistemas na memória.
+        popups.remove(item.id)
+        popups[item.id] = entry
+        val soltos = popups.values.filter { !it.item.flutuante }
+        soltos.take((soltos.size - prefs.maxAlive.coerceAtLeast(1)).coerceAtLeast(0)).forEach { popups.remove(it.item.id); destroy(it) }
+        return entry
     }
+
+    /** O usuário mudou a acessibilidade de [item]: vale já nas páginas abertas dele. */
+    fun acessibilidade(item: AppItem) = listOfNotNull(entries[item.id], popups[item.id]).forEach { Acessibilidade.aplicar(it.webView, it.item) }
 
     fun setPopupActive(active: Entry?) {
         popups.values.forEach { if (it === active) it.webView.onResume() else it.webView.onPause() }
@@ -193,6 +217,13 @@ class WebPool(
         if (vistos.isEmpty()) runCatching { wv.destroy() }
     }
 
+    /** Tira [item] da memória, sem apagar nada dele. */
+    fun fechar(item: AppItem): Boolean {
+        val abertos = listOfNotNull(entries.remove(item.id), popups.remove(item.id))
+        abertos.forEach(::destroy)
+        return abertos.isNotEmpty()
+    }
+
     fun pauseAll() {
         setActive(null)
         setPopupActive(null)
@@ -205,7 +236,14 @@ class WebPool(
         popups.clear()
     }
 
+    /** O colaborador saiu: os sistemas que receberam valores dele não ficam na memória. */
+    fun descartarInjetados() {
+        entries.values.filter { Injetor.usa(it.item) }.toList().forEach { entries.remove(it.item.id); destroy(it) }
+        popups.values.filter { Injetor.usa(it.item) }.toList().forEach { popups.remove(it.item.id); destroy(it) }
+    }
+
     private fun destroy(e: Entry) {
+        e.destruido = true
         (e.webView.parent as? ViewGroup)?.removeView(e.webView)
         e.webView.stopLoading()
         e.webView.destroy()
@@ -226,7 +264,7 @@ class WebPool(
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            textZoom = item.zoom
+            textZoom = Acessibilidade.zoom(item)
             item.userAgent?.let { userAgentString = it }
         }
         Sessoes.cookies(item).setAcceptCookie(true)
@@ -260,6 +298,23 @@ class WebPool(
             }
         }
 
+        if (item.acessibilidade != null) {
+            val js = Acessibilidade.script(activity)
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) runCatching { WebViewCompat.addDocumentStartJavaScript(wv, js, setOf("*")) }
+        }
+
+        ImpressaoPonte.ligar(activity, wv, item, main)
+        Injetor.observar(wv, item)
+
+        // Lentidão da página (`monitoramento.lentidao`), também dentro de iframes.
+        val tempoJs = Lentidao.scriptWebView(activity)
+        if (tempoJs != null) {
+            wv.addJavascriptInterface(Lentidao.Ponte(item, main) { entry.dialogoEm }, "HubWebTempo")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching { WebViewCompat.addDocumentStartJavaScript(wv, tempoJs, setOf("*")) }
+            }
+        }
+
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val ok = item.allows(request.url)
@@ -279,15 +334,21 @@ class WebPool(
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 entry.error = null
                 entry.loading = true
+                Injetor.aoComecar(view, url)
                 injectNoCopy(view)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String?) = Acessibilidade.aplicar(view, item)
+
             override fun onPageFinished(view: WebView, url: String?) {
+                if (item.acessibilidade != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(Acessibilidade.script(activity), null)
+                Acessibilidade.aplicar(view, item)
                 entry.loading = false
                 entry.firstLoadDone = true
                 auto.marcar(item.id) // a atualização automática conta a partir do último carregamento
                 injectNoCopy(view)
                 view.evaluateJavascript(RegistroUso.ENTRADA_JS, null)
+                tempoJs?.let { view.evaluateJavascript(it, null) }
             }
 
             private fun injectNoCopy(view: WebView) {
@@ -343,6 +404,12 @@ class WebPool(
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            // As caixas são as do próprio WebView (super); aqui só fica a hora, porque elas também deixam a página parada.
+            private fun dialogo() { entry.dialogoEm = android.os.SystemClock.elapsedRealtime() }
+            override fun onJsAlert(v: WebView?, url: String?, m: String?, r: android.webkit.JsResult?): Boolean { dialogo(); return super.onJsAlert(v, url, m, r) }
+            override fun onJsConfirm(v: WebView?, url: String?, m: String?, r: android.webkit.JsResult?): Boolean { dialogo(); return super.onJsConfirm(v, url, m, r) }
+            override fun onJsPrompt(v: WebView?, url: String?, m: String?, d: String?, r: android.webkit.JsPromptResult?): Boolean { dialogo(); return super.onJsPrompt(v, url, m, d, r) }
+
             override fun onPermissionRequest(request: PermissionRequest) {
                 activity.runOnUiThread {
                     val wantsCamera = PermissionRequest.RESOURCE_VIDEO_CAPTURE in request.resources
@@ -412,10 +479,22 @@ class WebPool(
         })
 
         entry.chave = UrlVars.chaveEstavel(item, activity)
-        val startUrl = abrirEm ?: item.startUrl(activity) // aplica {nome}, {ip}, ... da urlInicial
-        if (item.schemeAllowed(Uri.parse(startUrl))) wv.loadUrl(startUrl)
-        else entry.error = "URL inicial usa HTTP, mas permitirHttp está desligado"
+        carregar(entry, abrirEm)
         return entry
+    }
+
+    /** Grava os cookies e o localStorage do item, se houver, e abre a página [abrirEm] (ou a `urlInicial`). */
+    private fun carregar(entry: Entry, abrirEm: String?) {
+        val item = entry.item
+        entry.loading = true
+        Injetor.preparar(activity, item) {
+            if (entry.destruido) return@preparar
+            runCatching { Injetor.aplicar(entry.webView, item) }.onFailure { AppLog.historico("injeção em ${item.nome} → ${it.message}") }
+            entry.injetado = Injetor.marca(item)
+            val startUrl = abrirEm ?: item.startUrl(activity) // aplica {nome}, {ip}, ... da urlInicial
+            if (item.schemeAllowed(Uri.parse(startUrl))) entry.webView.loadUrl(startUrl)
+            else { entry.loading = false; entry.error = "URL inicial usa HTTP, mas permitirHttp está desligado" }
+        }
     }
 
     private fun view0(w: WebView): String? = w.url

@@ -118,6 +118,10 @@ class ProtecaoConfig(
     val exigirSenha: Boolean,
     /** SHA-256 do código que, lido no hub pelo leitor, abre as Configurações sem senha; null = não há. */
     val codigoSha256: String? = null,
+    /** Senha rotativa (código do autenticador); null = a lista não define. */
+    val totp: TotpConfig? = null,
+    /** Botão de ler a senha com a câmera, no pop-up que a pede. */
+    val botaoCamera: Boolean = true,
 )
 
 class SegurancaConfig(
@@ -129,6 +133,8 @@ class SegurancaConfig(
     val alertarDesvioMinutos: Int,
     val bloquearCapturaTela: Boolean,
     val pin: PinConfig = PinConfig(),
+    /** Gerar um APK com a configuração deste aparelho (Configurações e painel). */
+    val gerarApk: RegraApk = RegraApk.PERMITIR,
 ) {
     companion object {
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).trim().takeIf { it.isNotEmpty() }
@@ -186,14 +192,16 @@ class SegurancaConfig(
                 ProtecaoConfig(
                     c.optInt("tentativasMaximas", 5).coerceIn(1, 50), c.optInt("bloqueioMinutos", 5).coerceIn(1, 1_440),
                     c.optInt("trancarAposMinutos", 0).coerceIn(0, 1_440), c.bool("exigirSenha", false),
-                    c.str("codigoSha256")?.lowercase()?.takeIf { Regex("[0-9a-f]{64}").matches(it) },
+                    Senhas.normalizar(c.str("codigoSha256")),
+                    TotpConfig.parse(c.optJSONObject("totp")),
+                    c.bool("botaoCamera", true),
                 )
             }
             val relogio = o.optJSONObject("relogio")?.optInt("alertarDesvioMinutos", 5)?.coerceIn(0, 1_440) ?: 5
             val pin = o.optJSONObject("pin")?.let { p ->
                 PinConfig(p.optInt("tentativasMaximas", 5).coerceIn(1, 50), p.optInt("bloqueioMinutos", 5).coerceIn(1, 1_440))
             } ?: PinConfig()
-            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false), pin)
+            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false), pin, RegraApk.de(o.opt("gerarApk")))
         }
     }
 }

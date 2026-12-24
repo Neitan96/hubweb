@@ -13,6 +13,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ConfigParseTest {
+    @Test fun semAListaDeSistemasOErroDizOQueFalta() {
+        val e = runCatching { LeitorLista.parseConfig("""{"sistemas": {}}""") }.exceptionOrNull()
+        assertEquals("falta a lista de sistemas (apps)", e?.message)
+    }
+
     private fun app(extra: String = "") =
         """{"nome":"ERP","urlInicial":"https://erp.exemplo.com/login"${if (extra.isEmpty()) "" else ",$extra"}}"""
 
@@ -114,6 +119,13 @@ class ConfigParseTest {
         assertNull(Sessoes.nome(null, "a"))
         assertEquals("hubweb-grupo-x", Sessoes.nome("x", "a"))
         assertEquals("hubweb-app-a", Sessoes.nome("isolada", "a"))
+    }
+
+    @Test fun tecladoBloqueio_padraoDoItemEInvalido() {
+        assertEquals("fechar", lista().items.single().tecladoBloqueio)
+        assertEquals("desligar", lista("\"sistemas\":{\"tecladoBloqueio\":\"Desligar\"}").items.single().tecladoBloqueio)
+        assertEquals("fechar", lista("\"sistemas\":{\"tecladoBloqueio\":\"desligar\"}", app("\"tecladoBloqueio\":\"fechar\"")).items.single().tecladoBloqueio)
+        assertEquals("fechar", lista(app = app("\"tecladoBloqueio\":\"xyz\"")).items.single().tecladoBloqueio)
     }
 
     @Test fun teclado_doItem_ouDoPadrao() {

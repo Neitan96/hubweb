@@ -241,6 +241,7 @@ object UrlVars {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** Última posição conhecida do aparelho (a mais recente entre GPS, rede e passiva); null sem permissão ou sem posição. */
+    @android.annotation.SuppressLint("MissingPermission") // temLocalizacao() confere antes
     private fun ultimaPosicao(ctx: Context): Location? {
         if (!temLocalizacao(ctx)) return null
         val lm = ctx.getSystemService(LocationManager::class.java)

@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Gerência do HubWeb</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { --topo: #1f4e79; --topo-texto: #fff; --fundo: #f3f4f6; --texto: #111; --recebida: #fff; --recebida-texto: #111; --enviada: #dbeafe; --enviada-texto: #111; --botao: #1f4e79; --botao-texto: #fff; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--fundo) center / cover no-repeat fixed; color: var(--texto); }
+  header { background: var(--topo); color: var(--topo-texto); padding: 12px 16px; display: flex; gap: 12px; align-items: center; }
+  header div { flex: 1; min-width: 0; }
+  #logo { height: 36px; max-width: 120px; object-fit: contain; }
+  h1 { font-size: 18px; margin: 0; } h2 { font-size: 16px; margin: 0 0 10px; }
+  #quem { font-size: 12px; opacity: .85; }
+  nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 12px; }
+  nav button { background: transparent; color: var(--texto); white-space: nowrap; }
+  nav button[aria-current=page] { background: var(--botao); color: var(--botao-texto); }
+  main { max-width: 1100px; margin: 0 auto; padding: 4px 12px 40px; }
+  section { background: var(--recebida); color: var(--recebida-texto); border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  input, select, textarea, button { font: inherit; padding: 8px 12px; border-radius: 8px; border: 1px solid #9aa1ab; }
+  input, select, textarea { width: 100%; background: transparent; color: inherit; }
+  option { color: #111; background: #fff; }
+  input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
+  button { background: var(--botao); color: var(--botao-texto); border-color: transparent; cursor: pointer; }
+  button.leve { background: transparent; color: inherit; border-color: currentColor; }
+  button.perigo { background: #b00020; color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid #f59e0b; outline-offset: 1px; }
+  label { display: block; margin-bottom: 10px; } label > span { display: block; font-size: 13px; opacity: .8; }
+  label.marca { display: flex; align-items: center; } label.marca > span { font-size: 15px; opacity: 1; }
+  .grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 14px; }
+  .linha { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .linha > input, .linha > select { flex: 1; width: auto; min-width: 140px; }
+  dl { display: grid; grid-template-columns: minmax(110px, auto) 1fr; gap: 4px 14px; margin: 0; } dt { opacity: .75; } dd { margin: 0; overflow-wrap: anywhere; }
+  .rola { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 14px; } th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #9aa1ab55; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 0; max-height: 60vh; overflow: auto; }
+  .mais { background: #16a34a33; } .menos { background: #dc262633; }
+  .nota { font-size: 13px; opacity: .8; margin: 4px 0; } .ruim { color: #b00020; background: #fff; border-radius: 6px; padding: 2px 6px; }
+  #aviso { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 8px; max-width: 90vw; }
+  #entrada { max-width: 360px; margin: 32px auto; }
+  #tela img { max-width: 100%; max-height: 75vh; }
+  dialog { border: 0; border-radius: 12px; max-width: 900px; width: 94vw; background: var(--recebida); color: var(--recebida-texto); } dialog::backdrop { background: #0008; }
+  @media (max-width: 700px) {
+    header { padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; } header button { padding: 8px 10px; }
+    nav { flex-wrap: nowrap; overflow-x: auto; position: sticky; top: 0; z-index: 1; background: var(--fundo); scrollbar-width: none; } nav button { flex: none; white-space: nowrap; }
+    main { padding: 4px 8px calc(72px + env(safe-area-inset-bottom)); } section { padding: 12px; } #entrada { margin: 12px auto; }
+    input, select, textarea { font-size: 16px; } /* menor que isso, o iPhone amplia a página ao tocar no campo */
+    input:not([type=checkbox]), select, button { min-height: 44px; } input[type=checkbox] { width: 22px; height: 22px; } label.marca { min-height: 44px; } summary { padding: 8px 0; }
+    .rola { overflow: visible; } table, tbody, tr, td { display: block; } thead { display: none; }
+    tr { border: 1px solid #9aa1ab55; border-radius: 10px; padding: 6px 10px; margin-bottom: 8px; } td { border: 0; padding: 4px 0; } td:empty { display: none; }
+    td[data-rotulo]:not([data-rotulo=""])::before { content: attr(data-rotulo) ": "; opacity: .7; font-size: 13px; } td > * { vertical-align: middle; } td > div:not(.linha) { display: inline-block; max-width: 100%; }
+    #aviso { width: calc(100vw - 24px); bottom: calc(12px + env(safe-area-inset-bottom)); }
+  }
+  @media (max-width: 700px) { dialog { width: 100vw; max-width: 100vw; max-height: 100dvh; height: 100dvh; margin: 0; border-radius: 0; padding: 12px; } dl { grid-template-columns: minmax(90px, 34%) 1fr; } dt { overflow-wrap: anywhere; } }
+  .seta { width: 130px; height: 130px; margin: 10px auto; background: var(--botao); clip-path: polygon(50% 0, 88% 100%, 50% 78%, 12% 100%); transition: transform .2s linear; }
+  .longe { text-align: center; font-size: 26px; font-weight: 600; margin: 6px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><img id="logo" alt="" hidden><div><h1 id="titulo">Gerência do HubWeb</h1><span id="quem"></span></div><button class="leve" id="todos" hidden>Todos os aparelhos</button><button class="leve" id="sair" hidden>Sair</button></header>
+<nav id="abas" hidden aria-label="Seções"></nav>
+<main>
+  <section id="entrada"><form id="formEntrada">
+    <p id="boasVindas" hidden></p>
+    <label><span>Usuário</span><input id="usuario" required autocomplete="username"></label>
+    <label><span>Senha</span><input id="senha" type="password" required autocomplete="current-password"></label>
+    <label id="linhaCodigo" hidden><span>Código do autenticador</span><input id="codigo" autocomplete="one-time-code"></label>
+    <button>Entrar</button> <p id="erro" role="alert"></p>
+  </form></section>
+  <div id="tela"></div>
+  <footer id="rodape" class="nota" hidden></footer>
+</main>
+<div id="aviso" role="status" hidden></div>
+<dialog id="janela"></dialog>
+<script nonce="__NONCE__">
+(function () {
+  "use strict";
+  var NONCE = document.currentScript.nonce;
+  var $ = function (id) { return document.getElementById(id); };
+  var NIVEIS = ["leitura", "operador", "administrador"];
+  var sessao = null, perfil = 0, aba = "", relogio = null, info = {}, sistemas = [], sujo = false, aoSair = null;
+  var padrao = new URLSearchParams(location.search).get("visual") === "padrao";
+
+  // Todo texto entra como texto (nunca como HTML): nomes e registros vêm de fora.
+  function el(tag, attrs) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k.slice(0, 2) === "on") e.addEventListener(k.slice(2), attrs[k]);
+      else if (k in e && k !== "list") e[k] = attrs[k]; else e.setAttribute(k, attrs[k]);
+    });
+    Array.prototype.slice.call(arguments, 2).forEach(function juntar(f) {
+      if (f == null || f === false) return;
+      if (Array.isArray(f)) f.forEach(juntar); else e.append(f);
+    });
+    return e;
+  }
+  function botao(t, f, classe) { return el("button", { type: "button", className: classe || "", onclick: f }, t); }
+  function secao(t) { return el.apply(null, ["section", {}, t && el("h2", {}, t)].concat([].slice.call(arguments, 1))); }
+  function campo(t, e) { return el("label", {}, el("span", {}, t), e); }
+  function marca(t, ligada) { var c = el("input", { type: "checkbox", checked: !!ligada }); return { no: el("label", { className: "marca" }, c, el("span", {}, t)), campo: c }; }
+  function lista(o) { return el("dl", {}, Object.keys(o).filter(function (k) { return o[k] != null && o[k] !== ""; }).map(function (k) { return [el("dt", {}, k), el("dd", {}, String(o[k]))]; })); }
+  function tabela(cab, linhas) {
+    if (!linhas.length) return el("p", { className: "nota" }, "Nada por aqui.");
+    return el("div", { className: "rola" }, el("table", {}, el("thead", {}, el("tr", {}, cab.map(function (c) { return el("th", {}, c); }))),
+      el("tbody", {}, linhas.map(function (l) { return el("tr", {}, l.map(function (c, i) { return el("td", { "data-rotulo": cab[i] }, c == null ? "" : c.nodeType ? c : String(c)); })); }))));
+  }
+  var some;
+  function avisar(t) { $("aviso").textContent = t; $("aviso").hidden = false; clearTimeout(some); some = setTimeout(function () { $("aviso").hidden = true; }, 5000); }
+  function hora(s) { if (!s) return ""; var d = new Date(s); return isNaN(d) ? s : d.toLocaleString("pt-BR"); }
+  function duracao(s) { var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h ? h + " h " + m + " min" : m ? m + " min" : s + " s"; }
+  function baixar(nome, texto) { salvar(nome, new Blob([texto], { type: "text/plain" })); }
+  function salvar(nome, dados) {
+    var u = URL.createObjectURL(dados);
+    el("a", { href: u, download: nome }).click(); setTimeout(function () { URL.revokeObjectURL(u); }, 5000);
+  }
+
+  function chamar(metodo, rota, corpo, cru) {
+    var op = { method: metodo, headers: {}, cache: "no-store" };
+    if (sessao) op.headers["X-Sessao"] = sessao;
+    if (corpo !== undefined) op.body = corpo instanceof Blob ? corpo : JSON.stringify(corpo);
+    return fetch("api/v1/" + rota, op).catch(function () { throw new Error("O aparelho não respondeu."); }).then(function (r) {
+      if (cru && r.ok) return r.blob();
+      return r.json().catch(function () { return {}; }).then(function (o) {
+        if (r.status === 401 && sessao) { fechar(); }
+        if (!r.ok) throw new Error(o.erro || "Falhou (" + r.status + ").");
+        return o;
+      });
+    });
+  }
+  function falhou(e) { avisar(e.message); }
+
+  // ---------------------------------------------------------------- aparência
+  function pintar() {
+    var a = info.aparencia || {};
+    $("titulo").textContent = document.title = info.titulo || "Gerência do HubWeb";
+    if (padrao) return;
+    var escuro = a.tema === "escuro" || (a.tema === "auto" && matchMedia("(prefers-color-scheme: dark)").matches), p = escuro ? a.escuro : a.claro;
+    Object.keys(p || {}).forEach(function (k) { document.documentElement.style.setProperty("--" + k, p[k]); });
+    document.documentElement.style.colorScheme = escuro ? "dark" : "light";
+    if (a.logo) { $("logo").src = "/imagem?tipo=logo"; $("logo").hidden = false; }
+    if (a.imagemFundo) document.body.style.backgroundImage = "url(/imagem?tipo=fundo)";
+    if (a.css) document.head.append(el("link", { rel: "stylesheet", href: "/visual.css" }));
+    if (a.textoEntrada) { $("boasVindas").textContent = a.textoEntrada; $("boasVindas").hidden = false; }
+    if (a.rodape) { $("rodape").textContent = a.rodape; $("rodape").hidden = false; }
+    if (info.javascript) { var s = document.createElement("script"); s.nonce = NONCE; s.src = "/proprio.js"; document.body.append(s); }
+  }
+
+  // ---------------------------------------------------------------- abas
+  var ABAS = [
+    ["Estado", 0, telaEstado], ["Comandos", 1, telaComandos], ["Tela", 1, telaCaptura], ["Localizar", 1, telaLocalizar], ["Sistemas", 2, telaSistemas], ["Configuração", 2, telaConfiguracao],
+    ["Variáveis", 1, telaVariaveis], ["Rotinas", 2, telaRotinas], ["Histórico", 0, telaHistorico], ["App e imagens", 2, telaArquivos], ["Acesso", 2, telaAcesso], ["Documentação", 0, telaDocs]
+  ];
+  function abrir(nome) {
+    if (sujo && !confirm("Há mudanças que não foram aplicadas. Sair desta seção?")) return;
+    sujo = false; aba = nome; clearInterval(relogio); if (aoSair) { aoSair(); aoSair = null; }
+    [].forEach.call($("abas").children, function (b) { if (b.textContent === nome) { b.setAttribute("aria-current", "page"); b.scrollIntoView({ block: "nearest", inline: "center" }); } else b.removeAttribute("aria-current"); });
+    var alvo = el("div"); $("tela").replaceChildren(alvo); // resposta atrasada de outra seção cai numa área que já saiu
+    ABAS.filter(function (a) { return a[0] === nome; })[0][2](alvo);
+  }
+  function entrou(o) {
+    perfil = NIVEIS.indexOf(o.perfil);
+    $("quem").textContent = info.nome + " · " + o.usuario + " (" + o.perfil + ")";
+    $("entrada").hidden = true; $("abas").hidden = $("sair").hidden = false;
+    $("abas").replaceChildren.apply($("abas"), ABAS.filter(function (a) { return a[1] <= perfil; }).map(function (a) { return botao(a[0], function () { abrir(a[0]); }); }));
+    abrir("Estado");
+  }
+  function fechar() {
+    if (aoSair) { aoSair(); aoSair = null; } sessao = null; sujo = false; clearInterval(relogio); try { sessionStorage.removeItem("sessao"); } catch (e) {}
+    if (info.externo) return voltar();
+    $("tela").replaceChildren(); $("abas").hidden = $("sair").hidden = true; $("entrada").hidden = false; $("quem").textContent = "";
+    if ($("janela").open) $("janela").close();
+  }
+
+  /** Pelo servidor, quem cuida da entrada e da lista de aparelhos é a página dele. */
+  function voltar() { location.href = "../../"; }
+
+  function resumoGecko(g) {
+    if (g.embutido) return g.compativel ? g.versao + " (faz parte do app)" : "não funciona neste aparelho";
+    if (g.baixandoPercentual != null) return "baixando: " + g.baixandoPercentual + "%";
+    return g.instalado ? g.versao + " (baixado, " + g.ocupaMb + " MB)" : g.compativel ? "não instalado" : "não funciona neste aparelho";
+  }
+
+  /** Manda o aparelho buscar as configurações no servidor e espera até 40 s para dizer como terminou. */
+  function atualizarLista(aoFim) {
+    var id = "painel-" + Date.now() + "-lista", fim = Date.now() + 40000;
+    function dizer(r) { avisar(r === "ok" ? "Configurações atualizadas." : "Configurações: " + r); }
+    chamar("POST", "comandos", { id: id, tipo: "recarregarLista" }).then(function (o) {
+      var r = o.resultados[0]; dizer(r.resultado || r.estado);
+      if (r.resultado !== "buscando no servidor") return;
+      (function ver() {
+        setTimeout(function () {
+          if (!sessao && !info.nome) return;
+          chamar("GET", "comandos").then(function (l) {
+            var c = l.comandos.filter(function (x) { return x.id === id; })[0];
+            if (c && c.resultado !== "buscando no servidor") { dizer(c.resultado); aoFim(); }
+            else if (Date.now() < fim) ver();
+          }).catch(falhou);
+        }, 1500);
+      })();
+    }).catch(falhou);
+  }
+
+  function telaEstado(t) {
+    function ler() {
+      if (document.hidden) return;
+      chamar("GET", "estado").then(function (o) {
+        var a = o.aparelho, s = o.saude, f = o.fonte; sistemas = o.sistemas;
+        t.replaceChildren(
+          secao("Aparelho", lista({ Nome: a.nome, Modelo: a.modelo, Android: a.android, Serial: a.serial, Id: a.id, Grupo: a.grupo, Etiquetas: (a.etiquetas || []).join(", "), "Versão do app": o.versaoApp, WebView: a.webview, Gecko: resumoGecko(a.gecko), Colaborador: o.colaborador && (o.colaborador.nome || o.colaborador.codigo) }),
+            o.telaBloqueada && el("p", { className: "ruim" }, "A tela está bloqueada pela gerência.")),
+          secao("Saúde", lista({ Bateria: s.bateriaPercentual != null ? s.bateriaPercentual + "%" + (s.carregando ? " (carregando)" : "") : null, IP: s.ip, Rede: s.rede && typeof s.rede === "object" ? Object.keys(s.rede).map(function (k) { return s.rede[k]; }).filter(function (v) { return v != null && typeof v !== "object"; }).join(" · ") : s.rede, "Hora do aparelho": hora(s.hora), "Desvio do relógio": s.desvioRelogioSegundos + " s" }),
+            el("details", {}, el("summary", {}, "Todos os dados"), el("pre", {}, JSON.stringify(s, null, 2)))),
+          secao("Lista de sistemas", lista({ Origem: f.modo === "local" ? "Local (editada neste aparelho)" : "Servidor", URL: f.url, "Aplicada em": hora(f.aplicadaEm), Erro: f.erro, "Chaves desconhecidas": f.chavesDesconhecidas.join(", ") }), perfil > 0 && botao("Atualizar agora", function () { atualizarLista(ler); })),
+          secao("Sistemas na memória", tabela(["Sistema", "Endereço", "Na tela"], o.abertos.map(function (x) { return [x.nome, x.url, x.naTela ? "sim" : ""]; }))));
+        chamar("GET", "uso").then(function (u) {
+          t.append(secao("Uso desde a última telemetria", tabela(["Sistema", "Tempo", "Aberturas"], u.sistemas.map(function (x) { return [x.nome, duracao(x.segundos), x.aberturas]; })),
+            u.falhaAtualizacao && el("p", { className: "nota" }, "Última falha de atualização: " + u.falhaAtualizacao.versao + " — " + u.falhaAtualizacao.erro)));
+          var l = u.lentidao, ms = function (v) { return v == null ? "" : (v / 1000).toFixed(1).replace(".", ",") + " s"; };
+          if (l) t.append(secao("Lentidão desde que o app abriu",
+            tabela(["Sistema", "Página (típico)", "Página (pior)", "Páginas lentas", "Mais tempo em", "Chamadas lentas", "Chamada (pior)", "Travou"], l.sistemas.map(function (x) {
+              return [x.sistema, ms(x.tipicoMs), ms(x.piorMs), x.paginasLentas + " de " + x.paginas, x.etapaMaisLenta === "tela" ? "aparelho" : x.etapaMaisLenta || "", x.chamadasLentas + " de " + x.chamadas, ms(x.piorChamadaMs), x.travamentos];
+            })),
+            lista({ "HubWeb abriu em": ms(l.app.aberturaMs) || null, "HubWeb travou": l.app.travamentos ? l.app.travamentos + " vez(es), pior: " + ms(l.app.piorTravamentoMs) : null,
+              "Fechado pelo Android": l.app.encerramentos.map(function (e) { return e.motivo + " (" + hora(e.em) + ")"; }).join("; ") || null })));
+        }).catch(falhou);
+      }).catch(falhou);
+    }
+    ler(); relogio = setInterval(ler, 10000);
+  }
+
+  var NOMES = { recarregarLista: "Atualizar as configurações pelo servidor", voltarAoHub: "Voltar ao hub", abrirSistema: "Abrir um sistema", recarregarPagina: "Recarregar a página", navegar: "Ir para um endereço", limparDados: "Apagar dados de todos os sistemas", limparSistema: "Apagar dados de um sistema", limparCache: "Limpar só o cache", encerrarSessao: "Encerrar a sessão do colaborador", definirVariavel: "Definir uma variável", resetarFlutuantes: "Voltar os flutuantes ao lugar", atualizarApp: "Atualizar o app", reiniciarApp: "Reiniciar o app", enviarTelemetria: "Enviar a telemetria", mensagem: "Mostrar uma mensagem", notificar: "Mandar uma notificação", localizar: "Localizar (som e vibração)", pararLocalizar: "Parar de localizar", digitar: "Digitar no campo focado", bloquearTela: "Bloquear a tela", desbloquearTela: "Desbloquear a tela", instalarGecko: "Baixar e instalar o Gecko", removerGecko: "Remover o Gecko", fecharSistema: "Fechar um sistema", testarConexao: "Testar a conexão", desativarSistemas: "Desativar os sistemas", reativarSistemas: "Reativar os sistemas", ajustarVolume: "Ajustar o volume", ajustarBrilho: "Ajustar o brilho", tocarAudio: "Tocar um áudio", falarTexto: "Falar um texto", imprimir: "Imprimir", apagarConversa: "Apagar a conversa do chat", apagarVariaveis: "Apagar as variáveis", apagarBaixados: "Apagar imagens e áudios baixados", consultarNotificacoes: "Consultar as notificações", fecharAvisos: "Fechar o aviso da tela", liberarConfiguracoes: "Liberar senhas bloqueadas", voltarConfiguracao: "Voltar à configuração anterior", usarServidor: "Usar a configuração do servidor", usarLocal: "Usar a configuração Local", reiniciarAparelho: "Reiniciar o aparelho" };
+  var EXTRAS = { mensagem: ["titulo", "texto", "segundos"], notificar: ["formato", "titulo", "texto", "botoes", "pedirTexto", "segundos", "som"], localizar: ["segundos", "sinais", "volumeMaximo"], digitar: ["texto", "sufixo"], bloquearTela: ["texto"], abrirSistema: ["sistema", "url"], limparSistema: ["sistema"], navegar: ["url"], definirVariavel: ["variavel", "valor", "manter"], fecharSistema: ["sistema"], desativarSistemas: ["texto"], ajustarVolume: ["nivel"], ajustarBrilho: ["nivel"], tocarAudio: ["url"], falarTexto: ["texto"], imprimir: ["impressora", "formato", "texto", "url", "copias"], apagarConversa: ["canal"] };
+  var ROTULOS = { impressora: "Impressora (id ou nome; vazio = a padrão)", copias: "Cópias (vazio = 1)", formato: "Formato", botoes: "Botões do pop-up, separados por vírgula", pedirTexto: "Pedir uma resposta escrita (pop-up)", som: "Tocar o som de notificação", sinais: "Sinais", volumeMaximo: "Volume no máximo", titulo: "Título (opcional)", texto: "Texto", segundos: "Segundos (vazio = padrão)", sistema: "Sistema", url: "Endereço", variavel: "Variável", valor: "Valor (vazio apaga)", manter: "Manter depois de reiniciar", sufixo: "Tecla no fim", nivel: "Nível, de 0 a 100", canal: "Canal (vazio = todos)" };
+  var ESCOLHAS = { "imprimir.formato": [["", "Descobrir pelo conteúdo"], ["texto", "Texto"], ["zpl", "ZPL"], ["epl", "EPL"], ["tspl", "TSPL"], ["cpcl", "CPCL"], ["escpos", "ESC/POS"], ["pdf", "PDF (pelo endereço)"], ["imagem", "Imagem (pelo endereço)"], ["bruto", "Mandar como está"]], formato: [["", "Faixa no topo"], ["popup", "Pop-up, espera a resposta"]], sufixo: [["", "Nenhuma"], ["enter", "Enter"], ["tab", "Tab"]], sinais: [["", "Som, vibração e tela"], ["som", "Só som"], ["vibrar", "Só vibração"], ["tela", "Só tela"], ["lanterna", "Só lanterna"], ["som,vibrar,tela,lanterna", "Tudo"]] };
+  var CONFIRMA = ["limparDados", "limparSistema", "reiniciarApp", "encerrarSessao", "bloquearTela", "atualizarApp", "removerGecko", "desativarSistemas", "apagarConversa", "apagarVariaveis", "voltarConfiguracao", "usarServidor", "usarLocal", "reiniciarAparelho"];
+  var SO_ADMIN = ["liberarConfiguracoes", "voltarConfiguracao", "usarServidor", "usarLocal"];
+  function telaComandos(t) {
+    var tipo = el("select", {}, Object.keys(NOMES).filter(function (k) { return perfil > 1 || SO_ADMIN.indexOf(k) < 0; }).map(function (k) { return el("option", { value: k }, NOMES[k]); })), area = el("div", { className: "grade" }), em = el("input", { type: "datetime-local" }), campos = {}, feitos = el("div");
+    function montar() {
+      campos = {};
+      area.replaceChildren.apply(area, (EXTRAS[tipo.value] || []).map(function (k) {
+        if (/^(manter|volumeMaximo|som|pedirTexto)$/.test(k)) { var m = marca(ROTULOS[k]); campos[k] = m.campo; return m.no; }
+        var e = k === "sistema" ? el("select", {}, sistemas.map(function (s) { return el("option", { value: s }, s); })) :
+          (ESCOLHAS[tipo.value + "." + k] || ESCOLHAS[k]) ? el("select", {}, (ESCOLHAS[tipo.value + "." + k] || ESCOLHAS[k]).map(function (x) { return el("option", { value: x[0] }, x[1]); })) :
+          el("input", k === "segundos" ? { type: "number", min: 0, max: 3600 } : k === "nivel" ? { type: "number", min: 0, max: 100 } : {});
+        campos[k] = e; return campo(ROTULOS[k], e);
+      }));
+    }
+    tipo.onchange = montar; montar();
+    if (!sistemas.length) chamar("GET", "estado").then(function (o) { sistemas = o.sistemas; montar(); }).catch(falhou);
+    function ler() {
+      chamar("GET", "comandos").then(function (o) {
+        feitos.replaceChildren(tabela(["Comando", "Estado", "Resultado", "Pedido", ""], o.comandos.map(function (c) {
+          return [NOMES[c.tipo] || c.tipo, c.estado + (c.estado === "agendado" ? " para " + hora(c.em) : ""), c.resultado, hora(c.pedidoEm), c.estado === "agendado" ? botao("Cancelar", function () { chamar("DELETE", "comandos/" + encodeURIComponent(c.id)).then(ler).catch(falhou); }, "leve") : null];
+        })));
+      }).catch(falhou);
+    }
+    var enviar = botao("Enviar", function () {
+      if (CONFIRMA.indexOf(tipo.value) >= 0 && !confirm(NOMES[tipo.value] + "?")) return;
+      var c = { id: "painel-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8), tipo: tipo.value };
+      Object.keys(campos).forEach(function (k) { var e = campos[k]; if (e.type === "checkbox") { if (e.checked) c[k] = true; } else if (e.value !== "" || k === "valor") c[k] = e.type === "number" ? Number(e.value) : e.value; });
+      if (em.value) c.em = em.value;
+      enviar.disabled = true;
+      chamar("POST", "comandos", c).then(function (o) { var r = o.resultados[0]; avisar(NOMES[tipo.value] + ": " + (r.resultado || r.estado)); ler(); }).catch(falhou).then(function () { enviar.disabled = false; });
+    });
+    t.append(secao("Novo comando", campo("Comando", tipo), area, campo("Quando, na hora do aparelho (vazio = agora)", em), enviar), secao("Últimos comandos", feitos));
+    ler(); relogio = setInterval(ler, 5000);
+  }
+
+  function telaCaptura(t) {
+    var foto = el("img", { alt: "Tela do aparelho", hidden: true }), url;
+    var b = botao("Capturar a tela", function () {
+      b.disabled = true;
+      chamar("GET", "captura", undefined, true).then(function (x) { if (url) URL.revokeObjectURL(url); foto.src = url = URL.createObjectURL(x); foto.hidden = false; }).catch(falhou).then(function () { b.disabled = false; });
+    });
+    t.append(secao("Tela do aparelho", el("p", { className: "nota" }, "Quem está com o aparelho vê um aviso de que a tela foi capturada."), b, el("p", {}, foto)));
+  }
+
+  // ---------------------------------------------------------------- localizar
+  function rad(g) { return g * Math.PI / 180; }
+  /** Metros e rumo (graus a partir do norte) de a até b. */
+  function trajeto(a, b) {
+    var dl = rad(b.longitude - a.longitude), p = rad(a.latitude), q = rad(b.latitude), s = Math.sin((q - p) / 2), t = Math.sin(dl / 2);
+    return {
+      metros: 12742000 * Math.asin(Math.min(1, Math.sqrt(s * s + Math.cos(p) * Math.cos(q) * t * t))),
+      rumo: (Math.atan2(Math.sin(dl) * Math.cos(q), Math.cos(p) * Math.sin(q) - Math.sin(p) * Math.cos(q) * Math.cos(dl)) * 180 / Math.PI + 360) % 360
+    };
+  }
+  function distancia(m) { return m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(1).replace(".", ",") + " km"; }
+  function cardeal(g) { return ["ao norte", "a nordeste", "a leste", "a sudeste", "ao sul", "a sudoeste", "a oeste", "a noroeste"][Math.round(g / 45) % 8]; }
+  function ladoDe(g) { return ["em frente", "à frente, à direita", "à direita", "atrás, à direita", "atrás", "atrás, à esquerda", "à esquerda", "à frente, à esquerda"][Math.round(g / 45) % 8]; }
+
+  function telaLocalizar(t) {
+    var alvo = null, eu = null, norte = null, vigia = null, chamando = false, enviadoEm = 0, renova = null, giro = 0, procurando = false, saiu = false;
+    var seta = el("div", { className: "seta", role: "img", hidden: true }), longe = el("p", { className: "longe" }), dica = el("p", { className: "nota" }, "Consultando o aparelho…"), dados = el("div");
+    var mapa = el("a", { target: "_blank", rel: "noopener noreferrer", hidden: true }, "Abrir no mapa");
+    var usar = botao("Usar a minha posição", ligarGuia);
+    var opcoes = [["som", "Som", true], ["vibrar", "Vibração", true], ["tela", "Tela piscando", true], ["lanterna", "Lanterna piscando", true]].map(function (o) { var m = marca(o[1], o[2]); m.nome = o[0]; return m; });
+    var maximo = marca("Volume no máximo", true), aviso = el("p", { className: "nota", role: "status" });
+    var chama = botao("Chamar até eu parar", chamar1), para = botao("Parar", function () { parar(true); }, "leve"); para.disabled = true;
+
+    function desenhar() {
+      seta.hidden = true; longe.textContent = "";
+      if (!alvo) return;
+      if (!eu) { dica.textContent = "Para ver a distância e a direção, use a sua posição."; return; }
+      var c = trajeto(eu, alvo), erro = Math.max(10, (eu.accuracy || 0) + alvo.precisaoM);
+      if (c.metros <= erro) {
+        longe.textContent = "Está por perto";
+        dica.textContent = "A menos de " + distancia(c.metros + erro) + ". Daqui em diante a posição não ajuda mais: faça o aparelho chamar.";
+        return;
+      }
+      longe.textContent = distancia(c.metros) + ", " + (norte == null ? cardeal(c.rumo) : ladoDe((c.rumo - norte + 360) % 360));
+      dica.textContent = "Pode errar em até " + distancia(erro) + "." + (norte == null ? " Sem bússola, a seta considera o norte para cima." : " Segure o celular deitado e siga a seta.");
+      var g = c.rumo - (norte || 0); giro += ((g - giro) % 360 + 540) % 360 - 180; // pelo lado mais curto
+      seta.style.transform = "rotate(" + giro + "deg)"; seta.setAttribute("aria-label", longe.textContent); seta.hidden = false;
+    }
+    function bussola(e) {
+      var h = e.webkitCompassHeading; // iPhone
+      if (h == null) { if (!e.absolute || e.alpha == null) return; h = 360 - e.alpha; }
+      norte = (h + ((screen.orientation && screen.orientation.angle) || window.orientation || 0) + 360) % 360;
+      desenhar();
+    }
+    function ligarGuia() {
+      if (!window.isSecureContext || !navigator.geolocation) { dica.textContent = "O navegador só libera a posição e a bússola em página com HTTPS. Abra o painel por HTTPS, ou use o mapa."; return; }
+      usar.disabled = procurando = true; dica.textContent = "Procurando a sua posição…";
+      // O iPhone só mostra a pergunta da bússola em resposta a um toque.
+      if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) DeviceOrientationEvent.requestPermission().catch(function () {});
+      addEventListener("deviceorientation", bussola); addEventListener("deviceorientationabsolute", bussola);
+      vigia = navigator.geolocation.watchPosition(function (p) { eu = p.coords; procurando = false; usar.hidden = true; desenhar(); }, function (e) {
+        if (eu) return; usar.disabled = procurando = false;
+        navigator.geolocation.clearWatch(vigia); vigia = null;
+        dica.textContent = e.code === 1 ? "O navegador não liberou a posição. Permita a localização para este site." : "Não consegui a sua posição. Tente em lugar aberto.";
+      }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    }
+
+    function comando(c) { c.id = "painel-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8); return chamar("POST", "comandos", c).then(function (o) { return o.resultados[0]; }); }
+    function chamar1() {
+      var s = opcoes.filter(function (o) { return o.campo.checked; }).map(function (o) { return o.nome; });
+      if (!s.length) return avisar("Marque pelo menos um sinal.");
+      chama.disabled = true;
+      comando({ tipo: "localizar", segundos: 120, sinais: s, volumeMaximo: maximo.campo.checked }).then(function (r) {
+        if (saiu) return comando({ tipo: "pararLocalizar" });
+        chamando = true; enviadoEm = Date.now(); para.disabled = false; clearTimeout(renova); renova = setTimeout(chamar1, 100000);
+        aviso.textContent = "Chamando" + (r.resultado === "ok" ? "." : ": " + r.resultado + ".");
+      }).catch(function (e) { chama.disabled = false; falhou(e); });
+    }
+    function parar(avisa) {
+      clearTimeout(renova); chamando = false; chama.disabled = false; para.disabled = true;
+      if (avisa) { aviso.textContent = ""; comando({ tipo: "pararLocalizar" }).catch(falhou); }
+    }
+    function ler() {
+      chamar("GET", "localizacao").then(function (o) {
+        if (saiu) return;
+        alvo = o.posicao; var r = o.rede || {};
+        if (alvo) { mapa.href = "https://www.google.com/maps/search/?api=1&query=" + alvo.latitude + "," + alvo.longitude; mapa.hidden = false; }
+        dados.replaceChildren(lista({
+          "Posição": alvo ? "± " + distancia(alvo.precisaoM) + ", lida há " + duracao(alvo.idadeSegundos) : "sem posição",
+          "Rede": (r.ssid || r.tipo || "") + (r.sinalDbm ? " (" + r.sinalDbm + " dBm)" : ""), "Bateria": o.bateriaPercentual == null ? "" : o.bateriaPercentual + "%" + (o.carregando ? ", carregando" : ""),
+          "Tela": o.telaAcesa ? "acesa" : "apagada", "Com a tela apagada": o.atendeComTelaApagada ? "continua atendendo" :
+            o.telaApagadaPausa === "horario" ? "fora do horário" + (o.telaApagadaVolta ? ", volta em " + o.telaApagadaVolta.slice(8, 10) + "/" + o.telaApagadaVolta.slice(5, 7) + " às " + o.telaApagadaVolta.slice(11) : "") :
+            o.telaApagadaPausa === "bateria" ? "em espera, bateria baixa" : "para de atender (gerencia.localizar.telaApagada)"
+        }));
+        if (chamando && !o.chamandoSegundos && Date.now() - enviadoEm > 5000) { parar(false); aviso.textContent = "O sinal parou no aparelho: alguém tocou na tela dele."; }
+        if (procurando) return;
+        if (alvo) desenhar();
+        else dica.textContent = o.permissao === "desligada" ? "A lista não deixa mostrar a posição. Dá para fazer o aparelho chamar." : o.permissao === "nao" ? "Falta a permissão de localização no aparelho. Dá para fazê-lo chamar." :
+          !o.localizacaoLigada ? "A localização está desligada no Android do aparelho." : "O aparelho ainda não achou a posição. Em lugar fechado, pode demorar.";
+      }).catch(function (e) { if (!saiu) dica.textContent = e.message; });
+    }
+    aoSair = function () {
+      saiu = true; if (vigia != null) navigator.geolocation.clearWatch(vigia);
+      removeEventListener("deviceorientation", bussola); removeEventListener("deviceorientationabsolute", bussola);
+      if (chamando) parar(true);
+    };
+    t.append(secao("Onde está", seta, longe, dica, el("div", { className: "linha" }, usar, mapa), dados),
+      secao("Fazer o aparelho chamar", el("div", { className: "grade" }, opcoes.map(function (o) { return o.no; }), maximo.no), el("div", { className: "linha" }, chama, para), aviso,
+        el("p", { className: "nota" }, "Para ao sair desta seção, ou quando alguém tocar na tela do aparelho.")));
+    ler(); relogio = setInterval(ler, 3000);
+  }
+
+  // ---------------------------------------------------------------- configuração
+  function diferenca(a, b) {
+    a = a.split("\n"); b = b.split("\n"); var i = 0, fa = a.length, fb = b.length, saida = [];
+    while (i < fa && i < fb && a[i] === b[i]) i++;
+    while (fa > i && fb > i && a[fa - 1] === b[fb - 1]) { fa--; fb--; }
+    var x = a.slice(i, fa), y = b.slice(i, fb);
+    if (x.length * y.length > 4e6) { x.forEach(function (l) { saida.push(["-", l]); }); y.forEach(function (l) { saida.push(["+", l]); }); return saida; }
+    var m = []; for (var p = x.length; p >= 0; p--) { m[p] = new Uint32Array(y.length + 1); if (p < x.length) for (var q = y.length - 1; q >= 0; q--) m[p][q] = x[p] === y[q] ? m[p + 1][q + 1] + 1 : Math.max(m[p + 1][q], m[p][q + 1]); }
+    p = 0; q = 0;
+    while (p < x.length || q < y.length) {
+      if (p < x.length && q < y.length && x[p] === y[q]) { saida.push([" ", x[p]]); p++; q++; }
+      else if (q >= y.length || (p < x.length && m[p + 1][q] >= m[p][q + 1])) saida.push(["-", x[p++]]);
+      else saida.push(["+", y[q++]]);
+    }
+    return saida;
+  }
+  function arrumado(t) { try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return t; } }
+  /** Confere no aparelho, mostra o que muda e só então aplica. */
+  function aplicar(texto, c, pronto) {
+    chamar("POST", "configuracao/conferir", { texto: texto }).then(function (r) {
+      if (!r.valida) return avisar("Configuração inválida: " + r.motivo);
+      var d = diferenca(arrumado(c.texto), arrumado(texto)), j = $("janela");
+      var mudou = d.some(function (l) { return l[0] !== " "; });
+      if (!mudou && texto === c.texto) return avisar("Nada mudou.");
+      j.replaceChildren(el("div", {}, el("h2", {}, "Conferir antes de aplicar"),
+        el("p", { className: "nota" }, r.sistemas + " sistema(s)." + (r.chavesDesconhecidas.length ? " Chaves que o app não conhece: " + r.chavesDesconhecidas.join(", ") + "." : "")),
+        c.modo !== "local" && el("p", { className: "ruim" }, "Este aparelho passa a usar a lista Local e deixa de acompanhar a do servidor, até alguém voltar para o modo Servidor."),
+        info.externo && !r.mantemServidor && el("p", { className: "ruim" }, "Esta configuração desliga o acesso pelo servidor: este aparelho sai do ar aqui assim que ela for aplicada, e só dá para voltar na rede dele."),
+        !info.externo && !r.mantemGerencia && el("p", { className: "ruim" }, "Esta configuração desliga a gerência: o painel para de responder assim que ela for aplicada."),
+        el("pre", {}, d.map(function (l) { return el("div", { className: l[0] === "+" ? "mais" : l[0] === "-" ? "menos" : "" }, l[0] + " " + l[1]); })),
+        el("div", { className: "linha" }, botao("Aplicar", function () {
+          chamar("POST", "configuracao/aplicar", { texto: texto }).then(function () { j.close(); sujo = false; avisar("Configuração aplicada."); pronto(); }).catch(falhou);
+        }), botao("Cancelar", function () { j.close(); }, "leve"))));
+      j.showModal();
+    }).catch(falhou);
+  }
+
+  function telaConfiguracao(t) {
+    chamar("GET", "configuracao").then(function (c) {
+      var editor = el("textarea", { rows: 24, value: c.texto, spellcheck: false, "aria-label": "JSON da configuração", oninput: function () { sujo = true; } });
+      var arquivo = el("input", { type: "file", accept: ".json,application/json", onchange: function () { if (arquivo.files[0]) arquivo.files[0].text().then(function (x) { editor.value = x; sujo = true; }); } });
+      var modo = el("select", {}, [["servidor", "Servidor"], ["local", "Local (editada neste aparelho)"]].map(function (x) { return el("option", { value: x[0], selected: c.modo === x[0] }, x[1]); }));
+      var url = el("input", { value: c.url, disabled: c.gerenciadaPeloMdm }), token = el("input", { type: "password", autocomplete: "off", placeholder: c.temToken ? "Definido (vazio não muda)" : "Sem token" }), nome = el("input", { value: c.nome, placeholder: c.nomeDaLista });
+      var tirar = marca("Apagar o token guardado"), versoes = el("div");
+      t.append(
+        secao("Editar o JSON", editor, el("div", { className: "linha" }, botao("Conferir e aplicar", function () { aplicar(editor.value, c, function () { abrir("Configuração"); }); }),
+          botao("Arrumar", function () { try { editor.value = JSON.stringify(JSON.parse(editor.value), null, 2); } catch (e) { avisar("JSON inválido: " + e.message); } }, "leve"),
+          botao("Baixar", function () { baixar("hubweb.json", editor.value); }, "leve")), campo("Carregar de um arquivo", arquivo)),
+        secao("De onde vem a lista", c.gerenciadaPeloMdm && el("p", { className: "nota" }, "A URL é definida pelo MDM."), campo("Origem", modo), campo("URL da lista (outro servidor apaga o token guardado)", url), campo("Token", token), tirar.no, campo("Nome deste aparelho", nome),
+          botao("Salvar", function () {
+            var o = { modo: modo.value, nome: nome.value };
+            if (!c.gerenciadaPeloMdm && url.value !== c.url) o.url = url.value;
+            if (tirar.campo.checked) o.token = ""; else if (token.value) o.token = token.value;
+            chamar("POST", "configuracao/fonte", o).then(function () { avisar("Salvo."); sujo = false; abrir("Configuração"); }).catch(falhou);
+          })),
+        secao("Versões anteriores", versoes));
+      chamar("GET", "versoes").then(function (v) {
+        versoes.append(tabela(["Quando", "Tamanho", ""], v.versoes.map(function (x) {
+          return [hora(x.em), Math.ceil(x.bytes / 1024) + " KB", botao("Comparar e voltar", function () { chamar("GET", "versoes/" + encodeURIComponent(x.id)).then(function (o) { aplicar(o.texto, c, function () { abrir("Configuração"); }); }).catch(falhou); }, "leve")];
+        })));
+      }).catch(falhou);
+    }).catch(falhou);
+  }
+
+  // Cada campo: chave, rótulo, tipo, opções ou padrão. O que não está aqui fica em "Outras chaves" e é preservado.
+  var CAMPOS = [
+    ["Básico", [["nome", "Nome", "texto"], ["urlInicial", "Endereço inicial", "texto"], ["urlPermitida", "Endereços permitidos (um por linha; vazio = o do endereço inicial)", "linhas"], ["pacote", "App do aparelho (pacote, no lugar do endereço)", "texto"], ["icone", "Ícone (URL ou texto)", "texto"], ["grupo", "Grupo", "texto"], ["pasta", "Pasta", "texto"], ["ordem", "Ordem", "numero"], ["pagina", "Página do hub", "numero"]]],
+    ["Exibição", [["motor", "Motor", "opcao", ["webview", "gecko", "auto"]], ["orientacao", "Orientação", "opcao", ["auto", "retrato", "paisagem", "retrato-sensor", "paisagem-sensor"]], ["zoom", "Zoom (%)", "numero"], ["teclado", "Teclado", "texto"], ["userAgent", "User agent", "texto"], ["sessao", "Sessão separada (nome)", "texto"], ["hub", "Aparece no hub", "sim", true], ["flutuante", "Botão flutuante", "sim", false], ["flutuanteInicial", "Flutuante já ligado", "sim", false], ["flutuanteTravado", "Flutuante não se move", "sim", false], ["flutuanteObrigatorio", "Flutuante obrigatório", "sim", false]]],
+    ["Permissões", [["permitirHttp", "Aceitar http (sem criptografia)", "sim", false], ["permitirCamera", "Câmera", "sim", false], ["permitirUpload", "Enviar arquivos", "sim", false], ["permitirDownload", "Baixar arquivos", "sim", false], ["permitirCopiarColar", "Copiar e colar", "sim", false], ["permitirLimparCache", "Botão de limpar dados", "sim", false], ["leitorCamera", "Leitor pela câmera", "sim", false], ["leitorSufixo", "Tecla depois da leitura", "opcao", ["enter", "tab", "nenhum"]], ["bloquearCaptura", "Bloquear captura de tela", "sim", false], ["autenticar", "Pedir a identificação do colaborador", "sim", false], ["medirTempo", "Medir o tempo de uso", "sim", true], ["pinValidadeMinutos", "PIN vale por (minutos)", "numero"]]]
+  ];
+  function telaSistemas(t) {
+    chamar("GET", "configuracao").then(function (c) {
+      var raiz;
+      try { raiz = JSON.parse(c.texto || "{}"); } catch (e) { return t.append(secao("Sistemas", el("p", {}, "O JSON atual não pôde ser lido: " + e.message))); }
+      var direto = Array.isArray(raiz), apps = direto ? raiz : (raiz.apps = raiz.apps || []), area = el("div");
+      function guardar() { sujo = true; mostrar(); }
+      function mostrar() {
+        area.replaceChildren(tabela(["Sistema", "Endereço", ""], apps.map(function (a, i) {
+          return [a.nome, a.pacote || a.urlInicial, el("div", { className: "linha" }, botao("Editar", function () { editar(i); }, "leve"),
+            botao("↑", function () { apps.splice(i - 1, 0, apps.splice(i, 1)[0]); guardar(); }, "leve"), botao("Copiar", function () { var n = JSON.parse(JSON.stringify(a)); n.nome += " (cópia)"; apps.splice(i + 1, 0, n); guardar(); editar(i + 1); }, "leve"),
+            botao("Remover", function () { if (confirm("Remover " + a.nome + "?")) { apps.splice(i, 1); guardar(); } }, "leve"))];
+        })));
+        [].forEach.call(area.querySelectorAll("tbody tr:first-child button"), function (b) { if (b.textContent === "↑") b.disabled = true; });
+      }
+      function editar(i) {
+        var novo = i == null, a = novo ? {} : apps[i], leitores = [], conhecidas = { pin: 1, pinSha256: 1 }, partes = [];
+        CAMPOS.forEach(function (g) {
+          partes.push(el("details", { open: g[0] === "Básico" }, el("summary", {}, g[0]), el("div", { className: "grade" }, g[1].map(function (f) {
+            var k = f[0], v = a[k], e, m; conhecidas[k] = 1;
+            if (f[2] === "sim") { m = marca(f[1], v == null ? f[3] : v); leitores.push([k, function () { return m.campo.checked === f[3] && v == null ? undefined : m.campo.checked; }]); return m.no; }
+            if (f[2] === "linhas") { e = el("textarea", { rows: 3, value: (Array.isArray(v) ? v : v ? [v] : []).join("\n") }); leitores.push([k, function () { var l = e.value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean); return l.length ? (typeof v === "string" && l.length === 1 ? l[0] : l) : undefined; }]); }
+            else if (f[2] === "opcao") { e = el("select", {}, [el("option", { value: "" }, "Padrão")].concat((v == null || f[3].indexOf(v) >= 0 ? f[3] : f[3].concat(v)).map(function (x) { return el("option", { value: x, selected: x === v }, x); }))); leitores.push([k, function () { return e.value || undefined; }]); }
+            else { e = el("input", { type: f[2] === "numero" ? "number" : "text", value: v == null ? "" : v }); leitores.push([k, function () { return e.value.trim() === "" ? undefined : f[2] === "numero" ? Number(e.value) : e.value.trim(); }]); }
+            return campo(f[1], e);
+          }))));
+        });
+        var resto = {}; Object.keys(a).forEach(function (k) { if (!conhecidas[k]) resto[k] = a[k]; });
+        var outras = el("textarea", { rows: 8, value: JSON.stringify(resto, null, 2), spellcheck: false }), temPin = !!(a.pin || a.pinSha256);
+        var pin = el("input", { type: "password", autocomplete: "new-password", placeholder: temPin ? "Definido (vazio não muda)" : "Sem PIN" }), semPin = marca("Tirar o PIN");
+        var j = $("janela");
+        function salvar(hash) {
+          var extra; try { extra = JSON.parse(outras.value || "{}"); if (!extra || typeof extra !== "object" || Array.isArray(extra)) throw new Error("precisa ser um objeto { }"); } catch (e) { return avisar("Outras chaves: " + e.message); }
+          var valores = {}; leitores.forEach(function (l) { valores[l[0]] = l[1](); });
+          if (!valores.nome || !(valores.urlInicial || valores.pacote)) return avisar("Informe o nome e o endereço inicial (ou o pacote).");
+          if (apps.some(function (x, n) { return n !== i && x.nome === valores.nome; }) && !confirm("Já há um sistema com esse nome. Continuar?")) return;
+          var pronto = {}; // as chaves que já existiam continuam na mesma ordem
+          Object.keys(a).forEach(function (k) { var v = k in valores ? valores[k] : k === "pin" || k === "pinSha256" ? (semPin.campo.checked || hash ? undefined : a[k]) : extra[k]; if (v !== undefined) pronto[k] = v; });
+          Object.keys(valores).forEach(function (k) { if (valores[k] !== undefined) pronto[k] = valores[k]; });
+          Object.keys(extra).forEach(function (k) { pronto[k] = extra[k]; });
+          if (hash) pronto.pinSha256 = hash;
+          if (novo) apps.push(pronto); else apps[i] = pronto;
+          j.close(); guardar();
+        }
+        j.replaceChildren(el("h2", {}, novo ? "Novo sistema" : a.nome), el("div", {}, partes), el("details", {}, el("summary", {}, "PIN"), campo("Novo PIN (vai para a lista como hash)", pin), temPin && semPin.no),
+          el("details", {}, el("summary", {}, "Outras chaves (JSON)"), outras),
+          el("div", { className: "linha" }, botao("Guardar", function () { if (pin.value) chamar("POST", "resumo", { texto: pin.value }).then(function (o) { salvar(o.hash); }).catch(falhou); else salvar(null); }), botao("Cancelar", function () { j.close(); }, "leve")));
+        j.showModal();
+      }
+      mostrar();
+      t.append(secao("Sistemas", el("p", { className: "nota" }, "As mudanças só chegam ao app em “Conferir e aplicar”."), area,
+        el("div", { className: "linha" }, botao("Novo sistema", function () { editar(null); }, "leve"), botao("Conferir e aplicar", function () { aplicar(JSON.stringify(raiz, null, 2), c, function () { abrir("Sistemas"); }); }),
+          botao("Baixar o JSON", function () { baixar("hubweb.json", JSON.stringify(raiz, null, 2)); }, "leve"))));
+    }).catch(falhou);
+  }
+
+  function telaVariaveis(t) {
+    function ler() { chamar("GET", "variaveis").then(function (o) { t.replaceChildren(secao("Variáveis", el("p", { className: "nota" }, "As que só ficam no aparelho aparecem sem o valor. Para mudar uma, use o comando “Definir uma variável”."), tabela(["Nome", "Valor", "Sistema", "Origem", "Desde"], o.variaveis.map(function (v) { return [v.nome, v.valor == null ? "(oculto)" : v.valor, v.sistema, v.fonte, hora(v.desde)]; })))); }).catch(falhou); }
+    ler(); relogio = setInterval(ler, 10000);
+  }
+
+  function telaRotinas(t) {
+    chamar("GET", "rotinas").then(function (o) {
+      var e = el("textarea", { rows: 16, value: JSON.stringify(o.rotinas, null, 2), spellcheck: false, "aria-label": "Rotinas em JSON", oninput: function () { sujo = true; } });
+      t.append(secao("Rotinas deste aparelho", el("p", { className: "nota" }, "Somam-se às da lista e continuam quando ela muda. Mesmo formato de automacao.rotinas."), e, el("div", { className: "linha" },
+        botao("Salvar", function () { var r; try { r = JSON.parse(e.value || "[]"); } catch (x) { return avisar("JSON inválido: " + x.message); } chamar("PUT", "rotinas", { rotinas: r }).then(function () { sujo = false; avisar("Rotinas salvas."); }).catch(falhou); }),
+        botao("Inserir um exemplo", function () { var r; try { r = JSON.parse(e.value || "[]"); } catch (x) { r = []; } r.push({ id: "reiniciar-noite", tipo: "reiniciarApp", diario: "03:00", somenteOcioso: true }); e.value = JSON.stringify(r, null, 2); sujo = true; }, "leve"))),
+        secao("Da lista", el("p", {}, o.daLista.join(", ") || "Nenhuma.")));
+    }).catch(falhou);
+  }
+
+  function telaHistorico(t) {
+    var filtro = el("input", { placeholder: "Filtrar", "aria-label": "Filtrar" }), n = el("select", { "aria-label": "Quantas linhas" }, [200, 500, 1000].map(function (x) { return el("option", { value: x }, x + " linhas"); })), texto = el("pre");
+    function ler() { chamar("GET", "historico?n=" + n.value + "&filtro=" + encodeURIComponent(filtro.value)).then(function (o) { texto.textContent = o.linhas.join("\n") || "Nada no histórico."; }).catch(falhou); }
+    var espera; filtro.oninput = function () { clearTimeout(espera); espera = setTimeout(ler, 300); }; n.onchange = ler;
+    t.append(secao("Histórico", el("div", { className: "linha" }, filtro, n, botao("Atualizar", ler, "leve"), botao("Baixar", function () { baixar("historico.txt", texto.textContent); }, "leve")), texto)); ler();
+  }
+
+  function telaArquivos(t) {
+    var apk = el("input", { type: "file", accept: ".apk" }), img = el("input", { type: "file", accept: "image/*" }), nome = el("input", { placeholder: "logo.png" }), midias = el("div"), recado = el("p", { className: "nota" });
+    img.onchange = function () { if (img.files[0]) nome.value = img.files[0].name.replace(/[^A-Za-z0-9._-]/g, "-"); };
+    function ler() { chamar("GET", "midias").then(function (o) { midias.replaceChildren(tabela(["No JSON", "Tamanho", ""], o.midias.map(function (m) { return ["arquivo:" + m.nome, Math.ceil(m.bytes / 1024) + " KB", botao("Apagar", function () { if (confirm("Apagar " + m.nome + "?")) chamar("DELETE", "midias/" + encodeURIComponent(m.nome)).then(ler).catch(falhou); }, "leve")]; }))); }).catch(falhou); }
+    var b = botao("Enviar e instalar", function () {
+      if (!apk.files[0]) return avisar("Escolha o APK.");
+      if (!confirm("Instalar " + apk.files[0].name + " neste aparelho? O app reinicia no fim.")) return;
+      b.disabled = true; recado.textContent = "Enviando…";
+      chamar("PUT", "app", apk.files[0]).then(function () { recado.textContent = "Entregue ao Android. Sem device owner, alguém precisa confirmar na tela do aparelho."; }).catch(function (e) { recado.textContent = e.message; }).then(function () { b.disabled = false; });
+    });
+    var gecko = el("div");
+    function lerGecko() {
+      chamar("GET", "estado").then(function (o) {
+        var g = o.aparelho.gecko, baixando = g.baixandoPercentual != null;
+        function mandar(tipo) { return function () { if (tipo === "removerGecko" && !baixando && !confirm("Remover o Gecko? Os sistemas passam a abrir no WebView, e o app reinicia se o motor estiver em uso.")) return; chamar("POST", "comandos", { tipo: tipo }).then(function (r) { avisar(r.resultados[0].resultado); setTimeout(lerGecko, 2000); }).catch(falhou); }; }
+        gecko.replaceChildren(lista({ "Situação": resumoGecko(g), "Memória livre": g.espacoLivreMb != null ? g.espacoLivreMb + " MB" : null, "Mínimo para baixar": g.espacoMinimoMb != null ? g.espacoMinimoMb + " MB" : null, "Regra da lista": g.instalar === true ? "manter instalado" : g.instalar === false ? "não permitir" : null, "Última falha": g.erro }));
+        if (!g.embutido && g.compativel && g.espacoMinimoMb != null) gecko.append(botao(baixando ? "Cancelar o download" : g.instalado ? "Remover" : "Baixar e instalar", mandar(baixando || g.instalado ? "removerGecko" : "instalarGecko")));
+        if (baixando && gecko.isConnected) setTimeout(lerGecko, 3000);
+      }).catch(falhou);
+    }
+    lerGecko();
+    var gerar = el("div");
+    chamar("GET", "app").then(function (o) {
+      if (o.regra === "bloquear") return gerar.append(el("p", { className: "nota" }, "A lista não permite (seguranca.gerarApk)."));
+      var token = marca("Incluir o token e a chave de assinatura", false), estado = el("p", { className: "nota", role: "status" });
+      var g = botao("Gerar e baixar", function () {
+        var leva = token.campo.checked;
+        if (!confirm((leva ? "Quem tiver o arquivo consegue ler o token e a chave de assinatura. " : "") + (o.modo === "local" ? "O JSON vai inteiro, com as senhas e os tokens escritos nele. " : "") + "Gerar o APK?")) return;
+        g.disabled = true; estado.textContent = "Gerando e baixando… pode levar alguns minutos.";
+        chamar("POST", "app/gerar", { incluirToken: leva }, true).then(function (b) { salvar(o.arquivo, b); estado.textContent = "Pronto: " + o.arquivo + " (" + Math.ceil(b.size / 1048576) + " MB)."; }).catch(function (e) { estado.textContent = e.message; }).then(function () { g.disabled = false; });
+      });
+      gerar.append(lista({ Leva: o.modo === "local" ? "o JSON deste aparelho" : o.url }));
+      if (o.temToken && o.regra === "permitir") gerar.append(token.no);
+      if (o.temToken && o.regra === "semToken") gerar.append(el("p", { className: "nota" }, "A lista não permite incluir o token."));
+      if (o.tokenNoApp) gerar.append(el("p", { className: "nota" }, "Este é o app da empresa: o endereço e o token dela vão no APK mesmo sem marcar a opção."));
+      gerar.append(g, estado);
+    }).catch(function (e) { gerar.append(el("p", { className: "nota" }, e.message)); });
+    t.append(secao("Motor Gecko", el("p", { className: "nota" }, "O navegador próprio do HubWeb. No app padrão, é baixado à parte (cerca de 90 MB)."), gecko), secao("Instalar uma versão", el("p", { className: "nota" }, "Só entra um APK do HubWeb com a mesma assinatura e versão igual ou mais nova."), campo("APK", apk), b, recado),
+      secao("Gerar um APK com esta configuração", el("p", { className: "nota" }, "O instalador do HubWeb já configurado como este aparelho. Vale na primeira abertura, em aparelho sem configuração, e a pessoa confirma o endereço na tela."), gerar),
+      secao("Imagens para o JSON", el("div", { className: "grade" }, campo("Imagem", img), campo("Nome no aparelho", nome)), botao("Enviar", function () { if (!img.files[0] || !nome.value) return avisar("Escolha a imagem."); chamar("PUT", "midias/" + encodeURIComponent(nome.value), img.files[0]).then(function () { avisar("Imagem guardada."); ler(); }).catch(falhou); }), midias)); ler();
+  }
+
+  function telaAcesso(t) {
+    var tokens = el("div"), nome = el("input"), nivel = el("select", {}, NIVEIS.map(function (x) { return el("option", { value: x }, x); })), dias = el("input", { type: "number", min: 0, placeholder: "0 = não vence" }), novo = el("p"), auditoria = el("pre");
+    function ler() {
+      chamar("GET", "tokens").then(function (o) { tokens.replaceChildren(tabela(["Nome", "Perfil", "Vence", "Situação", ""], o.tokens.map(function (k) { return [k.nome, k.perfil, k.ate ? hora(k.ate) : "nunca", k.revogado ? "revogado" : k.vencido ? "vencido" : k.daLista ? "da lista" : "deste aparelho", k.revogado ? null : botao("Revogar", function () { if (confirm("Revogar " + k.nome + "?")) chamar("DELETE", "tokens/" + encodeURIComponent(k.nome)).then(ler).catch(falhou); }, "leve")]; }))); }).catch(falhou);
+      chamar("GET", "auditoria").then(function (o) { auditoria.textContent = o.linhas.join("\n") || "Nada ainda."; }).catch(falhou);
+    }
+    t.append(secao("Tokens da API", tokens, el("div", { className: "grade" }, campo("Nome", nome), campo("Perfil", nivel), campo("Vale por (dias)", dias)), botao("Criar token", function () {
+      chamar("POST", "tokens", { nome: nome.value, perfil: nivel.value, dias: Number(dias.value) || 0 }).then(function (o) { novo.replaceChildren(o.aviso + " ", el("code", {}, o.token)); nome.value = ""; ler(); }).catch(falhou);
+    }), novo), secao("Quem fez o quê", auditoria)); ler();
+  }
+
+  function telaDocs(t) {
+    chamar("GET", "documentos").then(function (o) {
+      var texto = el("pre"), qual = el("select", { "aria-label": "Documento", onchange: ler }, o.documentos.map(function (d) { return el("option", {}, d); }));
+      function ler() { chamar("GET", "documentos/" + encodeURIComponent(qual.value)).then(function (d) { texto.textContent = d.texto; texto.scrollTop = 0; }).catch(falhou); }
+      t.append(secao("Documentação", el("div", { className: "linha" }, qual, botao("Baixar", function () { baixar(qual.value + (qual.value.indexOf("Exemplo") === 0 ? ".json" : ".md"), texto.textContent); }, "leve")), texto)); ler();
+    }).catch(falhou);
+  }
+
+  // ---------------------------------------------------------------- entrada
+  $("formEntrada").onsubmit = function (ev) {
+    ev.preventDefault(); $("erro").textContent = "";
+    chamar("POST", "entrar", { usuario: $("usuario").value, senha: $("senha").value, codigo: $("codigo").value }).then(function (o) {
+      sessao = o.sessao; try { sessionStorage.setItem("sessao", sessao); } catch (e) {}
+      $("senha").value = $("codigo").value = ""; entrou(o);
+    }).catch(function (e) { $("erro").textContent = e.message; });
+  };
+  $("sair").onclick = function () { chamar("POST", "sair", {}).catch(function () {}).then(fechar); };
+  window.addEventListener("beforeunload", function (e) { if (sujo) e.preventDefault(); });
+  $("todos").onclick = function () { if (!sujo || confirm("Há mudanças que não foram aplicadas. Sair?")) { sujo = false; voltar(); } };
+  try { sessao = sessionStorage.getItem("sessao"); } catch (e) {}
+  chamar("GET", "info").then(function (o) {
+    info = o; pintar(); $("linhaCodigo").hidden = !o.pedeCodigo;
+    if (o.externo) { $("todos").hidden = false; if (!sessao) return voltar(); }
+    if (sessao) chamar("GET", "eu").then(entrou).catch(function () {}); 
+  }).catch(function (e) { $("erro").textContent = e.message; });
+})();
+</script>
+</body>
+</html>

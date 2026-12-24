@@ -196,6 +196,15 @@ class Autenticacao(
         Autenticacao.atual = null
         // Sem colaborador lembrado, o que a entrada anterior gravou (token) não vale mais.
         if (prefs.colaboradorLembrado.isEmpty()) variaveis.limparAutenticacao()
+        Injetor.saiu() // o que a entrada anterior gravou nos sistemas não sobrevive ao reinício do app
+    }
+
+    /** Chamado quando o colaborador deixa de estar identificado: quem ouve descarta os sistemas dele e chama [Injetor.saiu]. */
+    var aoSair: (() -> Unit)? = null
+
+    private fun esquecer() {
+        variaveis.limparAutenticacao()
+        aoSair?.invoke() ?: Injetor.saiu()
     }
 
     val config: AutenticacaoConfig? get() = repo.autenticacao
@@ -265,6 +274,7 @@ class Autenticacao(
                 guardarLembranca(c, col, sistema)
                 variaveis.limparAutenticacao()
                 gravarVariaveis(c, resultado.resposta, deveLembrar(c, sistema))
+                Injetor.entrou(ctx, resultado.resposta)
                 AppLog.historico("autenticação → entrou: ${col.nome} ($codigo)" + (if (sistema != null) " em $sistema" else ""))
                 telemetry.sendEvent("entrada", sistema.orEmpty(), col.login ?: codigo, "autenticacao", null, null, null, dadosEvento(col))
                 aoTerminar(true)
@@ -389,6 +399,7 @@ class Autenticacao(
                         is Resultado.Recusado -> { prefs.colaboradorLembrado = ""; variaveis.limparAutenticacao(); AppLog.historico("autenticação → lembrança recusada pelo servidor ($cod)") }
                         is Resultado.Aceito -> {
                             gravarVariaveis(c, r.resposta, true) // token novo, se o servidor mandou
+                            injetar = r.resposta
                             aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde, expiraEm(r.resposta).takeIf { it > 0 } ?: col.expira), true)
                         }
                         is Resultado.Falha -> aplicarLembranca(col, false) // servidor fora do ar: não tira o acesso de quem já estava identificado
@@ -398,10 +409,15 @@ class Autenticacao(
         } else aplicarLembranca(col, false)
     }
 
+    /** Resposta da revalidação, à espera de o colaborador lembrado voltar a valer. */
+    private var injetar: JSONObject? = null
+
     private fun aplicarLembranca(col: Colaborador, revalidado: Boolean) {
         if (colaborador != null) return
         colaborador = col
         atual = col
+        Injetor.entrou(ctx, injetar)
+        injetar = null
         restaurada = true
         AppLog.historico("autenticação → lembrado: ${col.nome} (${col.codigo})" + if (revalidado) ", conferido no servidor" else "")
         telemetry.sendEvent("entrada", "", col.login ?: col.codigo, "autenticacao", null, null, null, dadosEvento(col).put("lembrado", true).put("revalidado", revalidado))
@@ -415,7 +431,7 @@ class Autenticacao(
         erro = null
         restaurada = false
         prefs.colaboradorLembrado = "" // saiu: não lembra mais
-        variaveis.limparAutenticacao()
+        esquecer()
         AppLog.historico("autenticação → saiu: ${col.nome} ($motivo)")
         telemetry.sendEvent("saida", "", col.login ?: col.codigo, "autenticacao", null, null, null, dadosEvento(col).put("motivo", motivo))
     }
@@ -425,7 +441,7 @@ class Autenticacao(
         if (colaborador == null) { restaurar(); return false }
         val col = colaborador ?: return false
         val c = config
-        if (c == null) { colaborador = null; atual = null; variaveis.limparAutenticacao(); return false } // a lista tirou o bloco: ninguém mais é exigido
+        if (c == null) { colaborador = null; atual = null; esquecer(); return false } // a lista tirou o bloco: ninguém mais é exigido
         if (col.expira > 0 && Relogio.agora() >= col.expira) { sair("token_vencido"); return true }
         if (c.sessaoMinutos > 0 && Relogio.agora() - col.desde >= c.sessaoMinutos * 60_000L) { sair("sessao"); return true }
         if (c.inatividadeMinutos > 0 && parado >= c.inatividadeMinutos * 60_000L) { sair("inatividade"); return true }
@@ -537,12 +553,11 @@ fun EntradaScreen(
     auth: Autenticacao,
     onScan: () -> Unit,
     onEntrar: (String, String) -> Unit,
-    verify: (String) -> String?,
-    hasPassword: () -> Boolean,
+    acesso: AcessoConfiguracoes,
     onSettings: () -> Unit,
 ) {
     var askPassword by remember { mutableStateOf(false) }
-    val openSettings = { if (hasPassword()) askPassword = true else onSettings() }
+    val openSettings = { if (acesso.pede) askPassword = true else onSettings() }
     val ap = repo.aparencia
     val logo = repo.logo
     var taps by remember { mutableStateOf(0) }
@@ -585,10 +600,7 @@ fun EntradaScreen(
         }
     }
     if (askPassword) {
-        PasswordDialog(
-            title = "Configurações", verify = verify,
-            onOk = { askPassword = false; onSettings() }, onDismiss = { askPassword = false },
-        )
+        AcessoDialog(acesso, etiqueta = true, onOk = { askPassword = false; onSettings() }, onDismiss = { askPassword = false })
     }
 }
 

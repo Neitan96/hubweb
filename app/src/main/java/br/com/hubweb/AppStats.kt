@@ -76,6 +76,12 @@ object AppStats {
         visivel = v
     }
 
+    /** O acumulado até agora, sem recomeçar a conta. */
+    fun verUso(): Uso {
+        acumular()
+        return Uso(SystemClock.elapsedRealtime() - periodoDesde, LinkedHashMap(ms), LinkedHashMap(aberturas))
+    }
+
     /** Tira o acumulado até agora e recomeça do zero. */
     fun retirarUso(): Uso {
         acumular()

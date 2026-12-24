@@ -176,6 +176,8 @@ class Variaveis(private val prefs: Prefs) {
         enviarEvento(vencidas.map { Triple(it.value, it.value.valor, it.value.valor) }, "periodico")
     }
 
+    fun daAutenticacao(nome: String) = states.values.any { it.variavel == nome && it.fonte == "autenticacao" }
+
     /** Apaga o que o sistema gravou (cache e cookies dele foram limpos): cada usuário vira logout. */
     fun limparItem(item: AppItem, fonte: String) {
         item.capturas.forEachIndexed { idx, _ -> report(item, idx, "", fonte) }
@@ -193,6 +195,13 @@ class Variaveis(private val prefs: Prefs) {
         states.clear()
         enviadoEm.clear()
         save()
+    }
+
+    /** Comando `apagarVariaveis`: todas, menos as da identificação do colaborador (essas saem com `encerrarSessao`). */
+    fun limparMenosAutenticacao(): Int {
+        val chaves = states.keys.filter { !it.startsWith(PREFIXO_AUTH) }
+        chaves.forEach { remover(it, "comando") }
+        return chaves.size
     }
 
     private fun save() {

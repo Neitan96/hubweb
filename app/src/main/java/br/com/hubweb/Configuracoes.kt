@@ -64,8 +64,6 @@ import java.util.Locale
 
 private val ABAS = listOf("Resumo", "Conexão", "Segurança", "Sistemas", "Variáveis", "Suporte")
 
-private enum class Nivel { OK, ATENCAO, ERRO, NEUTRO }
-
 /** Ações das Configurações que só a tela principal sabe fazer. */
 class AcoesConfiguracoes(
     val salvar: () -> Unit,
@@ -89,6 +87,8 @@ fun SettingsScreen(
     updater: AppUpdater,
     notif: Notificacoes,
     guarda: Guarda,
+    acesso: AcessoConfiguracoes,
+    gerencia: GerenciaServico,
     acoes: AcoesConfiguracoes,
 ) {
     var aba by remember { mutableIntStateOf(0) }
@@ -142,16 +142,26 @@ fun SettingsScreen(
             when (aba) {
                 0 -> AbaResumo(prefs, repo, telemetry, tips, updater, notif, guarda, acoes)
                 1 -> {
+                    CartaoFonte(prefs, repo, acesso, acoes.lerCodigo)
                     AbaConexao(
                         prefs, url, { url = it }, urlOk, token, { token = it }, chave, { chave = it }, nome, { nome = it }, acoes,
                     )
                 }
-                2 -> AbaSeguranca(
-                    prefs, repo, guarda, redeIlegivel, { redeIlegivel = it }, semLocalizacao, { semLocalizacao = it }, kiosk, { kiosk = it },
-                )
+                2 -> {
+                    AbaSeguranca(
+                        prefs, repo, guarda, acesso, redeIlegivel, { redeIlegivel = it }, semLocalizacao, { semLocalizacao = it }, kiosk, { kiosk = it },
+                    )
+                    CartaoTotp(prefs, repo, acesso)
+                }
                 3 -> AbaSistemas(repo, acoes)
                 4 -> AbaVariaveis(repo, tracker)
-                else -> AbaSuporte(repo, telemetry, updater, acoes)
+                else -> {
+                    AbaSuporte(repo, telemetry, updater, acoes)
+                    CartaoLentidao()
+                    CartaoGecko(prefs, repo)
+                    CartaoGerencia(prefs, repo, gerencia)
+                    CartaoApk(prefs, repo, acesso)
+                }
             }
         }
         // Só aparece quando há o que salvar, em qualquer aba.
@@ -168,91 +178,6 @@ fun SettingsScreen(
         onOk = { descartar = false; acoes.fechar() }, onCancel = { descartar = false },
     )
 }
-
-// ---------------------------------------------------------------- peças
-
-@Composable
-private fun Cartao(titulo: String, conteudo: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(titulo, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            conteudo()
-        }
-    }
-}
-
-@Composable
-private fun Nota(texto: String, erro: Boolean = false) {
-    Text(
-        texto, style = MaterialTheme.typography.bodySmall,
-        color = if (erro) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-/** Uma linha de estado: bolinha da cor do nível, o assunto e o que está acontecendo. */
-@Composable
-private fun Estado(nivel: Nivel, assunto: String, detalhe: String) {
-    val cor = when (nivel) {
-        Nivel.OK -> Color(0xFF2E7D32)
-        Nivel.ATENCAO -> Color(0xFFB26A00)
-        Nivel.ERRO -> MaterialTheme.colorScheme.error
-        Nivel.NEUTRO -> MaterialTheme.colorScheme.outline
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(12.dp).background(cor, CircleShape))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(assunto, style = MaterialTheme.typography.bodyLarge)
-            Nota(detalhe)
-        }
-    }
-}
-
-@Composable
-private fun Chave(titulo: String, detalhe: String, ligada: Boolean, habilitada: Boolean, aoMudar: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-            Text(titulo)
-            Nota(detalhe)
-        }
-        Switch(checked = ligada, onCheckedChange = aoMudar, enabled = habilitada)
-    }
-}
-
-@Composable
-private fun Acao(texto: String, habilitada: Boolean = true, aoClicar: () -> Unit) {
-    OutlinedButton(onClick = aoClicar, Modifier.fillMaxWidth(), enabled = habilitada) { Text(texto) }
-}
-
-@Composable
-private fun Confirmacao(titulo: String, texto: String, ok: String, onOk: () -> Unit, onCancel: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text(titulo) },
-        text = { Text(texto) },
-        confirmButton = { TextButton(onClick = onOk) { Text(ok) } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancelar") } },
-    )
-}
-
-/** Janela com texto longo (histórico, telemetria), com botão de copiar. */
-@Composable
-private fun TextoLongo(titulo: String, texto: String, onFechar: () -> Unit) {
-    val area = LocalClipboardManager.current
-    AlertDialog(
-        onDismissRequest = onFechar,
-        title = { Text(titulo) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(texto, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
-            }
-        },
-        confirmButton = { TextButton(onClick = onFechar) { Text("Fechar") } },
-        dismissButton = { TextButton(onClick = { area.setText(AnnotatedString(texto)) }) { Text("Copiar") } },
-    )
-}
-
-private fun quando(ms: Long) = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(ms))
 
 // ---------------------------------------------------------------- abas
 
@@ -274,16 +199,16 @@ private fun AbaResumo(
         val erro = repo.error
         Estado(
             when {
-                prefs.configUrl.isBlank() -> Nivel.ERRO
+                !prefs.temFonte -> Nivel.ERRO
                 erro != null -> if (repo.lastUpdate > 0) Nivel.ATENCAO else Nivel.ERRO
                 repo.lastUpdate > 0 -> Nivel.OK
                 else -> Nivel.ATENCAO
             },
             "Lista",
             when {
-                prefs.configUrl.isBlank() -> "Informe a URL na aba Conexão."
+                !prefs.temFonte -> "Informe a URL na aba Conexão."
                 repo.loading -> "Atualizando…"
-                else -> (if (repo.lastUpdate > 0) "Atualizada em ${quando(repo.lastUpdate)} · ${repo.items.size} sistema(s)" else "Ainda sem cache") +
+                else -> (if (prefs.modoLocal) "JSON deste aparelho. " else "") + (if (repo.lastUpdate > 0) "Atualizada em ${quando(repo.lastUpdate)} · ${repo.items.size} sistema(s)" else "Ainda sem cache") +
                     (erro?.let { "\nÚltimo erro: $it" } ?: "")
             },
         )
@@ -292,22 +217,36 @@ private fun AbaResumo(
             if (tel == null) Nivel.NEUTRO else Nivel.OK, "Telemetria",
             if (tel == null) "Desligada" else
                 "A cada ${tel.frequenciaSegundos} s para ${tel.url.substringAfter("://").substringBefore('/')}\n" +
-                    (telemetry.status ?: "Aguardando o primeiro envio"),
+                    (telemetry.status ?: "Aguardando o primeiro envio") + resumoResposta(tel, prefs),
         )
+        Cobertura.resumo?.let { Estado(Nivel.OK, "Mapa de falhas do Wi-Fi", it) }
         val n = repo.notificacoes
         Estado(
             if (n?.url != null && n.ativo) Nivel.OK else Nivel.NEUTRO, "Notificações",
             if (n?.url != null && n.ativo) "A cada ${n.frequenciaSegundos} s\n${notif.status ?: "Aguardando a primeira consulta"}" else "Desligadas",
         )
         val conversa = repo.conversa
-        Estado(
-            if (conversa != null) Nivel.OK else Nivel.NEUTRO, "Conversa",
-            if (conversa == null) "Desligada" else listOfNotNull(
-                conversa.senhaSha256?.let { DeviceInfo.ipv4()?.let { ip -> "Rede local: http://$ip:${conversa.porta}" } ?: "Rede local: sem rede" },
-                Conversa.atual?.estadoServidor,
-            ).joinToString("\n"),
-        )
+        if (conversa == null) Estado(Nivel.NEUTRO, "Conversa", "Desligada")
+        else {
+            fun canais(quais: List<CanalConfig>) = if (conversa.canais.size > 1) "\nCanais: ${quais.joinToString(", ") { it.nome }}" else ""
+            val locais = conversa.canais.filter { it.local }
+            Estado(
+                if (locais.isEmpty()) Nivel.NEUTRO else if (Conversa.atual?.erro != null) Nivel.ATENCAO else Nivel.OK, "Conversa na rede local",
+                if (locais.isEmpty()) "Desligada" else (Conversa.atual?.erro ?: DeviceInfo.ipv4()?.let { ip -> "http://$ip:${conversa.porta}" } ?: "Sem rede") + canais(locais),
+            )
+            val remotos = conversa.canais.filter { it.servidor != "nao" }
+            Estado(
+                if (remotos.isEmpty()) Nivel.NEUTRO else if (Conversa.atual?.servidorConectado == true) Nivel.OK else Nivel.ATENCAO, "Conversa pelo servidor",
+                if (remotos.isEmpty()) "Desligada" else (Conversa.atual?.estadoServidor?.removePrefix("Servidor: ") ?: "Sem conexão") + canais(remotos),
+            )
+        }
         if (notif.errosCondicionais.isNotEmpty()) Nota(notif.errosCondicionais.joinToString("\n") { "Condicional ignorada: $it" }, erro = true)
+        if (!prefs.modoLocal && prefs.configUrl.isNotBlank() && prefs.chaveLista.isEmpty()) {
+            Estado(
+                Nivel.ATENCAO, "Assinatura da lista",
+                "Desligada: o aparelho aceita qualquer lista que chegue da URL. Defina a chave de assinatura (Conexão) para recusar listas adulteradas.",
+            )
+        }
         Estado(
             if (updater.disponivel) Nivel.ATENCAO else Nivel.OK, "Aplicativo",
             "Versão ${updater.versaoInstalada} (código ${updater.codigoInstalado}), ${AppUpdater.nomeVariante(updater.geckoInstalado)}\n" +
@@ -324,13 +263,13 @@ private fun AbaResumo(
     Cartao("Ações rápidas") {
         Acao("Atualizar lista e dicas", !repo.loading && !tips.loading) { acoes.atualizar() }
         if (updater.disponivel) Acao("Atualizar o app agora", !updater.baixando) { updater.instalar() }
-        else if (updater.ativo || updater.urgente) {
+        if (updater.ativo || updater.urgente) {
             Acao("Verificar atualização do app", !updater.verificando && !updater.baixando) { updater.verificar(force = true) }
         }
         if (repo.telemetria != null) Acao("Enviar telemetria agora") { telemetry.enviarAgora() }
     }
     Cartao("Regras em vigor") {
-        Nota("Atualização automática. Lista: ${regraTexto(repo.atualizacao.lista)}. Dicas: ${regraTexto(repo.atualizacao.dicas)}. App: ${regraTexto(repo.atualizacao.app)}.")
+        Nota("Atualização automática. Lista: ${regraTexto(repo.atualizacao.lista, true)}. Dicas: ${regraTexto(repo.atualizacao.dicas)}. App: ${regraTexto(repo.atualizacao.app)}.")
         Nota("Inatividade: " + (if (repo.timeoutMin > 0) "volta ao hub após ${repo.timeoutMin} min" else "desligada") + " (sistemas.inatividadeMinutos).")
         Nota("Sistemas mantidos abertos: ${repo.sistemasAbertos} (RAM: ${repo.ramMb} MB; sistemas.abertos).")
         Nota(
@@ -389,7 +328,7 @@ private fun AbaConexao(
 
 @Composable
 private fun AbaSeguranca(
-    prefs: Prefs, repo: ConfigRepo, guarda: Guarda,
+    prefs: Prefs, repo: ConfigRepo, guarda: Guarda, acesso: AcessoConfiguracoes,
     redeIlegivel: Boolean, onRede: (Boolean) -> Unit,
     semLocalizacao: Boolean, onLocalizacao: (Boolean) -> Unit,
     kiosk: Boolean, onKiosk: (Boolean) -> Unit,
@@ -415,7 +354,7 @@ private fun AbaSeguranca(
     }
     val seg = repo.seguranca
     Cartao("Regras da lista") {
-        Nota(if (prefs.hasPassword) "A senha destas configurações vem da lista." else "A lista ainda não trouxe senha: as configurações ficam abertas.", erro = !prefs.hasPassword)
+        Nota(if (acesso.pede) "A senha destas configurações vem da lista." else "A lista ainda não trouxe senha: as configurações ficam abertas.", erro = !acesso.pede)
         val redes = seg?.redes
         Nota(if (redes == null) "Rede permitida: a lista não define." else "Rede atual: ${guarda.redeTexto}")
         if (redes != null) {
@@ -472,6 +411,7 @@ private fun AbaSistemas(repo: ConfigRepo, acoes: AcoesConfiguracoes) {
                         item.pasta?.let { "pasta $it" },
                         item.sessao?.let { "sessão $it" },
                         "teclado ${Teclado.modo(item)}".takeIf { Teclado.modo(item) != Teclado.LIVRE },
+                        "bloqueio ${item.tecladoBloqueio}".takeIf { Teclado.modo(item) == Teclado.BLOQUEADO },
                         "${item.capturas.size} captura(s)".takeIf { item.capturas.isNotEmpty() },
                         "pede PIN".takeIf { item.pinSha256 != null },
                     ).joinToString(" · ").ifEmpty { "Sem opções especiais" },
@@ -551,6 +491,18 @@ private fun AbaSuporte(repo: ConfigRepo, telemetry: Telemetry, updater: AppUpdat
         Acao("Documentação do JSON e do app") { docs = 0 }
         Acao("Exemplo de JSON") { docs = 1 }
     }
+    if (repo.impressoras.isNotEmpty()) Cartao("Impressoras") {
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val estados = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+        repo.impressoras.forEach { p ->
+            Nota("${p.nome}: ${p.linguagem.chave}, ${if (p.bluetooth) "Bluetooth" else "rede"} ${p.endereco}" + (estados[p.id]?.let { "\n$it" } ?: ""))
+            Acao("Imprimir teste em ${p.nome}", estados[p.id] != Impressao.IMPRIMINDO) {
+                estados[p.id] = Impressao.IMPRIMINDO
+                val texto = "Teste do HubWeb\n${p.nome}\n${quando(System.currentTimeMillis())}\nÁÉÍÓÚ ãõ ç 0123456789"
+                Impressao.pedir(ctx, Trabalho(p.id, Trabalho.Formato.TEXTO, texto.toByteArray(), null, 1), null) { estados[p.id] = if (it == Comandos.OK) "Enviado à impressora" else it }
+            }
+        }
+    }
     Cartao("Aplicativo") {
         Acao("Reiniciar o HubWeb") { acoes.reiniciar() }
         Acao("Encerrar o HubWeb") { encerrar = true }
@@ -563,6 +515,14 @@ private fun AbaSuporte(repo: ConfigRepo, telemetry: Telemetry, updater: AppUpdat
         "Encerrar o HubWeb?", "O app fecha e o aparelho sai do modo kiosk até ele ser aberto de novo.",
         "Encerrar", onOk = { encerrar = false; acoes.encerrar() }, onCancel = { encerrar = false },
     )
+}
+
+/** O que o servidor vem avisando na resposta da telemetria, e o que isso faz com a busca periódica. */
+private fun resumoResposta(tel: TelemetriaConfig, prefs: Prefs): String {
+    val r = tel.resposta
+    val vindo = if (r.ativo) ItemAvisado.entries.filter { prefs.respostaTelemetria.recebendo(it, tel.frequenciaSegundos, System.currentTimeMillis()) } else emptyList()
+    return (if (vindo.isEmpty()) "" else "\nO servidor avisa quando muda: ${vindo.joinToString { it.chave }}") +
+        (if (r.periodica == BuscaPeriodica.NUNCA) "\nBusca periódica desligada pela lista" else "")
 }
 
 /** Sai do lock task e abre mão do device owner (único jeito de desinstalar o app sem restaurar de fábrica). */

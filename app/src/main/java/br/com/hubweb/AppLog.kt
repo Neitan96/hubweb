@@ -60,6 +60,7 @@ object AppLog {
     /** Alerta de condição do aparelho (bateria, armazenamento): vai como evento `alerta`; quem chama controla a repetição. */
     fun alerta(categoria: String, detalhe: String) {
         lembrar("alerta:$categoria", null, detalhe)
+        Webhooks.avisar("alerta", categoria, JSONObject().put("detalhe", detalhe))
         val t = telemetry ?: return
         val extra = JSONObject().put("categoria", categoria).put("detalhe", detalhe).put("url", JSONObject.NULL)
             .put("contexto", contextoDe(null))
@@ -79,6 +80,7 @@ object AppLog {
     @Synchronized
     fun registrar(categoria: String, sistema: String?, detalhe: String?, url: String? = null, extra: JSONObject? = null) {
         lembrar(categoria, sistema, detalhe + (if (url != null) " · ${limpa(url)}" else ""))
+        Webhooks.avisar("erro", categoria, JSONObject().put("sistema", sistema ?: JSONObject.NULL).put("detalhe", detalhe?.take(300) ?: JSONObject.NULL).put("url", limpa(url) ?: JSONObject.NULL))
         val t = telemetry ?: return
         if (repo?.eventos?.erros == false) return
         val agora = System.currentTimeMillis()

@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Painel dos coletores</title>
 <style>
   * { box-sizing: border-box; }
@@ -25,6 +25,7 @@
   .c b { background: #b00020; color: #fff; border-radius: 9px; font-size: 12px; padding: 0 6px; }
   #conversa { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   #topo { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; gap: 8px; }
+  #todos { margin-left: auto; border: 1px solid #fff; padding: 5px 10px; }
   #apagar { background: none; color: #b00020; }
   #mensagens { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .m { max-width: 80%; padding: 8px 12px; border-radius: 12px; background: #fff; align-self: flex-start; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -34,11 +35,18 @@
   #envio { display: flex; gap: 8px; padding: 12px; }
   #texto { flex: 1; min-width: 0; }
   [hidden] { display: none !important; }
-  @media (max-width: 640px) { #lista { width: 130px; } }
+  #voltar { display: none; background: none; color: inherit; font-size: 20px; padding: 4px 12px; }
+  @media (max-width: 700px) { /* uma coisa por vez: a lista ou a conversa */
+    header { padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)); flex-wrap: wrap; align-items: center; gap: 4px 12px; } header h1 { font-size: 16px; } #estado { order: 3; width: 100%; }
+    input, button { font-size: 16px; min-height: 44px; } #todos { min-height: 40px; } #entrada { margin: 8px auto; }
+    #lista { width: 100%; border: 0; } #conversa { display: none; } main.aberta #lista { display: none; } main.aberta #conversa { display: flex; } #voltar { display: block; }
+    #topo { padding: 4px 8px 4px 0; } #quem { flex: 1; min-width: 0; overflow-wrap: anywhere; } #apagar { font-size: 14px; padding: 6px; }
+    .m { max-width: 88%; } #mensagens { padding: 10px 8px; overscroll-behavior: contain; } #envio { padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  }
 </style>
 </head>
 <body>
-<header><h1>Painel dos coletores</h1><div id="estado">Entre para conversar.</div></header>
+<header><h1>Painel dos coletores</h1><div id="estado">Entre para conversar.</div><button id="todos" type="button" hidden>Avisar todos</button></header>
 <form id="entrada">
   <input id="nome" placeholder="Seu nome" maxlength="60" required autocomplete="name">
   <input id="senha" type="password" placeholder="Senha do painel" required autocomplete="current-password">
@@ -48,7 +56,7 @@
 <main id="painel" hidden>
   <nav id="lista"></nav>
   <section id="conversa">
-    <div id="topo"><strong id="quem">Escolha um coletor</strong><button id="apagar" type="button" hidden>Apagar conversa</button></div>
+    <div id="topo"><button id="voltar" type="button" aria-label="Voltar à lista">←</button><strong id="quem">Escolha um coletor</strong><button id="apagar" type="button" hidden>Apagar conversa</button></div>
     <div id="mensagens"></div>
     <form id="envio" hidden>
       <input id="texto" placeholder="Mensagem" maxlength="500" autocomplete="off">
@@ -118,7 +126,7 @@
     tocar(m.chamado);
     if (!document.hidden && document.hasFocus()) return;
     if (window.Notification && Notification.permission === "granted") {
-      new Notification(m.chamado ? nome + " está chamando" : nome, { body: m.texto, tag: id });
+      try { new Notification(m.chamado ? nome + " está chamando" : nome, { body: m.texto, tag: id }); } catch (e) {} // o Chrome do Android não deixa
     }
     if (!pisca) {
       var aceso = false;
@@ -137,7 +145,7 @@
       var b = el("button", "c" + (c.id === atual ? " atual" : "") + (c.chamado ? " chamado" : ""));
       b.type = "button";
       b.appendChild(el("span", "bola" + (c.online ? " on" : "")));
-      b.appendChild(el("span", "n", c.nome));
+      b.appendChild(el("span", "n", c.canal ? "# " + c.nome + " (" + c.conectados + ")" : c.nome));
       if (c.naoLidas) b.appendChild(el("b", "", String(c.naoLidas)));
       b.onclick = function () { abrir(c.id); };
       lista.appendChild(b);
@@ -148,7 +156,8 @@
   function desenharConversa() {
     var c = coletores.filter(function (x) { return x.id === atual; })[0];
     if (!c) atual = null;
-    $("quem").textContent = c ? c.nome + (c.online ? "" : " (desconectado)") : "Escolha um coletor";
+    $("painel").classList.toggle("aberta", !!c);
+    $("quem").textContent = c ? (c.canal ? "Canal " + c.nome + " (" + c.conectados + " conectados)" : c.nome + (c.online ? "" : " (desconectado)")) : "Escolha um coletor ou canal";
     $("envio").hidden = !c;
     $("apagar").hidden = !c;
     var caixa = $("mensagens");
@@ -156,7 +165,7 @@
     (c ? historico[c.id] || [] : []).forEach(function (m) {
       var d = el("div", "m" + (m.coletor ? "" : " minha") + (m.chamado ? " chamado" : ""));
       var hora = new Date(m.hora).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-      d.appendChild(el("small", "", m.de + " · " + hora + (m.coletor ? "" : m.entregue ? " · entregue" : " · aguardando o coletor")));
+      d.appendChild(el("small", "", m.de + " · " + hora + (m.coletor || c.canal ? "" : m.entregue ? " · entregue" : " · aguardando o coletor")));
       d.appendChild(el("span", "", m.texto));
       caixa.appendChild(d);
     });
@@ -168,7 +177,7 @@
     desenharLista();
     desenharConversa();
     lido();
-    $("texto").focus();
+    if (!matchMedia("(max-width: 700px)").matches) $("texto").focus(); // no celular, o teclado cobriria a conversa
   }
 
   // ---------------- conexão
@@ -197,11 +206,13 @@
       $("estado").textContent = "Entre para conversar.";
       $("entrada").hidden = false;
       $("painel").hidden = true;
+      $("todos").hidden = true;
     } else if (o.tipo === "ok") {
       espera = 1000;
       $("estado").textContent = "Conectado como " + dados.nome;
       $("entrada").hidden = true;
       $("painel").hidden = false;
+      $("todos").hidden = false;
     } else if (o.tipo === "estado") {
       coletores = o.coletores;
       desenharLista();
@@ -234,6 +245,8 @@
     conectar();
   });
 
+  $("voltar").addEventListener("click", function () { atual = null; desenharLista(); desenharConversa(); });
+
   $("envio").addEventListener("submit", function (ev) {
     ev.preventDefault();
     var t = $("texto").value.trim();
@@ -243,7 +256,13 @@
   });
 
   $("apagar").addEventListener("click", function () {
-    if (atual && confirm("Apagar a conversa deste coletor no servidor?")) enviar({ tipo: "apagar", coletor: atual });
+    if (atual && confirm("Apagar esta conversa no servidor?")) enviar({ tipo: "apagar", coletor: atual });
+  });
+
+  $("todos").addEventListener("click", function () {
+    var n = coletores.filter(function (c) { return !c.canal; }).length;
+    var t = (prompt("Mensagem para os " + n + " coletores (quem estiver desconectado recebe ao voltar):") || "").trim();
+    if (t && ws.readyState === 1) enviar({ tipo: "todos", texto: t.slice(0, 500) });
   });
 
   window.addEventListener("focus", lido);

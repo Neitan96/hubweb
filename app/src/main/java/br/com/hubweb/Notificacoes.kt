@@ -166,7 +166,7 @@ object NotificacoesParser {
      * ou `{"popups": [...], "alertas": [...], "notificacoes": [...]}`. Itens inválidos são ignorados. Lança exceção se não for JSON.
      */
     fun parse(texto: String): RespostaNotificacoes {
-        val t = texto.trim().removePrefix("﻿")
+        val t = texto.trim().removePrefix("\uFEFF")
         if (t.isEmpty()) return VAZIA
         val popups = ArrayList<PopupNotificacao>()
         val alertas = ArrayList<AlertaNotificacao>()
@@ -271,7 +271,7 @@ object NotificacoesParser {
             enviarAoFechar = o.bool("enviarAoFechar", true),
             registrarEvento = o.bool("registrarEvento", false),
             botoes = botoes,
-            inicio = ConfigRepo.parseData(o.str("inicio"), false), fim = ConfigRepo.parseData(o.str("fim"), true),
+            inicio = LeitorLista.parseData(o.str("inicio"), false), fim = LeitorLista.parseData(o.str("fim"), true),
             audio = audio,
         )
     }
@@ -285,7 +285,7 @@ object NotificacoesParser {
         val intervalo = o.optInt("intervaloSegundos", 0).coerceIn(0, 86_400).let { if (it in 1..4) 5 else it }
         return AlertaNotificacao(
             id = idDe(o, titulo.orEmpty(), mensagem), titulo = titulo, mensagem = mensagem,
-            inicio = ConfigRepo.parseData(o.str("inicio"), false), fim = ConfigRepo.parseData(o.str("fim"), true),
+            inicio = LeitorLista.parseData(o.str("inicio"), false), fim = LeitorLista.parseData(o.str("fim"), true),
             intervaloSegundos = intervalo,
             duracaoSegundos = o.optInt("duracaoSegundos", 8).coerceIn(0, 3_600),
             som = o.bool("som", false),
@@ -386,7 +386,7 @@ class AudioNotificacaoPlayer(private val ctx: Context) {
     private var tocadas = 0
 
     /** [local]: cópia guardada no aparelho (toca dela, sem rede); null = toca pela rede. */
-    fun tocar(a: AudioNotificacao, cabecalhos: Map<String, String>, local: java.io.File? = null, aoFalhar: (String) -> Unit) {
+    fun tocar(a: AudioNotificacao, cabecalhos: Map<String, String>, local: java.io.File? = null, aoComecar: () -> Unit = {}, aoFalhar: (String) -> Unit) {
         parar()
         val p = android.media.MediaPlayer()
         mp = p
@@ -408,7 +408,7 @@ class AudioNotificacaoPlayer(private val ctx: Context) {
             val v = a.volume / 100f
             p.setVolume(v, v)
             p.isLooping = a.repeticoes == 0
-            p.setOnPreparedListener { it.start() }
+            p.setOnPreparedListener { it.start(); aoComecar() }
             p.setOnCompletionListener { m ->
                 tocadas++
                 if (a.repeticoes > 1 && tocadas < a.repeticoes) m.start() else parar()
@@ -441,10 +441,20 @@ class Notificacoes(
     /** Abre um sistema da lista (nome, url opcional); devolve o motivo se não deu, ou null. */
     private val abrirSistema: (String, String?) -> String?,
 ) {
+    companion object {
+        const val CARREGANDO = "carregando o áudio"
+        const val CONSULTANDO = "consultando"
+        const val NA_FILA = "aguardando"
+        /** Começo do id das que vêm do comando `notificar`. */
+        private const val COMANDO = "comando:"
+    }
+
     private val handler = Handler(Looper.getMainLooper())
     private val PREFIXO = Condicionais.PREFIXO
     /** O id como o servidor o conhece (sem o prefixo interno das condicionais). */
-    private fun idPublico(id: String) = id.removePrefix(PREFIXO)
+    private fun idPublico(id: String) = id.removePrefix(PREFIXO).removePrefix(COMANDO)
+    /** Não veio da consulta ao servidor: ele não sabe dela, e ela não entra nas já vistas. */
+    private fun interna(id: String) = id.startsWith(PREFIXO) || id.startsWith(COMANDO)
 
     /** Pop-up na tela agora (null = nenhum). */
     var popup by mutableStateOf<PopupNotificacao?>(null); private set
@@ -482,10 +492,15 @@ class Notificacoes(
     /** Configuração em vigor: o bloco `notificacoes` da lista (precisa de `url` e de `ativo` ligado); null = não consulta. */
     fun config(): NotificacoesConfig? = repo.notificacoes?.takeIf { it.ativo && it.url != null }
 
+    /** A consulta periódica está parada, à espera do aviso da telemetria? A primeira, ao abrir o app, sai sempre. */
+    var suspensa: () -> Boolean = { false }
+    private var primeira = true
+
     private val ciclo = object : Runnable {
         override fun run() {
             val c = config()
-            if (c != null && !repo.removido) consultar(c)
+            if (c != null && !repo.removido && (primeira || !suspensa())) consultar(c)
+            primeira = false
             handler.postDelayed(this, (c?.frequenciaSegundos ?: 10) * 1000L)
         }
     }
@@ -501,6 +516,7 @@ class Notificacoes(
     /** Liga a consulta e os alertas (app em primeiro plano). */
     fun iniciar() {
         rodando = true
+        primeira = true
         segundos = 0
         handler.removeCallbacks(ciclo); handler.removeCallbacks(segundo)
         handler.post(ciclo); handler.post(segundo)
@@ -555,7 +571,13 @@ class Notificacoes(
             } catch (e: Exception) {
                 Result.failure(e)
             }
-            handler.post { consultando = false; aplicar(r) }
+            handler.post {
+                consultando = false
+                aplicar(r)
+                val espera = esperaConsulta
+                esperaConsulta = null
+                espera?.invoke(ultimoErro?.let { "falhou: $it" } ?: Comandos.OK)
+            }
         }
     }
 
@@ -579,11 +601,11 @@ class Notificacoes(
         if (resp.erros != errosCondicionais) resp.erros.forEach { AppLog.historico("notificação condicional ignorada: ${it.take(150)}") }
         errosCondicionais = resp.erros
         prefs.notifAlertasJson = if (resp.alertas.isEmpty() && resp.condicionais.isEmpty()) "" else texto
-        alerta?.let { a -> if (!a.id.startsWith(PREFIXO) && resp.alertas.none { it.id == a.id }) ocultarAlerta() }
+        alerta?.let { a -> if (!interna(a.id) && resp.alertas.none { it.id == a.id }) ocultarAlerta() }
         val vistos = prefs.notifVistos.toSet()
         val agora = Relogio.agora() // hora do servidor
         for (p in resp.popups) {
-            if (p.id.startsWith(PREFIXO) || p.id in vistos || p.id == popup?.id || fila.any { it.id == p.id }) continue
+            if (interna(p.id) || p.id in vistos || p.id == popup?.id || fila.any { it.id == p.id }) continue
             if ((p.inicio != null && agora < p.inicio) || (p.fim != null && agora > p.fim)) continue
             fila.addLast(p)
         }
@@ -613,14 +635,95 @@ class Notificacoes(
     }
 
     private fun tocarAudio(dono: String, a: AudioNotificacao) {
+        responderComando("interrompido")
         audioDono = dono
         val local = if (a.guardar && (repo.notificacoes?.audioCacheMb ?: 0) > 0) cacheAudio.local(a.url) else null
-        player.tocar(a, cabecalhosAudio(a.url), local) { motivo -> AppLog.historico("notificação $dono → áudio falhou: $motivo") }
+        player.tocar(a, cabecalhosAudio(a.url), local = local) { motivo -> AppLog.historico("notificação $dono → áudio falhou: $motivo") }
     }
 
     /** Para o áudio de [dono] (null = qualquer um). */
     private fun pararAudio(dono: String?) {
-        if (dono == null || audioDono == dono) { player.parar(); audioDono = null }
+        if (dono == null || audioDono == dono) { player.parar(); audioDono = null; responderComando("interrompido") }
+    }
+
+    /** Quem espera o resultado de `tocarAudio`. */
+    private var esperaAudio: ((String) -> Unit)? = null
+    private fun responderComando(r: String) { val f = esperaAudio; esperaAudio = null; f?.invoke(r) }
+
+    /** Comando `tocarAudio`: toca uma vez, pelo volume de notificação. [aoFim] recebe `ok` quando o som começa. */
+    fun tocarComando(url: String, aoFim: (String) -> Unit): String {
+        pararAudio(null)
+        audioDono = "comando"
+        esperaAudio = aoFim
+        player.tocar(AudioNotificacao(url, 100, 1), cabecalhosAudio(url), aoComecar = { responderComando(Comandos.OK) }) { responderComando("falhou: $it") }
+        // Sem resposta do endereço, o Android fica tentando por minutos.
+        handler.postDelayed({ if (esperaAudio === aoFim) { responderComando("falhou: não começou a tocar em 30 s"); pararAudio("comando") } }, 30_000)
+        return CARREGANDO
+    }
+
+    // ---------------------------------------------------------------- comandos da administração
+
+    private var esperaConsulta: ((String) -> Unit)? = null
+
+    /** Comando `consultarNotificacoes`: pergunta ao servidor sem esperar a frequência. */
+    fun consultarAgora(aoFim: (String) -> Unit): String {
+        val c = config() ?: return "a lista não tem notificacoes com url"
+        if (!rodando) return "o app não está na tela"
+        if (!consultando) { ultimaConsulta = 0L; consultar(c) }
+        esperaConsulta = aoFim
+        return CONSULTANDO
+    }
+
+    /** Consulta porque a telemetria avisou que há notificação nova; false = não começou. */
+    fun buscarPorAviso(fim: (Boolean) -> Unit): Boolean {
+        val c = config() ?: return false
+        if (!rodando || consultando || esperaConsulta != null) return false
+        ultimaConsulta = 0L
+        esperaConsulta = { fim(it == Comandos.OK) }
+        consultar(c)
+        return true
+    }
+
+    /** Quem mandou cada `notificar`, e se é para tocar quando aparecer. */
+    private class Pedido(val som: Boolean, val aoFim: (String) -> Unit)
+    private val pedidos = HashMap<String, Pedido>()
+    private val alertasComando = ArrayDeque<AlertaNotificacao>()
+
+    /**
+     * Comando `notificar`: entra na fila e aparece assim que o app estiver na tela. [aoFim] recebe `exibida` (faixa) ou o que
+     * a pessoa fez com o pop-up.
+     */
+    fun notificar(c: Comando, aoFim: (String) -> Unit): String {
+        if (pedidos.size >= 20) return "há notificações demais esperando"
+        val id = COMANDO + c.id
+        pedidos[id] = Pedido(c.som, aoFim)
+        if (c.popup) {
+            val textos = c.botoes.ifEmpty { listOf(if (c.pedirTexto) "Enviar" else "OK") }
+            fila.addLast(PopupNotificacao(
+                id = id, titulo = c.titulo, mensagem = c.texto, fecharSomenteComBotao = true, fecharEmSegundos = c.segundos,
+                campo = if (c.pedirTexto) CampoTexto("Resposta", false, null, true) else null, url = null, enviarAoFechar = false, registrarEvento = false,
+                botoes = textos.mapIndexed { i, t -> BotaoNotificacao(t, if (i == 0) "primario" else "normal", "nada", null, null, false, null, false) },
+                inicio = null, fim = null,
+            ))
+            if (rodando) handler.post { proximoPopup() }
+        } else {
+            alertasComando.addLast(AlertaNotificacao(
+                id = id, titulo = c.titulo.ifEmpty { null }, mensagem = c.texto.take(500), inicio = null, fim = null, intervaloSegundos = 0,
+                duracaoSegundos = c.segundos.takeIf { it > 0 } ?: 8, som = c.som, corFundo = null, corTexto = null, topo = true, reduzir = false, fechavel = true,
+            ))
+        }
+        return NA_FILA
+    }
+
+    private fun tocarToque() { runCatching { RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play() } }
+
+    /** Comando `fecharAvisos`: o pop-up e o alerta da tela, e o áudio. O pop-up conta como fechado sem botão. */
+    fun fecharNaTela(): Boolean {
+        val havia = popup != null || alerta != null || audioDono != null
+        if (alerta != null) ocultarAlerta("fechado")
+        pararAudio(null)
+        if (popup != null) responder(null, "", "fechado")
+        return havia
     }
 
     // ---------------------------------------------------------------- pop-up
@@ -630,6 +733,7 @@ class Notificacoes(
         val p = fila.removeFirstOrNull() ?: return
         popup = p
         p.audio?.let { tocarAudio("popup:${p.id}", it) }
+        if (pedidos[p.id]?.som == true) tocarToque()
         AppLog.historico("notificação ${p.id} → pop-up exibido: ${p.titulo.ifEmpty { p.mensagem }.take(60)}")
         if (p.registrarEvento) {
             telemetry.sendEvent(
@@ -648,11 +752,17 @@ class Notificacoes(
         popup = null
         pararAudio("popup:${p.id}")
         if (p.id.startsWith(PREFIXO)) estados[p.id]?.fechar(SystemClock.elapsedRealtime())
-        else prefs.notifVistos = prefs.notifVistos + p.id
+        else if (!interna(p.id)) prefs.notifVistos = prefs.notifVistos + p.id
         var resumo = if (botao != null) "botão \"${botao.texto}\"" else if (motivo == "tempo") "fechou por tempo" else "fechado sem botão"
         if (botao?.acao == "abrirSistema") {
             val erro = abrirSistema(botao.sistema.orEmpty(), botao.urlSistema)
             resumo += if (erro == null) " · abriu ${botao.sistema}" else " · não abriu ${botao.sistema}: $erro"
+        }
+        if (p.id.startsWith(COMANDO)) {
+            val fim = if (botao != null) "respondeu: ${botao.texto}" else if (motivo == "tempo") "fechou sem resposta" else "fechada pela administração"
+            pedidos.remove(p.id)?.aoFim?.invoke(fim + if (botao != null && texto.isNotBlank()) " · ${texto.trim().take(500)}" else "")
+            proximoPopup()
+            return
         }
         val destino = if (botao != null) (if (botao.enviar) botao.enviarPara ?: p.url else null) else if (p.enviarAoFechar) p.url else null
         if (destino != null) {
@@ -747,10 +857,10 @@ class Notificacoes(
         }
         val vistos = prefs.notifVistos
         val doServidor = alertas.firstOrNull { it.vale(agora) && (proxima[it.id] ?: 0L) <= SystemClock.elapsedRealtime() && "alerta:${it.id}" !in vistos }
-        val a = doServidor ?: alertasCondicionais.keys.firstOrNull()?.let { alertasCondicionais.remove(it) } ?: return
+        val a = alertasComando.removeFirstOrNull() ?: doServidor ?: alertasCondicionais.keys.firstOrNull()?.let { alertasCondicionais.remove(it) } ?: return
         alerta = a
         exibidoEm = SystemClock.elapsedRealtime()
-        if (a.id.startsWith(PREFIXO)) {
+        if (interna(a.id)) {
             // quem decide quando um alerta condicional volta é a regra (avancarCondicionais)
         } else if (a.intervaloSegundos > 0) {
             proxima[a.id] = exibidoEm + a.intervaloSegundos * 1000L
@@ -759,7 +869,8 @@ class Notificacoes(
             prefs.notifVistos = vistos + "alerta:${a.id}" // alerta de uma exibição só: não volta depois de reabrir o app
         }
         a.audio?.let { tocarAudio("alerta:${a.id}", it) }
-        if (a.som) runCatching { RingtoneManager.getRingtone(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play() }
+        if (a.som) tocarToque()
+        pedidos.remove(a.id)?.aoFim?.invoke("exibida")
         AppLog.historico("notificação ${a.id} → alerta exibido: ${a.mensagem.take(60)}")
         if (a.registrarEvento) registrarAlerta(a, "exibido")
     }
