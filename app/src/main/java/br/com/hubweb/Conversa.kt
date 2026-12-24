@@ -73,7 +73,10 @@ class Conversa(
     fun aplicar(cfg: ConversaConfig?, ligado: Boolean, idAparelho: String, nomeAparelho: String, externa: GerenciaExterna? = null) {
         val quem = idAparelho to nomeAparelho
         val rodando = servidor != null || cliente != null
-        if (cfg == config && quem == aparelho && perfilExterno == externa?.perfil && rodando == (ligado && cfg != null)) return
+        if (cfg == config && quem == aparelho && perfilExterno == externa?.perfil && rodando == (ligado && cfg != null)) {
+            if (rodando && servidor == null && erro != null) ligarLocal(cfg!!) // a porta estava ocupada; a conexão com o servidor continua
+            return
+        }
         parar()
         if (cfg == null || cfg.url != config?.url) fila = FilaConversa()
         // O canal que continua igual (mesma senha, mesmo modo) mantém a conversa.
@@ -92,17 +95,7 @@ class Conversa(
         perfilExterno = externa?.perfil
         erro = null
         if (cfg == null || !ligado) { atualizarEstado(); return }
-        val locais = novos.filter { it.config.local }
-        if (locais.isNotEmpty()) {
-            val porId = locais.associateBy { it.config.id }
-            val s = ServidorConversa(cfg, locais.map { it.config to it.core }, pagina, variavel, imagem, css) { c, m -> naTela { porId[c.id]?.let { chegou(it, m) } } }
-            try {
-                s.iniciar()
-                servidor = s
-            } catch (e: Exception) {
-                erro = "A porta ${cfg.porta} não pôde ser aberta: ${e.message}"
-            }
-        }
+        ligarLocal(cfg)
         if (cfg.url != null && cfg.token != null) {
             cliente = ClienteConversa(
                 cfg.url, cfg.token, idAparelho, nomeAparelho, fila, naTela, depois,
@@ -116,6 +109,20 @@ class Conversa(
             ).also { it.iniciar() }
         }
         atualizarEstado()
+    }
+
+    private fun ligarLocal(cfg: ConversaConfig) {
+        val locais = canais.filter { it.config.local }
+        if (locais.isEmpty()) return
+        val porId = locais.associateBy { it.config.id }
+        val s = ServidorConversa(cfg, locais.map { it.config to it.core }, pagina, variavel, imagem, css) { c, m -> naTela { porId[c.id]?.let { chegou(it, m) } } }
+        try {
+            s.iniciar()
+            servidor = s
+            erro = null
+        } catch (e: Exception) {
+            erro = "A porta ${cfg.porta} não pôde ser aberta: ${e.message}"
+        }
     }
 
     fun parar() {

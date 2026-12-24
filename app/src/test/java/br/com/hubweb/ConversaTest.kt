@@ -277,6 +277,24 @@ class ConversaTest {
         assertEquals(1, c.canais[0].mensagens.size)
     }
 
+    @Test fun portaOcupadaTentaDeNovoSemSoltarOServidor() {
+        val c = conversa()
+        val ocupante = java.net.ServerSocket(0)
+        val cfg = ConversaConfig.parse(JSONObject("""{"redeLocal":{"senhaSha256":"","canais":[{"nome":"A"}]}}"""))!!
+            .copy(porta = ocupante.localPort, url = "wss://127.0.0.1:9/", token = "t")
+        try {
+            c.aplicar(cfg, true, "id", "nome")
+            assertTrue(c.erro != null)
+            ocupante.close()
+            c.aplicar(cfg, true, "id", "nome")
+            assertNull(c.erro)
+            assertTrue(c.conectado(c.canais[0]))
+        } finally {
+            ocupante.close()
+            c.parar()
+        }
+    }
+
     @Test fun canal_senhaNoApp() {
         val c = Canal(dois().canais[0])
         repeat(5) { assertEquals("Senha incorreta.", c.entrar("x")) }

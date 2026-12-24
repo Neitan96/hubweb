@@ -1,6 +1,6 @@
 # Modelo de ameaças do HubWeb
 
-Método: STRIDE mapeado para OWASP MASVS v2, com a classificação de risco da NowSecure. Baseado na leitura do manifesto e dos pontos de segurança do código na versão 1.0.35, revisto na 1.0.36 e na 1.1.0, ainda não publicada (não foi feito teste dinâmico nem em aparelho). O que não pude confirmar está dito no próprio item.
+Método: STRIDE mapeado para OWASP MASVS v2, com a classificação de risco da NowSecure. Baseado na leitura do manifesto e dos pontos de segurança do código na versão 1.0.35, revisto na 1.0.36 e na 1.1.0 (não foi feito teste dinâmico nem em aparelho). O que não pude confirmar está dito no próprio item.
 
 ## 1. Perfil do app
 
@@ -79,6 +79,7 @@ Risco = probabilidade × impacto. Mitigações existentes foram confirmadas no c
 | T29 | Spoofing, Info. Disclosure | Página usa a ponte de impressão para mandar dados a um endereço da rede, ou o conteúdo é lido no caminho | Baixa | Média | Baixo | PLATFORM, NETWORK | A ponte só existe com `imprimir` na lista; a página escolhe o `id`, nunca o endereço; origem conferida com `urlPermitida`; limites de tamanho, páginas e cópias | A porta 9100 e o Bluetooth clássico não têm criptografia própria do app: não imprimir dado sensível em rede aberta |
 | T30 | Info. Disclosure | Histórico de posições das falhas do Wi-Fi, no aparelho e no servidor | Média | Média | Médio | PRIVACY, STORAGE | Desligado sem o bloco; fila cifrada no aparelho e apagada ao tirar o bloco; no servidor, 90 dias (`COBERTURA_DIAS`), acesso por perfil e auditoria | Avisar os colaboradores (LGPD); proteger o volume do servidor |
 | T31 | Info. Disclosure | `MAPA_URL` mostra a um terceiro a região consultada no mapa | Média | Baixa | Baixo | PRIVACY | Vazio por padrão; só `https` | Usar serviço de mapas confiável ou deixar sem |
+| T32 | Info. Disclosure | Cópia do arquivo enviado por uma página no Gecko fica no cache do app até ser apagada | Baixa | Média | Baixo | STORAGE | Cache privado do app; só aceita `content://`; apagada quando o motor inicia e, com mais de 24 h, no envio seguinte | Em aparelho compartilhado com documentos sensíveis, lembrar que a cópia pode durar até o próximo uso do motor |
 
 ## 5. Superfície de ataque, em ordem de prioridade
 
@@ -128,7 +129,7 @@ Corrigido durante a revisão:
 
 Em aberto: PBKDF2 com 120 mil iterações (a OWASP recomenda 600 mil, mas a entrada ficaria cerca de 5 vezes mais lenta) e nenhum teste em aparelho.
 
-## 10. Revisão da 1.1.0 (não publicada)
+## 10. Revisão da 1.1.0
 
 Entraram no catálogo os comandos na resposta da telemetria (T25), o APK já configurado (T26), a localização com a tela apagada e em segundo plano (T27) as notificações com resposta (T28), a impressão (T29), o mapa de falhas do Wi-Fi (T30) e o servidor de mapas (T31). Feita pela documentação e pelo código, sem teste em aparelho.
 

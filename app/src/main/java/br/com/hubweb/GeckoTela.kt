@@ -74,6 +74,7 @@ fun CartaoGecko(prefs: Prefs, repo: ConfigRepo) {
 /** O Gecko carregado só sai da memória com o processo. */
 internal fun reiniciarProcesso(a: Activity?) {
     val i = a?.packageManager?.getLaunchIntentForPackage(a.packageName)?.component ?: return
+    Prefs(a).gravarJa() // o exit descartaria o que ainda não foi para o disco
     a.startActivity(Intent.makeRestartActivityTask(i))
     Runtime.getRuntime().exit(0)
 }

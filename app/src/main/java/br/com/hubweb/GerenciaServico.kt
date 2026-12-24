@@ -76,8 +76,14 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
     /** As regras de `telaApagada`, se a lista a liga e há por onde o painel alcançar o aparelho; null = não vale. */
     fun telaApagada(): RegrasTelaApagada? = config()?.takeIf { it.localizar.telaApagada && (it.local && noPrazo(it) || it.servidor != null && repo.conversa?.url != null) }?.localizar?.regrasApagada
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val deNovo = Runnable { ligadaCom = null; verificar() }
+    private var falhouCom: String? = null
+    private var falhas = 0
+
     private fun ligar(cfg: GerenciaConfig) {
-        ligadaCom = cfg.texto // mesmo se falhar: não insiste a cada tick
+        ligadaCom = cfg.texto // mesmo se falhar: quem insiste é o [deNovo], cada vez com mais espera
+        if (falhouCom != cfg.texto) falhas = 0
         emUso = cfg
         try {
             val s = ServidorHttp("gerencia", fabrica = if (cfg.https) CertificadoLocal::socket else ({ java.net.ServerSocket() }), aceita = cfg::aceita, soRedePrivada = cfg.ips == null, responder = api::responder)
@@ -85,15 +91,20 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
             servidor = s
             ligada = true
             erro = null
+            falhouCom = null
             if (cfg.anunciarNaRede) anuncio = Anuncio(ctx).also { it.iniciar(DeviceInfo.nomeApp(ctx) ?: DeviceInfo.name(ctx), cfg) }
             AppLog.historico("gerência → ligada na porta ${cfg.porta}" + if (cfg.https) " (https)" else "")
         } catch (e: Exception) {
             erro = "A gerência não ligou na porta ${cfg.porta}: ${e.message ?: e.javaClass.simpleName}"
-            AppLog.historico("gerência → $erro")
+            if (falhas == 0) AppLog.historico("gerência → $erro")
+            falhouCom = cfg.texto
+            // Ao recriar a tela, a anterior ainda segura a porta por um instante.
+            main.postDelayed(deNovo, esperaMs(falhas++))
         }
     }
 
     fun parar() {
+        main.removeCallbacks(deNovo)
         servidor?.parar()
         servidor = null
         anuncio?.parar()
@@ -120,9 +131,12 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
 
     fun endereco(): String? = config()?.let { c -> DeviceInfo.ipv4()?.let { "${if (c.https) "https" else "http"}://$it:${c.porta}" } }
 
-    private companion object {
+    companion object {
         /** Sobrevive a recriar a tela: quem está no painel não precisa entrar de novo. */
-        val SESSOES = SessoesGerencia()
+        private val SESSOES = SessoesGerencia()
+
+        /** Quanto esperar para tentar a porta de novo: 2 s, 4 s, 8 s... até 1 min. */
+        internal fun esperaMs(falhas: Int): Long = (2_000L shl falhas.coerceIn(0, 5)).coerceAtMost(60_000L)
     }
 }
 

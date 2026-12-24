@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
-import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -451,7 +450,7 @@ class WebPool(
                     "download_bloqueado", item.nome, "permitirDownload desligado ou URL fora de urlPermitida", url,
                     org.json.JSONObject().put("tipoConteudo", mime ?: org.json.JSONObject.NULL)
                         .put("permitirDownload", item.permitirDownload).put("urlPermitida", item.allows(uri))
-                        .put("arquivo", android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)),
+                        .put("arquivo", ArquivosWeb.nomeDownload(url, contentDisposition, mime)),
                 )
                 return@DownloadListener
             }
@@ -468,7 +467,7 @@ class WebPool(
                     setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                     setDestinationInExternalPublicDir(
                         Environment.DIRECTORY_DOWNLOADS,
-                        URLUtil.guessFileName(url, contentDisposition, mime),
+                        ArquivosWeb.nomeDownload(url, contentDisposition, mime),
                     )
                 }
                 (activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)

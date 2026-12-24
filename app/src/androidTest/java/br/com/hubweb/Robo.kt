@@ -25,8 +25,10 @@ class Robo {
 
     /** Abre o app já com esta lista no modo Local. */
     fun abrirCom(lista: String) {
+        tela.wakeUp()
         inst.runOnMainSync {
             val prefs = Prefs(ctx)
+            prefs.permsAsked = true // no primeiro uso, o pedido de permissões do Android cobriria a tela
             val erro = ConfigRepo(ctx, prefs).salvarLocal(lista)
             check(erro == null) { "$erro" }
         }
@@ -39,7 +41,15 @@ class Robo {
     fun existe(s: BySelector, ms: Long = 1_000) = tela.wait(Until.hasObject(s), ms) == true
 
     fun achar(s: BySelector, ms: Long = 15_000): UiObject2 =
-        procurar(s, ms) ?: throw AssertionError("Não apareceu na tela: $s").also { fotografar() }
+        procurar(s, ms) ?: throw AssertionError("Não apareceu na tela: $s. ${naFrente()}").also { fotografar() }
+
+    /** O que está na tela no lugar do esperado. De outro aplicativo sai só o nome do pacote: o aparelho pode ser o de uma pessoa. */
+    private fun naFrente(): String = runCatching {
+        val frente = tela.currentPackageName
+        val bloqueado = ctx.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        val textos = tela.findObjects(By.pkg(pacote)).mapNotNull { o -> runCatching { o.text ?: o.contentDescription }.getOrNull() }
+        "Na frente: $frente; tela ligada: ${tela.isScreenOn}; bloqueado: $bloqueado; no HubWeb: ${textos.filter { it.isNotBlank() }.take(15)}"
+    }.getOrElse { "Não deu para ler a tela: $it" }
 
     /** O Android às vezes entrega uma cópia antiga da tela, e uma espera longa nunca vê o que mudou: esvazia a cópia e tenta de novo. */
     private fun procurar(s: BySelector, ms: Long): UiObject2? {

@@ -7,6 +7,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.1.1] - 2026-12-24
+
+- **Correção: envio de arquivos no Gecko** (`permitirUpload`): o arquivo escolhido não chegava à página. O app faz uma cópia temporária no cache e a entrega ao Gecko; as cópias são apagadas quando o motor inicia e, com mais de 24 h, no envio seguinte. Testado em um celular real, inclusive com vários arquivos e um de 30 MB; o envio do formulário a um servidor e dois arquivos de mesmo nome não foram testados.
+- **Correção: nome do arquivo baixado**, no WebView e no Gecko: com tipo genérico (`application/octet-stream`), o arquivo mantém a extensão original (`relatorio.txt`, não `relatorio.bin`). Testado em um celular real.
+- **Correção: Gecko baixado de novo depois de "Remover o Gecko"** (app padrão): o app reiniciava antes de gravar a escolha. Com `atualizacao.gecko.instalar: true` na lista, ele continua sendo baixado. Testado em um celular real.
+- **Correção: painel e chat desligados por porta ocupada:** se a porta estivesse ocupada quando a tela do app era recriada, o painel da gerência ou o chat na rede local ficava desligado até reabrir o app. Agora o app tenta de novo sozinho (o painel em 2, 4, 8 s, até 1 min; o chat a cada 15 s, sem derrubar a conexão com o servidor externo). Coberto pela suíte automática no celular real (8 de 8, duas rodadas); a falha da porta ocupada em si não foi reproduzida à mão.
+
 ## [1.1.0] - 2026-12-24
 
 - **Localizar um aparelho pelo painel** (seção Localizar): posição, distância e uma seta que segue a bússola do celular, e botões para o aparelho tocar, vibrar, piscar a tela e a lanterna até ser achado. API: `GET localizacao`. Bloco `gerencia.localizar` (`ativo`, `posicao`, `telaApagada`).

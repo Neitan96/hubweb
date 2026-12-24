@@ -19,6 +19,23 @@ import org.robolectric.shadows.ShadowBuild
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class GeckoSozinhoTest {
+    /** Remover com o motor em uso encerra o processo logo depois: a escolha precisa já estar no disco, ou o Gecko volta sozinho. */
+    @Test fun remocaoFicaGravadaNaHora() {
+        assumeTrue(BuildConfig.GECKO_SEPARADO)
+        val ctx = RuntimeEnvironment.getApplication()
+        val prefs = Prefs(ctx)
+        val disco = java.io.File(ctx.dataDir, "shared_prefs/hubweb.xml")
+        GeckoPacote.ligar(ctx, prefs)
+        prefs.geckoQuerido = true
+        assertTrue("name=\"geckoQuerido\" value=\"true\"" in disco.readText())
+        assertTrue(GeckoPacote.remover(ctx, emUso = true))
+        assertTrue("name=\"geckoQuerido\" value=\"false\"" in disco.readText())
+
+        prefs.geckoTentativaEm = 12345L // gravado com apply()
+        prefs.gravarJa()
+        assertTrue("value=\"12345\"" in disco.readText())
+    }
+
     @Test fun baixaRecusaEEspera() {
         assumeTrue(BuildConfig.GECKO_SEPARADO)
         ShadowBuild.setSupportedAbis(arrayOf("arm64-v8a"))

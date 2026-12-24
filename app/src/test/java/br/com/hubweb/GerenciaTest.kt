@@ -69,6 +69,32 @@ class GerenciaTest {
         override fun pagina() = "<script nonce=\"__NONCE__\"></script>"
     }
 
+    /** Ao recriar a tela, a anterior ainda segura a porta: o painel não pode ficar desligado para sempre. */
+    @Test fun portaOcupadaTentaDeNovo() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = Prefs(ctx)
+        val ocupante = java.net.ServerSocket(0)
+        prefs.gerenciaLocal = """{"ativo": true, "https": false, "anunciarNaRede": false, "porta": ${ocupante.localPort},
+            "usuarios": [{"usuario": "ana", "senhaSha256": "${sha256Hex("abc")}"}]}"""
+        val g = GerenciaServico(ctx, prefs, ConfigRepo(ctx, prefs), ponte)
+        val tela = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        try {
+            g.verificar()
+            assertFalse(g.ligada)
+            assertNotNull(g.erro)
+            tela.idleFor(java.time.Duration.ofSeconds(2))
+            assertFalse("ainda ocupada", g.ligada)
+            ocupante.close()
+            tela.idleFor(java.time.Duration.ofSeconds(4))
+            assertTrue(g.erro.orEmpty(), g.ligada)
+            assertNull(g.erro)
+        } finally {
+            ocupante.close()
+            g.parar()
+        }
+        assertEquals(listOf(2_000L, 4_000L, 60_000L, 60_000L), listOf(0, 1, 5, 99).map { GerenciaServico.esperaMs(it) })
+    }
+
     private val ponte = Ponte()
     private val json = JSONObject("""{"usuarios":[
         {"usuario":"Ana","senhaSha256":"${sha256Hex("abc")}","perfil":"administrador"},

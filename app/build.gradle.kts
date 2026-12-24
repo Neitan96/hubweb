@@ -125,8 +125,8 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 26 // o GeckoView exige Android 8
         targetSdk = 36
-        versionCode = 38
-        versionName = "1.1.0"
+        versionCode = 39
+        versionName = "1.1.1"
         // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
         buildConfigField("boolean", "GECKO", completo.toString())
         buildConfigField("boolean", "GECKO_SEPARADO", geckoSeparado.toString())

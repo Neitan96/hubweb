@@ -17,6 +17,9 @@ fun hmacHex(chave: String, dados: ByteArray): String {
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("hubweb", Context.MODE_PRIVATE)
 
+    /** Espera chegar ao disco o que foi mudado com `apply()`. Chamar antes de encerrar o processo à força. */
+    fun gravarJa() { sp.edit().commit() }
+
     init {
         // Build da empresa: na primeira abertura grava a URL e o token embutidos nas Configurações, como se tivessem sido
         // digitados. Assim eles continuam valendo quando o app for atualizado pelo GitHub (o APK público não os traz).
@@ -293,10 +296,10 @@ class Prefs(ctx: Context) {
         get() = sp.getLong("appTentativaEm", 0)
         set(v) = sp.edit().putLong("appTentativaEm", v).apply()
 
-    /** Alguém mandou instalar o Gecko neste aparelho (app padrão) e não o removeu depois. */
+    /** Alguém mandou instalar o Gecko neste aparelho (app padrão) e não o removeu depois. Grava na hora: remover pode reiniciar o app. */
     var geckoQuerido: Boolean
         get() = sp.getBoolean("geckoQuerido", false)
-        set(v) = sp.edit().putBoolean("geckoQuerido", v).apply()
+        set(v) = sp.edit().putBoolean("geckoQuerido", v).commit().let { }
     /** Última vez que o download do Gecko começou (ou foi recusado) sozinho. */
     var geckoTentativaEm: Long
         get() = sp.getLong("geckoTentativaEm", 0)

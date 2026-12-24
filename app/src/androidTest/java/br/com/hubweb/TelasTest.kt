@@ -53,7 +53,7 @@ class TelasTest {
     /** O campo de mensagem não pode ficar atrás da barra do Android nem do teclado (era o corte do Android 15). */
     @Test fun campoDoChatInteiroNaTela() {
         robo.abrirCom(lista(CHAT))
-        robo.tocar(By.desc("Conversa"))
+        robo.tocar(CONVERSA)
         robo.tocar(By.text("Geral"))
         val campo = By.clazz("android.widget.EditText")
         val fechado = robo.posicao(campo)
@@ -72,7 +72,7 @@ class TelasTest {
             robo.chamar("$api/entrar", JSONObject().put("nome", "Ana").put("senha", senha).put("canal", canal))
         assertEquals("a senha de um canal não abre outro", 401, entrar("chefia", "s-geral").first)
         val sessoes = listOf("geral" to "s-geral", "chefia" to "s-chefia").associate { (c, s) -> c to entrar(c, s).second.getString("sessao") }
-        robo.tocar(By.desc("Conversa")) // antes de enviar: o aviso de mensagem nova cobre o botão por alguns segundos
+        robo.tocar(CONVERSA) // antes de enviar: o aviso de mensagem nova cobre o botão por alguns segundos
         robo.achar(By.text("Pede senha"))
         sessoes.forEach { (c, s) -> robo.chamar("$api/enviar", JSONObject().put("texto", "para $c"), s) }
         sessoes.forEach { (c, s) ->
@@ -100,7 +100,7 @@ class TelasTest {
         robo.achar(By.text("Mensagem de Ana em Geral"))
         robo.fotografar("aviso-imagem")
         robo.tocar(By.desc("Fechar"))
-        robo.tocar(By.desc("Conversa"))
+        robo.tocar(CONVERSA)
         robo.tocar(By.text("Chefia"))
         robo.preencher(0, "s-mestra")
         robo.tocar(By.text("Abrir"))
@@ -197,6 +197,9 @@ class TelasTest {
     }
 
     private companion object {
+        /** Com mensagens, o botão diz também quantas: "Conversa, 2 não lidas". */
+        val CONVERSA: androidx.test.uiautomator.BySelector = By.descStartsWith("Conversa")
+
         const val IMAGEM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwBAMAAAClLOS0AAAAHlBMVEUunlsAAAD///8AAAAAAAAAAAAAAAAAAAAAAAAAAADA14IHAAAACHRSTlP/AP8AAAAAAHVo/4sAAAB+SURBVHja3ZRBEoAgDAPTH9QfOP7/kaIoLZQ4ynAyx+6kB0iKhQgvAJIkAkVWC1AkFVAD8MDPL4JmUVmGaMgWREO2wAxb0losMIMD8gw0ApwAHSBDQHsAQ+CemQ4q/wET32riD/KUfA8czy5NO+8HbRTvIG0t7zm/DPyWtNoBaoI2u6iSadUAAAAASUVORK5CYII="
         const val PAINEL_API = "http://127.0.0.1:18780/api/v1"
         const val LOGIN = """<!doctype html><meta name="viewport" content="width=device-width"><title>Entrada</title><p>AVISO</p>

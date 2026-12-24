@@ -199,7 +199,7 @@ object MotorGecko {
             ctx.applicationContext,
             GeckoRuntimeSettings.Builder().remoteDebuggingEnabled(BuildConfig.DEBUG).build(),
         )
-    }.also { runtime = it; limparPendentes(ctx); Injetor.pendentesGecko() }
+    }.also { runtime = it; limparPendentes(ctx); Thread { ArquivosWeb.limparUploads(ctx, 0) }.start(); Injetor.pendentesGecko() }
 
     /** Deixa o motor e a extensão prontos antes de alguém abrir um sistema. */
     fun aquecer(ctx: Context) {
@@ -229,7 +229,7 @@ object MotorGecko {
         }
         val cab = r.headers.entries.associate { it.key.lowercase() to it.value }
         val mime = cab["content-type"]?.substringBefore(';')?.trim()?.ifEmpty { null } ?: "application/octet-stream"
-        val nome = android.webkit.URLUtil.guessFileName(r.uri, cab["content-disposition"], mime)
+        val nome = ArquivosWeb.nomeDownload(r.uri, cab["content-disposition"], mime)
         aviso("Baixando $nome…")
         Thread {
             try {
@@ -277,7 +277,16 @@ object MotorGecko {
             a.runOnUiThread {
                 val multiplo = p.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
                 a.pickFileGecko(p.mimeTypes ?: emptyArray(), multiplo) { uris ->
-                    r.complete(if (uris == null || uris.isEmpty()) p.dismiss() else p.confirm(a, uris))
+                    if (uris == null || uris.isEmpty()) r.complete(p.dismiss())
+                    else Thread {
+                        val copias = runCatching { ArquivosWeb.copiarParaUpload(a, uris.toList()) }
+                        a.runOnUiThread {
+                            copias.onSuccess { r.complete(p.confirm(a, it.toTypedArray())) }.onFailure {
+                                aviso("Não foi possível enviar o arquivo: ${it.message}")
+                                r.complete(p.dismiss())
+                            }
+                        }
+                    }.start()
                 }
             }
             return r
