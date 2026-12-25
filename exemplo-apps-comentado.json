@@ -1057,7 +1057,7 @@
       "urlPermitida": ["mail.exemplo.com/*", "login.exemplo.com/*"],
       "urlPermitida_doc": "Endereços em que o sistema pode navegar: texto ou lista, no formato host/caminho com * (qualquer coisa) e ? (um caractere), sem a query. Qualquer navegação fora é bloqueada, e o aviso mostra o endereço bloqueado. Sem esta chave, vale o host da urlInicial.",
       "permitirCopiarColar": false,
-      "permitirCopiarColar_doc": "true libera seleção, copiar, recortar e colar na página (padrão false: bloqueado).",
+      "permitirCopiarColar_doc": "true libera seleção, copiar, recortar e colar na página (padrão false: bloqueado). Vale no WebView e no Gecko. Evita a cópia comum, não é proteção contra quem insiste. Ctrl+V de teclado físico ou leitor continua colando no campo focado (decisão do projeto: há coletores que dependem disso): impede copiar da página, não trazer texto copiado em outro aplicativo.",
       "permitirHttp": false,
       "permitirHttp_doc": "true aceita endereços http:// (padrão false: só https).",
       "ordem": 1,

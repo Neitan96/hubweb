@@ -644,6 +644,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         emPrimeiroPlano = true
         handler.removeCallbacks(vigiaApagada)
+        Teclado.colarDoLeitor = colarNaPagina
         // Com a tela apagada: chegou a hora, entrou no carregador, a bateria caiu...
         ServicoGerencia.aoMudar = { if (!emPrimeiroPlano) { gerencia.verificar(); aplicarConversa(); telemetry.foraDaTela(ServicoGerencia.acordado) } }
         aplicarConversa()
@@ -761,6 +762,7 @@ class MainActivity : ComponentActivity() {
         handler.removeCallbacks(vigiaApagada)
         comandosAparelho.pararSinais()
         ServicoGerencia.aoMudar = null
+        if (Teclado.colarDoLeitor === colarNaPagina) Teclado.colarDoLeitor = null // a tela recriada já pode ter posto a dela
         telemetry.stop()
         ServicoGerencia.desligar(this)
         pool.destroyAll()
@@ -783,10 +785,7 @@ class MainActivity : ComponentActivity() {
                 "flags=${event.flags} meta=${event.metaState} rep=${event.repeatCount}")
         }
         if (codigoDasConfiguracoes(event)) return true
-        if (colarDoLeitor(event)) {
-            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("leitura")
-            return true
-        }
+        if (leituraColada(event)) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("tecla")
         return super.dispatchKeyEvent(event)
     }
@@ -837,6 +836,16 @@ class MainActivity : ComponentActivity() {
         screen = Screen.SETTINGS
         return true
     }
+
+    /** Trata o Ctrl+V do leitor, venha pela tela ou pela página antes do teclado do Android ([Teclado.antesDoTeclado]). */
+    private fun leituraColada(event: KeyEvent): Boolean {
+        if (!colarDoLeitor(event)) return false
+        lastInput = SystemClock.elapsedRealtime()
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("leitura")
+        return true
+    }
+
+    private val colarNaPagina: (KeyEvent) -> Boolean = ::leituraColada
 
     /**
      * Coletores como o Daishin (MB_BarcodeTray) entregam o código copiando-o e mandando Ctrl+V. O Chrome trata esse atalho,

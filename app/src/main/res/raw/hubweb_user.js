@@ -354,12 +354,20 @@
     return Promise.resolve(false);
   }
 
-  /** Espera a regra de sucesso (padrão: o campo de senha sumiu) por até "espera" segundos antes de descartar a tentativa. */
+  var tentativa = 0;
+
+  /**
+   * Espera a regra de sucesso (padrão: o campo de senha sumiu) por até "espera" segundos antes de descartar a tentativa.
+   * Só a última tentativa vale: quem foi recusado e corrigiu o login não pode contar quando o novo é aceito.
+   */
   function waitSuccess(user, startedAt) {
+    var minha = ++tentativa;
     var rule = cfg.sucesso || {};
     var timeout = (Number(rule.espera) || 10) * 1000;
     (function poll() {
+      if (minha !== tentativa) return;
       checkRule(rule).then(function (ok) {
+        if (minha !== tentativa) return;
         if (ok) {
           try { sessionStorage.removeItem(PEND); } catch (e) {}
           report(user, 'formulario', true);
@@ -372,14 +380,19 @@
     })();
   }
 
-  function attempt() {
-    if (!pwTyped || !naPagina()) return;
+  var ultima = { u: '', t: 0 };
+
+  /** `enviado` = o formulário com senha foi mesmo enviado: vale até sem termos visto a digitação (o teclado pode não avisar). */
+  function attempt(enviado) {
+    if ((!pwTyped && !enviado) || !naPagina()) return;
     var f = userField();
     if (!f) return;
     var u = str(f.value);     // só o campo de usuário é lido
     if (!u) return;
     pwTyped = false;
     var now = Date.now();
+    if (enviado && u === ultima.u && now - ultima.t < 1000) return; // o Enter ou o clique já contou este envio
+    ultima = { u: u, t: now };
     // Login por navegação (a página recarrega): guarda a tentativa para conferir na página seguinte.
     try { sessionStorage.setItem(PEND, JSON.stringify({ u: u, t: now })); } catch (e) {}
     waitSuccess(u, now);
@@ -389,7 +402,10 @@
     // Marca que algo foi digitado em um campo de senha, sem ler o valor.
     document.addEventListener('input', function (e) { if (isPassword(e.target)) pwTyped = true; }, true);
     // Na fase de captura roda antes dos manipuladores da página (que podem limpar os campos).
-    document.addEventListener('submit', attempt, true);
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      attempt(!!(f && f.querySelector && f.querySelector('input[type=password]')));
+    }, true);
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (t && t.closest && t.closest('button,input[type=submit],input[type=button],[role=button],a')) attempt();

@@ -117,6 +117,8 @@ class TelasTest {
     /** Valor injetado, cookie, usuário detectado só no login aceito e página lenta anotada, tudo pelo mesmo motor. */
     private fun sistema(motor: String) {
         val base = "http://127.0.0.1:${site.port}"
+        Paginas.copiou = null
+        Paginas.segundoCampo = null
         robo.abrirCom(
             lista(
                 """"variaveis": {"filial": "012"}, "monitoramento": {"lentidao": {"paginaSegundos": 1}}, $PAINEL""",
@@ -133,12 +135,16 @@ class TelasTest {
         robo.achar(By.textContains("guardado=012"), 40_000)
         robo.achar(By.textContains("loja=7"))
 
-        entrarNoSistema("ninguem")
-        robo.achar(By.textContains("recusado"))
-        entrarNoSistema("maria")
-        robo.achar(By.textContains("bem-vinda"))
+        robo.enviarFormulario("ninguem", "x", By.textContains("recusado"))
+        robo.enviarFormulario("maria", "x", By.textContains("bem-vinda"))
+        robo.esperar("a página tentar copiar") { Paginas.copiou != null }
+        assertEquals("permitirCopiarColar é false por padrão", "bloqueado", Paginas.copiou)
         robo.esperar("o usuário ser reconhecido") { "login · Entrada · maria" in historico(sessao) }
         assertTrue("login recusado não conta", "ninguem" !in historico(sessao))
+        // O Ctrl+V dos leitores que colam vale mesmo com o bloqueio (MainActivity.colarDoLeitor); copiar da página, não.
+        robo.copiarEColarNoSegundo("lido")
+        robo.esperar("o código do leitor chegar ao segundo campo") { Paginas.segundoCampo != null }
+        assertEquals("o Ctrl+C na página não pode trocar o que estava na área de transferência", "lido", Paginas.segundoCampo)
 
         robo.tocar(By.desc("Launcher"))
         robo.tocar(By.text("Demorada"))
@@ -153,6 +159,8 @@ class TelasTest {
         robo.achar(faixa)
         robo.abrirCom(lista(PAINEL.replace(""""ativo": true,""", """"ativo": true, "avisarNaTela": false,""")))
         entrarNoPainel()
+        // A tela anterior, com a lista antiga, ainda pode responder e mostrar a faixa por um instante.
+        robo.esperar("a faixa da tela anterior sumir") { !robo.existe(faixa, 0) }
         assertTrue("avisarNaTela: false esconde a faixa", !robo.existe(faixa, 4_000))
     }
 
@@ -168,12 +176,6 @@ class TelasTest {
         robo.esperar("o comando ser feito") { "$id · definirVariavel → ok" in historico(sessao) }
     }
 
-    private fun entrarNoSistema(usuario: String) {
-        robo.preencher(0, usuario)
-        robo.preencher(1, "x")
-        robo.tela.pressEnter()
-    }
-
     private fun entrarNoPainel(): String {
         robo.esperar("o painel ligar") { robo.chamar("$PAINEL_API/info").first == 200 }
         return robo.chamar("$PAINEL_API/entrar", credencial("s-painel")).second.getString("sessao")
@@ -183,13 +185,18 @@ class TelasTest {
     private fun historico(sessao: String) = robo.chamar("$PAINEL_API/historico?n=60", sessao = sessao).second.toString()
 
     private object Paginas : Dispatcher() {
+        @Volatile var copiou: String? = null
+        @Volatile var segundoCampo: String? = null
+
         override fun dispatch(request: RecordedRequest): MockResponse {
             val r = MockResponse().setHeader("Content-Type", "text/html; charset=utf-8")
             return when (request.requestUrl!!.encodedPath) {
                 "/login" -> r.setBody(LOGIN.replace("AVISO", if (request.requestUrl!!.query == "erro") "recusado" else "")
                     .replace("COOKIE", request.getHeader("Cookie").orEmpty())) // o cookie injetado é HttpOnly: só o servidor o vê
                 "/entrar" -> r.setResponseCode(302).setHeader("Location", if (request.body.readUtf8().startsWith("u=maria")) "/dentro" else "/login?erro")
-                "/dentro" -> r.setBody("<title>Dentro</title><p>bem-vinda</p>")
+                "/copiar" -> r.also { copiou = request.requestUrl!!.query }
+                "/segundo" -> r.also { segundoCampo = request.requestUrl!!.query }
+                "/dentro" -> r.setBody(DENTRO)
                 "/lenta" -> r.setBody("<title>Lenta</title><p>cheguei</p>").setHeadersDelay(2, TimeUnit.SECONDS)
                 else -> MockResponse().setResponseCode(404)
             }
@@ -207,6 +214,15 @@ class TelasTest {
             <p><label for="s">Segredo</label><br><input id="s" name="s" type="password"></p><button>Entrar</button></form>
             <p>cookie: COOKIE</p><p id="v"></p>
             <script>document.getElementById('v').textContent = 'guardado=' + localStorage.getItem('filial')</script>"""
+
+        /** Tenta copiar e conta ao servidor do teste se o app deixou. */
+        const val DENTRO = """<!doctype html><meta name="viewport" content="width=device-width"><title>Dentro</title><p>bem-vinda</p>
+            <p><input value="origem"></p><p><input id="b"></p><script>var espera
+            document.getElementById('b').oninput = function () { // só o valor final: um aviso por letra pode chegar fora de ordem
+                clearTimeout(espera); espera = setTimeout(function () { fetch('/segundo?' + document.getElementById('b').value) }, 500) }
+            setTimeout(function () {
+            var livre = document.body.dispatchEvent(new Event('copy', {bubbles: true, cancelable: true}))
+            fetch('/copiar?' + (livre ? 'liberado' : 'bloqueado')) }, 1000)</script>"""
 
         fun resumo(senha: String) = java.security.MessageDigest.getInstance("SHA-256").digest(senha.toByteArray()).joinToString("") { "%02x".format(it) }
 

@@ -10,10 +10,7 @@ Evolução da barra de atalhos. Hoje os atalhos (`sistemas.atalhos` e `atalhos` 
 
 - `atalhos.ordem: "uso"`: os sistemas mais abertos vêm primeiro na barra (a contagem de aberturas fica guardada no aparelho).
 - `atalhos.porColaborador`: mostra só os sistemas que o colaborador identificado (`autenticacao`) pode usar; sem identificação, vale a lista completa.
+- A contagem de uso é por colaborador quando houver `autenticacao`, e por aparelho quando não houver.
+- Sistema que o colaborador não pode usar fica escondido da barra; uma chave opcional permite mostrá-lo bloqueado com o motivo.
 - Sem as chaves, o comportamento atual continua.
 - Esforço: pequeno a médio. Risco: baixo.
-
-A decidir (proposta até haver decisão):
-
-- Contagem de uso por colaborador quando houver `autenticacao`, e por aparelho quando não houver.
-- Sistema que o colaborador não pode usar: escondido da barra, com chave opcional para mostrar bloqueado com o motivo.

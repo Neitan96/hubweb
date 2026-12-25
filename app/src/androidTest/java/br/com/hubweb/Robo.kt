@@ -2,6 +2,7 @@ package br.com.hubweb
 
 import android.content.Intent
 import android.graphics.Rect
+import android.view.KeyEvent
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
@@ -56,9 +57,13 @@ class Robo {
         val limite = System.currentTimeMillis() + ms
         do {
             tela.wait(Until.findObject(s), 1_500)?.let { return it }
-            if (android.os.Build.VERSION.SDK_INT >= 34) androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.clearCache()
+            esvaziarCopia()
         } while (System.currentTimeMillis() < limite)
         return null
+    }
+
+    private fun esvaziarCopia() {
+        if (android.os.Build.VERSION.SDK_INT >= 34) inst.uiAutomation.clearCache()
     }
 
     fun tocar(s: BySelector) = achar(s).click()
@@ -69,6 +74,63 @@ class Robo {
         tela.waitForIdle(2_000)
         campo(indice).text = texto
         esperar("o texto entrar no campo") { campo(indice).text.orEmpty().length == texto.length }
+    }
+
+    /**
+     * Preenche o formulário de uma página como um teclado de verdade: toca no primeiro campo, digita, Tab, digita, Enter.
+     * Depois do toque não consulta os campos: com o teclado abrindo, o WebView às vezes some com eles para o teste.
+     *
+     * Na primeira página, o Gecko informa a posição dos campos sem contar a barra do app, e o toque cai fora: o teclado não
+     * abre. Aí o texto é gravado direto em cada campo ([preencher]), o que não depende da posição.
+     */
+    fun enviarFormulario(primeiro: String, segundo: String, resposta: BySelector) {
+        campo(0).click()
+        val fim = System.currentTimeMillis() + 5_000
+        while (!tecladoAberto() && System.currentTimeMillis() < fim) Thread.sleep(200)
+        if (tecladoAberto()) {
+            acalmarTeclado()
+            tela.executeShellCommand("input text $primeiro")
+            proximoCampo()
+            tela.executeShellCommand("input text $segundo")
+        } else {
+            preencher(0, primeiro)
+            preencher(1, segundo)
+        }
+        // O teclado do Android pode ficar com o Enter enquanto troca de campo: aperta de novo se nada mudou.
+        repeat(3) {
+            tela.pressEnter()
+            if (procurar(resposta, 5_000) != null) return
+        }
+        achar(resposta)
+    }
+
+    private fun proximoCampo() {
+        tela.pressKeyCode(KeyEvent.KEYCODE_TAB)
+        acalmarTeclado()
+    }
+
+    /** Enquanto abre ou troca de campo, o teclado do Android engole as teclas: espera ele terminar. */
+    private fun acalmarTeclado() {
+        tela.waitForIdle(2_000)
+        Thread.sleep(1_000)
+    }
+
+    /**
+     * Deixa [codigo] na área de transferência, como um leitor que cola, tenta copiar o primeiro campo da página por cima
+     * (Ctrl+A, Ctrl+C) e manda Ctrl+V no segundo. Com a cópia bloqueada, chega o [codigo].
+     */
+    fun copiarEColarNoSegundo(codigo: String) {
+        inst.runOnMainSync {
+            ctx.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("", codigo))
+        }
+        campo(0).click()
+        esperar("o teclado abrir no primeiro campo") { tecladoAberto() }
+        acalmarTeclado()
+        tela.pressKeyCode(KeyEvent.KEYCODE_A, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+        tela.pressKeyCode(KeyEvent.KEYCODE_C, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
+        proximoCampo()
+        tela.pressKeyCode(KeyEvent.KEYCODE_V, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
     }
 
     private fun campo(indice: Int): UiObject2 {
@@ -85,10 +147,11 @@ class Robo {
         val fim = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < fim) {
             if (runCatching(condicao).getOrDefault(false)) return
+            esvaziarCopia() // como em [procurar]: sem isso, a cópia antiga da tela pode durar a espera toda
             Thread.sleep(200)
         }
         fotografar()
-        throw AssertionError("Não aconteceu: $oQue")
+        throw AssertionError("Não aconteceu: $oQue. ${naFrente()}")
     }
 
     /** Chama uma API do próprio aparelho (chat ou painel). Devolve o código HTTP e o corpo. */

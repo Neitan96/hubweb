@@ -7,8 +7,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
-- **Correção: lista nova que não aparecia na tela.** Quando duas listas chegavam do servidor no mesmo segundo e a segunda vinha da busca em segundo plano, a tela podia continuar mostrando a primeira. Caso raro. Não testado em aparelho.
+## [1.1.2] - 2026-12-24
+
+- **Correção: lista nova que não aparecia na tela.** Quando duas listas chegavam do servidor no mesmo segundo e a segunda vinha da busca em segundo plano, a tela podia continuar mostrando a primeira. Caso raro. Coberto só por teste unitário.
 - Teste automático do hub parado não depende mais da velocidade da máquina (tinha falhado na compilação do GitHub).
+- **Correção: bloqueio de copiar e colar** (`permitirCopiarColar: false`, o padrão). No WebView ele podia não valer, porque o script falhava no começo do carregamento e não tentava de novo; no Gecko não existia. Agora vale nos dois: sem seleção, copiar, recortar, colar, arrastar nem menu de contexto, com os campos aceitando digitação e o leitor. **Atenção:** onde dava para copiar e colar (inclusive sistemas no Gecko), passa a ser bloqueado; para liberar, `permitirCopiarColar: true` no item. Limites: colar pela área de transferência do teclado da tela pode passar, um botão "copiar" da própria página pode funcionar, e Ctrl+V de teclado físico ou leitor continua colando, como antes (decisão do projeto, confirmada). No Gecko, vale também para o que o teclado do Android pede e para quadros (iframes) de endereços fora de `urlPermitida`; dentro dos campos ainda dá para selecionar texto. Testado no emulador (WebView): bloqueado por padrão e liberado com `true`. No Gecko, conferido à mão no emulador (com `false` não seleciona texto comum nem cola; com `true`, seleção, menu, copiar e colar funcionam). Não testado: o botão de colar do teclado.
+- Teste de tela do login refeito para não depender do momento em que o teclado abre.
+- **Correção: código lido caindo no campo errado** (WebView): o que vinha do leitor que cola com Ctrl+V, da câmera ou de um comando que digita podia ir para o primeiro campo da página, por cima do que havia nele, em vez do campo em foco (visto ao chegar ao campo com Tab). Confirmado pelo teste automático no emulador; o leitor por câmera não foi testado.
+- **Correção: leitor com Ctrl+V sem chegar à página** (`permitirCopiarColar: false`, nos dois motores): em aparelhos cujo teclado fica com esse atalho (visto em um Samsung), o código lido não chegava. Confirmado pelo teste automático em um celular real.
+- **Correção: usuário recusado registrado depois de errar o login** (detecção `formulario`, nos dois motores): quem errava e corrigia em seguida podia ter o usuário recusado registrado junto ou no lugar do aceito. Agora só vale a última tentativa. O envio de um formulário com campo de senha conta como tentativa mesmo quando o app não viu a senha ser digitada (teclado que não avisa). A regra `sucesso` continua valendo, e a senha nunca é lida. O caso de errar e corrigir o login passou no teste automático em um celular real: só o usuário aceito é registrado.
+- **`tools/varredura-segredos.ps1`**: antes de commitar ou publicar, confere que nenhum segredo vai para o git, mostrando só contagens.
 
 ## [1.1.1] - 2026-12-24
 

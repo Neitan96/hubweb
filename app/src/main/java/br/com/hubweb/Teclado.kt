@@ -2,6 +2,7 @@ package br.com.hubweb
 
 import android.content.Context
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -29,6 +30,16 @@ object Teclado {
     const val DESLIGAR = "desligar"
     val BLOQUEIOS = listOf(FECHAR, DESLIGAR)
     val MODOS = listOf(LIVRE, BLOQUEADO, FIXADO) // também a ordem em que o botão alterna
+
+    /** Quem cola na página o código dos leitores que mandam Ctrl+V (MainActivity); devolve true se tratou a tecla. */
+    var colarDoLeitor: ((KeyEvent) -> Boolean)? = null
+
+    /**
+     * Com `permitirCopiarColar: false`, o Ctrl+V é tratado antes do teclado do Android: alguns (Samsung) ficam com o atalho e
+     * colam por conta própria, o que o bloqueio impede, e a leitura se perderia.
+     */
+    fun antesDoTeclado(item: AppItem, event: KeyEvent): Boolean =
+        !item.permitirCopiarColar && event.keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed && colarDoLeitor?.invoke(event) == true
 
     private var prefs: Prefs? = null
     private val escolhas = mutableStateMapOf<String, String>()
@@ -118,6 +129,8 @@ class HubWebView(context: Context, private val item: AppItem) : WebView(context)
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
         Teclado.conexao(this, Teclado.modo(item), item.tecladoBloqueio, outAttrs) { super.onCreateInputConnection(outAttrs) }
+
+    override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean = Teclado.antesDoTeclado(item, event) || super.onKeyPreIme(keyCode, event)
 
     override fun onCheckIsTextEditor(): Boolean = when {
         Teclado.modo(item) == Teclado.BLOQUEADO && item.tecladoBloqueio == Teclado.DESLIGAR -> false

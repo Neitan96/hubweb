@@ -453,7 +453,10 @@ object MotorGecko {
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             val m = message as? JSONObject ?: return null
             val href = m.optString("href")
-            if (!runCatching { item.allows(Uri.parse(href)) }.getOrDefault(false)) return null
+            if (!runCatching { item.allows(Uri.parse(href)) }.getOrDefault(false)) {
+                // Fora de `urlPermitida` (ex.: iframe de outro site) a página só recebe o bloqueio de copiar, como no WebView.
+                return if (m.optString("t") == "cfg" && !item.permitirCopiarColar) GeckoResult.fromValue("{\"semCopiar\":true}") else null
+            }
             nova.extensaoFalou = true
             when (m.optString("t")) {
                 "cfg" -> {
@@ -462,6 +465,7 @@ object MotorGecko {
                     val r = JSONObject().put("cfgs", arr)
                     Lentidao.regra()?.let { r.put("tempo", it.paraScript()) }
                     if (item.imprimir != null) r.put("imp", true)
+                    if (!item.permitirCopiarColar) r.put("semCopiar", true)
                     if (item.acessibilidade != null) r.put("acess", Acessibilidade.paraScript(item))
                     Injetor.paraGecko(item, href, m.optBoolean("topo"), nova.marca, !nova.cookiesEntregues)?.let {
                         if (it.has("cookies")) nova.cookiesEntregues = true
@@ -579,6 +583,7 @@ object MotorGecko {
         }
         s.promptDelegate = prompts(item)
         s.permissionDelegate = permissoes(item)
+        if (!item.permitirCopiarColar) s.selectionActionDelegate = SemCopiar // sem isto, o GeckoView põe o menu dele
         val rt = runtime(ctx)
         GeckoPacote.vaiAbrir(ctx)
         s.open(rt)
@@ -779,6 +784,25 @@ object MotorGecko {
     }
 }
 
+/** `permitirCopiarColar: false`: sem o menu de copiar e colar da seleção, e a página não lê a área de transferência. */
+private object SemCopiar : GeckoSession.SelectionActionDelegate {
+    override fun onShowClipboardPermissionRequest(
+        session: GeckoSession, perm: GeckoSession.SelectionActionDelegate.ClipboardPermission,
+    ): GeckoResult<AllowOrDeny>? = GeckoResult.deny()
+}
+
+/**
+ * `permitirCopiarColar: false`: copiar, recortar e colar pedidos pelo teclado do Android. O GeckoView os faz direto no texto do
+ * campo, sem os eventos "copy" e "paste" que o hubweb_copiar.js bloqueia na página.
+ */
+private class ConexaoSemCopiar(original: android.view.inputmethod.InputConnection) :
+    android.view.inputmethod.InputConnectionWrapper(original, false) {
+    override fun performContextMenuAction(id: Int): Boolean = when (id) {
+        android.R.id.copy, android.R.id.cut, android.R.id.paste, android.R.id.pasteAsPlainText -> true
+        else -> super.performContextMenuAction(id)
+    }
+}
+
 /**
  * GeckoView de um sistema, com o teclado conforme o item. O Gecko sempre monta a sua conexão (é ela que trata as teclas
  * físicas); no modo bloqueado o Android só não a recebe.
@@ -788,8 +812,11 @@ private class HubGeckoView(context: android.content.Context, private val item: A
         Teclado.vigiar(this) { Teclado.modo(item) }
     }
 
+    override fun onKeyPreIme(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        Teclado.antesDoTeclado(item, event) || super.onKeyPreIme(keyCode, event)
+
     override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
-        val original = super.onCreateInputConnection(outAttrs)
+        val original = super.onCreateInputConnection(outAttrs)?.let { if (item.permitirCopiarColar) it else ConexaoSemCopiar(it) }
         return Teclado.conexao(this, Teclado.modo(item), item.tecladoBloqueio, outAttrs) { original }
     }
 }

@@ -56,7 +56,8 @@ val gerarExtGecko by tasks.registering {
     val tempo = layout.projectDirectory.file("src/main/res/raw/hubweb_tempo.js")
     val acess = layout.projectDirectory.file("src/main/res/raw/hubweb_acessibilidade.js")
     val imprimir = layout.projectDirectory.file("src/main/res/raw/hubweb_imprimir.js")
-    inputs.files(origem, tempo, acess, imprimir)
+    val copiar = layout.projectDirectory.file("src/main/res/raw/hubweb_copiar.js")
+    inputs.files(origem, tempo, acess, imprimir, copiar)
     outputs.dir(geckoExtDir)
     doLast {
         val dir = geckoExtDir.get().asFile.apply { mkdirs() }
@@ -88,6 +89,7 @@ val gerarExtGecko by tasks.registering {
                 "  var criar = " + imprimir.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n})();\n", Charsets.UTF_8,
         )
         File(dir, "acess.js").writeText("function hubwebAcess() {\n" + acess.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n", Charsets.UTF_8)
+        File(dir, "copiar.js").writeText("function hubwebCopiar() {\n" + copiar.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n", Charsets.UTF_8)
     }
 }
 if (gecko) {
@@ -125,8 +127,8 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 26 // o GeckoView exige Android 8
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.1.1"
+        versionCode = 40
+        versionName = "1.1.2"
         // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
         buildConfigField("boolean", "GECKO", completo.toString())
         buildConfigField("boolean", "GECKO_SEPARADO", geckoSeparado.toString())

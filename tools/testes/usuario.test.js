@@ -166,6 +166,92 @@ teste('o script recusa rodar se o app disser que a página não é permitida', a
   assert.strictEqual(win.fetch, fetchOriginal);
 });
 
+/** Formulário de login numa página que não recarrega entre as tentativas; o relógio só anda com `passar`. */
+function formulario() {
+  const relatos = [], ouvintes = {}, guardado = {};
+  let agora = 1000, fila = [];
+  const usuario = { tagName: 'INPUT', type: 'text', value: '' }, senha = { tagName: 'INPUT', type: 'password' };
+  const local = { href: 'https://app.exemplo.com/login?erro' };
+  const win = { addEventListener() {}, location: local };
+  win.top = win;
+  win.HubWebUser = { report: (user) => relatos.push(user), permitido: () => true };
+  const doc = {
+    readyState: 'complete', addEventListener: (t, f) => (ouvintes[t] = ouvintes[t] || []).push(f),
+    querySelector: () => usuario, querySelectorAll: () => [senha],
+  };
+  const sessao = { getItem: (k) => (k in guardado ? guardado[k] : null), setItem: (k, v) => { guardado[k] = v; }, removeItem: (k) => { delete guardado[k]; } };
+  const cfg = { __idx: 0, tipo: 'formulario', seletor: '#u', sucesso: { tipo: 'url', regex: '/dentro', espera: 10 } };
+  new Function('window', 'document', 'location', 'sessionStorage', 'setTimeout', 'Date', SCRIPT.split('__CFG__').join(JSON.stringify(cfg)))(
+    win, doc, local, sessao, (f, ms) => fila.push({ f, em: agora + ms }), { now: () => agora },
+  );
+  return {
+    relatos, local, guardado,
+    async entrar(nome) {
+      usuario.value = nome;
+      ouvintes.input.forEach((f) => f({ target: senha }));
+      ouvintes.keydown.forEach((f) => f({ key: 'Enter' }));
+      await esperar();
+    },
+    /** O formulário é enviado sem que a página tenha visto a senha ser digitada. */
+    async enviarSemDigitar(nome) {
+      usuario.value = nome;
+      ouvintes.keydown.forEach((f) => f({ key: 'Enter' }));
+      ouvintes.submit.forEach((f) => f({ target: { querySelector: () => senha } }));
+      await esperar();
+    },
+    async passar(ms) {
+      const fim = agora + ms;
+      for (;;) {
+        fila.sort((a, b) => a.em - b.em);
+        if (!fila.length || fila[0].em > fim) break;
+        const v = fila.shift();
+        agora = v.em; v.f(); await esperar();
+      }
+      agora = fim;
+    },
+  };
+}
+
+teste('formulário: quem foi recusado e corrigiu o login não conta, só o aceito', async () => {
+  const c = formulario();
+  await c.entrar('ninguem');
+  await c.passar(3000);
+  await c.entrar('maria');
+  await c.passar(100);
+  c.local.href = 'https://app.exemplo.com/dentro';
+  await c.passar(5000);
+  assert.deepStrictEqual(c.relatos, ['maria']);
+});
+
+teste('formulário: o envio vale mesmo sem a senha ter sido digitada, e substitui a tentativa recusada', async () => {
+  const c = formulario();
+  await c.entrar('ninguem');
+  await c.passar(3000);
+  await c.enviarSemDigitar('maria');
+  assert.strictEqual(JSON.parse(c.guardado.__hwPending0).u, 'maria');
+  c.local.href = 'https://app.exemplo.com/dentro';
+  await c.passar(5000);
+  assert.deepStrictEqual(c.relatos, ['maria']);
+});
+
+teste('formulário: Enter seguido do envio é um login só', async () => {
+  const c = formulario();
+  c.local.href = 'https://app.exemplo.com/dentro'; // a regra já casa na hora
+  await c.entrar('maria');
+  await c.enviarSemDigitar('maria');
+  await c.passar(5000);
+  assert.deepStrictEqual(c.relatos, ['maria']);
+});
+
+teste('formulário: a tentativa antiga que vence não apaga a nova', async () => {
+  const c = formulario();
+  await c.entrar('ninguem');
+  await c.passar(9000);
+  await c.entrar('maria');
+  await c.passar(3000); // vence a espera de "ninguem"
+  assert.strictEqual(JSON.parse(c.guardado.__hwPending0).u, 'maria');
+});
+
 (async () => {
   let falhas = 0;
   for (const t of testes) {

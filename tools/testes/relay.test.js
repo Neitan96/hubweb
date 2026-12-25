@@ -8,15 +8,16 @@ const RELAY = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'ge
 
 async function abrir(resposta) {
   const enviadas = [], paraPagina = [], tempo = [];
+  let bloqueios = 0;
   const win = { addEventListener() {}, postMessage: (m) => paraPagina.push(m) };
   win.top = win;
   const browser = { runtime: {
     sendNativeMessage: (app, m) => { enviadas.push(m); return Promise.resolve(m.t === 'cfg' ? resposta : null); },
     connectNative: () => ({ onMessage: { addListener() {} } }),
   } };
-  new Function('window', 'browser', 'location', 'hubwebTempo', RELAY)(win, browser, { href: 'https://a.com/' }, (cfg, enviar) => { tempo.push(cfg); enviar('medida'); });
+  new Function('window', 'browser', 'location', 'hubwebTempo', 'hubwebCopiar', RELAY)(win, browser, { href: 'https://a.com/' }, (cfg, enviar) => { tempo.push(cfg); enviar('medida'); }, () => { bloqueios++; });
   await new Promise((r) => setTimeout(r, 20));
-  return { enviadas, paraPagina, tempo };
+  return { enviadas, paraPagina, tempo, bloqueios };
 }
 
 (async () => {
@@ -31,6 +32,10 @@ async function abrir(resposta) {
   await teste('sem medição na lista, nada é medido', async () => {
     const r = await abrir(JSON.stringify({ cfgs: [] }));
     assert.strictEqual(r.tempo.length + r.paraPagina.length, 0);
+  });
+  await teste('copiar e colar só é bloqueado quando o app manda', async () => {
+    assert.strictEqual((await abrir(JSON.stringify({ cfgs: [], semCopiar: true }))).bloqueios, 1);
+    assert.strictEqual((await abrir(JSON.stringify({ cfgs: [] }))).bloqueios, 0);
   });
   await teste('resposta perdida vira aviso no histórico', async () => {
     const r = await abrir(undefined);

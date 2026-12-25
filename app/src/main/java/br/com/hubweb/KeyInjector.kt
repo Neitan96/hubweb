@@ -22,7 +22,8 @@ object KeyInjector {
         // Quebras de linha e outros caracteres de controle (comuns no fim de QR codes) não são digitados.
         val text = raw.filterNot { it.isISOControl() }.trim()
         if (text.isEmpty()) return
-        webView.requestFocus()
+        // Pedir o foco de novo, com a página já em foco, leva ao primeiro campo dela: a leitura cairia no campo errado.
+        if (!webView.hasFocus()) webView.requestFocus()
         webView.evaluateJavascript(READ_JS) { before ->
             val canVerify = before != null && before != "null"
             val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())

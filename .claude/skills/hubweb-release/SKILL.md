@@ -14,7 +14,9 @@ Responda em português. Raiz do projeto Android e do git: `kiosk/`.
 - **Só suba `versionCode` e `versionName`** (em `app/build.gradle.kts`) quando a build tiver alterações; recompilar o mesmo código não muda a versão.
 - **Nunca compile nem publique a variante `-PsemGecko`.** O APK padrão (sem opção) vem sem o Gecko, que o app baixa à parte; o completo (`-Pcompleto`) traz o Gecko dentro. Exceção: quando o usuário pedir uma build antiga específica, compile a partir da tag, em worktree à parte, e remova o worktree depois.
 - **A build da empresa (`-Pempresa`) nunca é publicada** e nenhum dado dela (URL, token, host) vai para commit, release ou texto público.
-- **Não faça commit nem push sem o usuário pedir.** Publicar = commit + tag + push.
+- **Não faça commit nem push sem o usuário pedir.** Publicar = commit + tag + push. A ordem tem de ser **escrita pelo usuário** (diretamente ou repassada pela coordenação), e o relatório cita essa ordem.
+- **Só publique com o Build do GitHub da `main` verde** (`gh run list --branch main --limit 3`). Se estiver vermelho, avise a coordenação antes e não publique.
+- **Antes de todo commit e de toda publicação, rode a varredura de segredos** (abaixo). Com achado, pare.
 - Registre toda alteração em `CHANGELOG.md`; ao compilar, mova de "[Não publicado]" para o cabeçalho da versão, com a data.
 - Não defina `JAVA_HOME`.
 
@@ -28,7 +30,7 @@ Responda em português. Raiz do projeto Android e do git: `kiosk/`.
 
 ## Publicar (só se o usuário pedir)
 
-1. Varredura de segredos no diff a ser commitado: procure no `git diff --cached` os valores e hosts de `empresa.properties` (e o que está em `after_hub.json`). Deve dar **0 achados**. Não commite `proposta-variaveis.md`, `empresa.properties`, `keystore.properties`, `*.jks`, `dist/` nem as skills de terceiros em `.claude/skills/` (já no `.gitignore`).
+1. Varredura de segredos: `powershell -NoProfile -ExecutionPolicy Bypass -File tools/varredura-segredos.ps1` (e com `-Tudo` antes de publicar). Ela procura todos os valores de `empresa.properties`, `keystore.properties` e `after_hub.json` (URL, host, token, sufixo, senhas) no índice, nas alterações, nos arquivos novos e, com `-Tudo`, em todos os arquivos versionados e nas mensagens de commit. Mostra **só contagens** e o nome da chave que bateu, nunca o valor. Deve dar **0 achados** (saída 0); com achado a saída é 1. Não commite `proposta-variaveis.md`, `empresa.properties`, `keystore.properties`, `*.jks`, `dist/` nem as skills de terceiros em `.claude/skills/` (já no `.gitignore`).
 2. `git add` dos arquivos da versão, commit com mensagem curta em português (`1.0.NN: resumo`) e a linha de coautoria exigida pela sessão.
 3. `git tag vX.Y.Z` e `git push origin main vX.Y.Z`. A tag dispara `.github/workflows/release.yml`, que compila, assina e publica `HubWeb-X.Y.Z.apk` (padrão), `HubWeb-X.Y.Z-completo.apk` e `HubWeb-X.Y.Z-semgecko.apk.bin` (cópia do padrão, para quem está na antiga variante sem Gecko migrar). A assinatura tem de continuar com o SHA-256 `712aecbe...af1ab54`.
 4. Confirme que o workflow terminou com sucesso e que os **três** anexos existem (`gh release view vX.Y.Z`). Se o `.apk.bin` faltar, anexe a cópia manualmente.

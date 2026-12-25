@@ -63,6 +63,11 @@ class WebPool(
     val auto = AtualizacaoAuto(prefs)
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
+    /** Bloqueio de `permitirCopiarColar: false` (res/raw/hubweb_copiar.js), o mesmo do Gecko. */
+    private val copiarScript: String by lazy {
+        activity.resources.openRawResource(R.raw.hubweb_copiar).bufferedReader().use { it.readText() }
+    }
+
     /** Script de detecção de usuário (res/raw/hubweb_user.js); o bloco "usuario" do item entra no lugar de __CFG__. */
     private val userScript: String by lazy {
         activity.resources.openRawResource(R.raw.hubweb_user).bufferedReader().use { it.readText() }
@@ -351,7 +356,7 @@ class WebPool(
             }
 
             private fun injectNoCopy(view: WebView) {
-                if (!item.permitirCopiarColar) view.evaluateJavascript(NO_COPY_JS, null)
+                if (!item.permitirCopiarColar) view.evaluateJavascript(copiarScript, null)
                 // Só em páginas permitidas do item (iframes recebem o script no início do documento, quando o WebView permite).
                 if (userJs.isNotEmpty() && item.allows(Uri.parse(view.url ?: return))) {
                     userJs.forEach { view.evaluateJavascript(it, null) }
@@ -506,15 +511,5 @@ class WebPool(
         const val EDITANDO_JS = """(function(){var a=document.activeElement;if(!a)return false;if(a.isContentEditable)return true;
 var t=(a.tagName||'').toUpperCase();if(t==='TEXTAREA'||t==='SELECT')return true;
 if(t==='INPUT')return !/^(button|submit|reset|checkbox|radio|image|file|range|color)$/i.test(a.type||'');return false;})()"""
-
-        /** Bloqueia seleção, copiar, recortar, colar e menu de contexto (campos de texto continuam editáveis). */
-        const val NO_COPY_JS = """(function(){
-if(window.__hwNoCopy)return;window.__hwNoCopy=true;
-var s=document.createElement('style');
-s.textContent='*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}input,textarea,[contenteditable=true]{-webkit-user-select:text!important;user-select:text!important}';
-(document.head||document.documentElement).appendChild(s);
-['copy','cut','paste','contextmenu','dragstart'].forEach(function(t){
-document.addEventListener(t,function(e){e.preventDefault();e.stopPropagation();},true);});
-})();"""
     }
 }

@@ -13,6 +13,7 @@
 
   enviar({ t: 'cfg', href: location.href, topo: window === window.top }).then(function (texto) {
     var r = JSON.parse(texto); // o app responde em texto
+    try { if (r && r.semCopiar) hubwebCopiar(); } catch (e) {} // copiar.js: o mesmo hubweb_copiar.js do WebView
     if (r && r.inj && injetar(r.inj)) return; // a página vai recarregar com os valores gravados
     if (r && r.inj) acompanhar(r.inj);
     // tempo.js: o mesmo hubweb_tempo.js do WebView, que mede a lentidão da página.
