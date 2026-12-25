@@ -36,13 +36,17 @@ import kotlin.math.ceil
  */
 object Impressao {
     var regra: () -> List<ImpressoraConfig> = { emptyList() }
+    private val freio = FreioImpressao()
     const val IMPRIMINDO = "imprimindo"
 
     private val main = Handler(Looper.getMainLooper())
     /** Uma fila por impressora: a que está desligada não segura as outras. */
     private val filas = ConcurrentHashMap<String, ThreadPoolExecutor>()
     private const val NA_FILA = 30
-    private const val MAXIMO_PAGINAS = 100
+    private val pendentes = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Há trabalho na fila ou indo para a impressora. */
+    val emAndamento: Boolean get() = pendentes.get() > 0
     private const val MAXIMO_PONTOS = 40_000_000L
 
     /** As que o sistema [item] pode usar; null = todas (comandos e Configurações). */
@@ -53,16 +57,24 @@ object Impressao {
         val todas = disponiveis(item)
         val p = if (t.impressora.isEmpty()) ImpressoraConfig.padraoDe(todas) else todas.firstOrNull { it.id.equals(t.impressora, true) } ?: todas.firstOrNull { it.nome.equals(t.impressora, true) }
         if (p == null) { fim(if (todas.isEmpty()) "nenhuma impressora na lista para este uso" else "impressora não encontrada: ${t.impressora.take(60)}"); return }
+        val lim = item?.limitesImpressao ?: LimitesImpressao.SEM
+        val recusa = when {
+            t.copias > lim.copias -> "passa de ${lim.copias} cópias"
+            item != null && !freio.passa(item.id, lim.porMinuto, android.os.SystemClock.elapsedRealtime()) -> "passa de ${lim.porMinuto} impressões por minuto"
+            else -> null
+        }
+        if (recusa != null) { AppLog.registrar("impressao_recusada", item?.nome, "${p.nome}: $recusa"); fim(recusa); return }
         val app = ctx.applicationContext
         val fila = filas.getOrPut(p.id) {
             ThreadPoolExecutor(1, 1, 20, TimeUnit.SECONDS, LinkedBlockingQueue(NA_FILA)) { r -> Thread(r, "hubweb-impressao").apply { isDaemon = true } }.apply { allowCoreThreadTimeOut(true) }
         }
+        pendentes.incrementAndGet()
         try {
             fila.execute {
                 var tamanho = 0
                 val r = try {
                     val dados = t.dados ?: Baixador.bytes(t.url!!, Trabalho.MAXIMO)
-                    val b = preparar(app, p, t, dados)
+                    val b = preparar(app, p, t, dados, lim.paginas)
                     tamanho = b.size
                     ImpressoraEnvio.enviar(app, p, b)
                     Comandos.OK
@@ -71,6 +83,7 @@ object Impressao {
                 } catch (e: Exception) {
                     e.message?.take(200) ?: e.javaClass.simpleName
                 }
+                pendentes.decrementAndGet()
                 main.post {
                     if (r == Comandos.OK) AppLog.historico("impressão → ${p.nome}: $tamanho bytes" + (item?.let { " · ${it.nome}" } ?: ""))
                     else AppLog.registrar("impressao_falhou", item?.nome, "${p.nome}: $r")
@@ -78,27 +91,39 @@ object Impressao {
                 }
             }
         } catch (_: RejectedExecutionException) {
+            pendentes.decrementAndGet()
             fim("há impressões demais esperando em ${p.nome}")
         }
     }
 
     /** O que vai para a impressora, byte a byte. Lança com o motivo quando ela não imprime aquilo. */
-    internal fun preparar(ctx: Context, p: ImpressoraConfig, t: Trabalho, dados: ByteArray): ByteArray {
+    internal fun preparar(ctx: Context, p: ImpressoraConfig, t: Trabalho, dados: ByteArray, paginas: Int = LimitesImpressao.MAXIMO_PAGINAS, maximo: Long = maximoSaida()): ByteArray {
         if (dados.isEmpty()) throw IOException("não há nada para imprimir")
         val f = if (t.formato == Trabalho.Formato.AUTO) Trabalho.descobrir(dados) else t.formato
         if (f.linguagem != null && f.linguagem != p.linguagem) throw IOException("a impressora ${p.nome} entende ${p.linguagem.chave}, não ${f.linguagem.chave}")
-        val s = ByteArrayOutputStream()
+        val s = Saida(maximo)
         s.write(p.antes.toByteArray(Charsets.ISO_8859_1))
         val conversao = f.conteudo?.let { p.conversao(it) }
+        // O PDF que vai como veio só é aberto quando há um limite para conferir.
+        if (conversao == Conversao.NATIVO && f.conteudo == Conteudo.PDF && paginas < LimitesImpressao.MAXIMO_PAGINAS) comPdf(ctx, dados, paginas) {}
         when {
             conversao == null || conversao == Conversao.NATIVO && f.conteudo != Conteudo.TEXTO -> repeat(t.copias) { s.write(dados) }
             conversao == Conversao.NATIVO -> textoPuro(p, String(dados, Charsets.UTF_8)).let { b -> repeat(t.copias) { s.write(b) } }
             conversao == Conversao.NAO || p.linguagem == Linguagem.TEXTO -> throw IOException("a impressora ${p.nome} não imprime ${f.conteudo.chave}")
             p.linguagem == Linguagem.PDF -> emPdf(p, f.conteudo, dados).let { b -> repeat(t.copias) { s.write(b) } }
-            else -> desenhar(ctx, p, f.conteudo, dados, t.copias, s)
+            else -> desenhar(ctx, p, f.conteudo, dados, t.copias, paginas, s)
         }
         s.write(p.depois.toByteArray(Charsets.ISO_8859_1))
         return s.toByteArray()
+    }
+
+    /** O que se guarda na memória antes de mandar. Passar disto derrubaria o app, e não só a impressão. */
+    private fun maximoSaida() = (Runtime.getRuntime().maxMemory() / 4).coerceIn(24_000_000L, 128_000_000L)
+
+    private class Saida(private val maximo: Long) : ByteArrayOutputStream() {
+        private fun cabe(n: Int) { if (count.toLong() + n > maximo) throw IOException("grande demais para imprimir: mande menos cópias ou páginas de cada vez") }
+        override fun write(b: Int) { cabe(1); super.write(b) }
+        override fun write(b: ByteArray, off: Int, len: Int) { cabe(len); super.write(b, off, len) }
     }
 
     private fun textoPuro(p: ImpressoraConfig, texto: String): ByteArray {
@@ -115,7 +140,7 @@ object Impressao {
 
     // ---------------------------------------------------------------- desenho
 
-    private fun desenhar(ctx: Context, p: ImpressoraConfig, c: Conteudo, dados: ByteArray, copias: Int, s: ByteArrayOutputStream) {
+    private fun desenhar(ctx: Context, p: ImpressoraConfig, c: Conteudo, dados: ByteArray, copias: Int, paginas: Int, s: ByteArrayOutputStream) {
         val continuo = p.alturaMm <= 0
         fun mandar(b: Bitmap, n: Int) {
             val px = IntArray(b.width * b.height)
@@ -127,7 +152,7 @@ object Impressao {
         when (c) {
             Conteudo.IMAGEM -> mandar(encaixar(p, abrirImagem(dados)), copias)
             Conteudo.TEXTO -> mandar(encaixar(p, desenharTexto(p, String(dados, Charsets.UTF_8)), ampliar = false), copias)
-            Conteudo.PDF -> comPdf(ctx, dados) { pdf ->
+            Conteudo.PDF -> comPdf(ctx, dados, paginas) { pdf ->
                 // Com várias páginas, cada cópia sai inteira antes da próxima.
                 val vezes = if (pdf.pageCount == 1) 1 else copias
                 repeat(vezes) {
@@ -193,7 +218,7 @@ object Impressao {
         }
     }
 
-    private fun comPdf(ctx: Context, dados: ByteArray, usar: (PdfRenderer) -> Unit) {
+    private fun comPdf(ctx: Context, dados: ByteArray, paginas: Int, usar: (PdfRenderer) -> Unit) {
         val f = File.createTempFile("impressao", ".pdf", ctx.cacheDir)
         try {
             f.writeBytes(dados)
@@ -201,7 +226,7 @@ object Impressao {
                 val pdf = try { PdfRenderer(fd) } catch (e: SecurityException) { throw IOException("o PDF tem senha") } catch (e: Exception) { throw IOException("o PDF não abre") }
                 pdf.use {
                     if (it.pageCount == 0) throw IOException("o PDF não tem páginas")
-                    if (it.pageCount > MAXIMO_PAGINAS) throw IOException("o PDF passa de $MAXIMO_PAGINAS páginas")
+                    if (it.pageCount > paginas) throw IOException("o PDF passa de $paginas páginas")
                     usar(it)
                 }
             }

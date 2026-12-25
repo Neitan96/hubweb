@@ -95,6 +95,28 @@ class GerenciaTest {
         assertEquals(listOf(2_000L, 4_000L, 60_000L, 60_000L), listOf(0, 1, 5, 99).map { GerenciaServico.esperaMs(it) })
     }
 
+    @Test fun portaOcupadaUsaAPrimeiraAlternativaLivre() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val prefs = Prefs(ctx)
+        val ocupadas = List(2) { java.net.ServerSocket(0) }
+        val livre = java.net.ServerSocket(0).use { it.localPort }
+        prefs.gerenciaLocal = """{"ativo": true, "https": false, "porta": ${ocupadas[0].localPort}, "portasAlternativas": [80, ${ocupadas[1].localPort}, $livre],
+            "usuarios": [{"usuario": "ana", "senhaSha256": "${sha256Hex("abc")}"}]}"""
+        val g = GerenciaServico(ctx, prefs, ConfigRepo(ctx, prefs), ponte)
+        try {
+            g.verificar()
+            assertFalse("na primeira falha só espera", g.ligada)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(2))
+            assertTrue(g.erro.orEmpty(), g.ligada)
+            assertEquals(livre, g.portaReal)
+            assertEquals(listOf(ocupadas[1].localPort, livre), g.config()!!.portasAlternativas)
+        } finally {
+            ocupadas.forEach { it.close() }
+            g.parar()
+        }
+        assertNull(g.portaReal)
+    }
+
     private val ponte = Ponte()
     private val json = JSONObject("""{"usuarios":[
         {"usuario":"Ana","senhaSha256":"${sha256Hex("abc")}","perfil":"administrador"},

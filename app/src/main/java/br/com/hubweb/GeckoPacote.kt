@@ -31,7 +31,7 @@ import kotlin.concurrent.thread
  * O motor Gecko fora do APK (a build padrão, sem `-Pcompleto`): baixado para a pasta do app, conferido e removido sem passar pelo
  * instalador do Android. A pasta leva a versão do Gecko: atualizar o HubWeb aproveita o que já está no aparelho, e só há
  * download novo quando a versão do Gecko muda. O arquivo é o pacote oficial da Mozilla, e só serve o que tiver
- * exatamente o SHA-256 gravado nesta build.
+ * exatamente o SHA-256 gravado nesta build ou, na versão que a lista pedir ([GeckoVersoes]), o publicado pela Mozilla.
  */
 object GeckoPacote {
     const val MB = 1_048_576L
@@ -70,7 +70,20 @@ object GeckoPacote {
     internal fun compativel(abi: String, doAparelho: Array<String>) = doAparelho.firstOrNull() == abi
 
     fun raiz(ctx: Context) = File(ctx.filesDir, "gecko-motor")
-    fun pasta(ctx: Context) = File(raiz(ctx), BuildConfig.GECKO_VERSAO)
+    private fun versoes(ctx: Context) = GeckoVersoes(raiz(ctx), BuildConfig.GECKO_VERSAO)
+    /** A do Gecko em uso: a da build ou a que a lista pediu. */
+    fun pasta(ctx: Context) = versoes(ctx).let { it.pasta(it.ativa) }
+
+    /** A versão nova que acabou de ser abandonada por não abrir; avisada quando o app estiver de pé. */
+    private var abandonada: String? = null
+
+    /** No começo do processo principal, antes de tudo: troca de versão ou volta atrás, se for o caso. */
+    fun comecar(ctx: Context) {
+        runCatching { abandonada = versoes(ctx).comecar(if (travou(ctx)) marcaAbertura(ctx).lastModified() else null) }
+    }
+
+    /** Há uma versão nova baixada que só entra quando o app reiniciar. */
+    var esperaReinicio = false; private set
     fun completo(p: File) = File(p, PRONTO).isFile
 
     /** Dá para abrir sistemas no Gecko agora? */
@@ -85,11 +98,13 @@ object GeckoPacote {
         }
         instalado = GeckoExterno.pasta != null
         espacoLivre(ctx) // já deixa a primeira medida pronta
+        abandonada?.let { AppLog.registrar("gecko_abandonado", null, "o Gecko $it não abriu ${GeckoVersoes.MAXIMO_FALHAS} vezes: voltou para o ${BuildConfig.GECKO_VERSAO}") }
+        abandonada = null
         // Sobras: versões anteriores do Gecko e downloads interrompidos. E, se o app foi atualizado, refaz os recursos agora,
         // e não quando alguém abrir um sistema.
         if (progresso < 0) thread(name = "hubweb-gecko-limpeza") {
             GeckoExterno.pasta?.let { g -> runCatching { recursos(ctx, g) } }
-            raiz(ctx).listFiles()?.filter { it.name != BuildConfig.GECKO_VERSAO }?.forEach { it.deleteRecursively() }
+            versoes(ctx).sobras().forEach { it.deleteRecursively() }
         }
     }
 
@@ -145,28 +160,57 @@ object GeckoPacote {
         if (regra().instalar == false) return recusar("A lista não permite o Gecko neste aparelho.")
         if (!compativel) return recusar("Este aparelho não é de 64 bits (arm64): o Gecko não funciona nele.")
         val app = ctx.applicationContext
+        val alvo = versaoAlvo(app)
+        if (versoes(app).completa(alvo)) { ativar(app, alvo); prefs?.geckoQuerido = true; return Comandos.OK }
         val livre = espacoLivre(app)
         val minimo = espacoNecessario
         if (livre < minimo) return recusar(faltaMemoria(minimo, livre))
         prefs?.geckoQuerido = true
+        baixarVersao(app, alvo, minimo, aoFim)
+        return BAIXANDO
+    }
+
+    private fun versaoAlvo(ctx: Context): String {
+        val r = regra()
+        return versoes(ctx).alvo(r.versao, r.versao != null && Rollout(r.percentual).inclui(DeviceInfo.serial(ctx), DeviceInfo.androidId(ctx), DeviceInfo.name(ctx), 0L))
+    }
+
+    /** Passa a usar [v] já, se o motor ainda não foi carregado; senão, quando o app reiniciar. */
+    private fun ativar(app: Context, v: String) {
+        val vs = versoes(app)
+        if (MotorGecko.iniciado) { vs.proxima = v; esperaReinicio = true; mensagem = "Gecko ${v.substringBefore('.')} atualizado: entra quando o app reiniciar."; return }
+        vs.usar(v)
+        esperaReinicio = false
+        GeckoExterno.pasta = pasta(app)
+        instalado = true
+    }
+
+    /** Baixa o Gecko [pedida] em segundo plano e passa a usá-lo; chamar na thread principal. */
+    private fun baixarVersao(app: Context, pedida: String, minimo: Long, aoFim: ((String) -> Unit)?) {
+        val primeira = !instalado
         aoTerminar = aoFim
         progresso = 0
         mensagem = null
         erro = null
         cancelado = false
-        val endereco = regra().endereco(BuildConfig.GECKO_URL, BuildConfig.GECKO_VERSAO)
+        val r0 = regra()
         thread(name = "hubweb-gecko") {
             val acordado = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hubweb:gecko")
             acordado.acquire(30 * 60_000L)
-            val r = runCatching { baixar(app, endereco, minimo) }
+            val r = runCatching {
+                // Sem alcançar a Mozilla não há como conferir a versão da lista: a primeira instalação fica com a da build.
+                val sha = if (pedida == BuildConfig.GECKO_VERSAO) BuildConfig.GECKO_SHA256 else runCatching { shaDaMozilla(pedida) }.getOrElse { if (primeira) null else throw it }
+                val v = if (sha == null) BuildConfig.GECKO_VERSAO else pedida
+                baixar(app, v, sha ?: BuildConfig.GECKO_SHA256, r0.endereco(enderecoDe(v), v), minimo)
+                v
+            }
             runCatching { acordado.release() }
             main.post {
                 progresso = -1
-                r.onSuccess {
-                    GeckoExterno.pasta = pasta(app)
-                    instalado = true
+                r.onSuccess { v ->
                     mensagem = "Gecko instalado."
-                    AppLog.historico("gecko → instalado (${BuildConfig.GECKO_VERSAO})")
+                    ativar(app, v)
+                    AppLog.historico("gecko → instalado ($v)" + if (esperaReinicio) ", entra quando o app reiniciar" else "")
                 }.onFailure {
                     mensagem = if (cancelado) "Download cancelado." else "Não foi possível instalar: ${it.message ?: it.javaClass.simpleName}"
                     erro = mensagem
@@ -177,8 +221,28 @@ object GeckoPacote {
                 avisar?.invoke(if (erro == null) Comandos.OK else erro.orEmpty())
             }
         }
-        return BAIXANDO
     }
+
+    private fun enderecoDe(v: String) = BuildConfig.GECKO_URL.replace(BuildConfig.GECKO_VERSAO, v)
+
+    /**
+     * O SHA-256 que a Mozilla publica ao lado do pacote, por https e sempre no endereço dela: nem a lista nem um espelho
+     * (`url`) conseguem fazer o app aceitar outro arquivo.
+     */
+    @WorkerThread
+    private fun shaDaMozilla(v: String): String {
+        val c = java.net.URL(enderecoDe(v) + ".sha256").openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            c.instanceFollowRedirects = false
+            if (c.responseCode != 200) throw IOException("a Mozilla não tem o Gecko $v (HTTP ${c.responseCode})")
+            val t = c.inputStream.use { e -> val b = ByteArray(200); var n = 0; while (n < b.size) { val l = e.read(b, n, b.size - n); if (l < 0) break; n += l }; String(b, 0, n, Charsets.US_ASCII) }
+            return SHA.find(t.trim())?.value?.lowercase() ?: throw IOException("a Mozilla não informou o SHA-256 do Gecko $v")
+        } finally { c.disconnect() }
+    }
+
+    private val SHA = Regex("^[0-9A-Fa-f]{64}\\b")
 
     /**
      * O que a lista manda, ou o que falta depois de uma atualização do app; chamada a cada poucos segundos. Tenta de novo a
@@ -191,10 +255,17 @@ object GeckoPacote {
         val r = regra()
         when (r.passo(p.geckoQuerido, instalado)) {
             RegraGecko.Passo.REMOVER -> return true
-            RegraGecko.Passo.NADA -> return false
+            RegraGecko.Passo.NADA -> if (!instalado) return false
             RegraGecko.Passo.BAIXAR -> Unit
         }
         if (!compativel) { erro = "aparelho sem arm64"; return false }
+        val vs = versoes(ctx)
+        val alvo = versaoAlvo(ctx)
+        if (instalado) {
+            if (alvo == (vs.proxima ?: vs.ativa)) return false
+            if (alvo == vs.ativa) { vs.proxima = null; esperaReinicio = false; mensagem = null; return false }
+            if (vs.completa(alvo)) { ativar(ctx.applicationContext, alvo); return false }
+        }
         val mudou = regraVista != null && regraVista != r
         if (regraVista == null || mudou) sorteado = agora + if (espalharSegundos > 0) kotlin.random.Random.nextLong(espalharSegundos * 1000L + 1) else 0L
         if (mudou) p.geckoTentativaEm = 0
@@ -205,7 +276,10 @@ object GeckoPacote {
             return false
         }
         p.geckoTentativaEm = agora
-        instalar(ctx, aoFim)
+        if (!instalado) { instalar(ctx, aoFim); return false }
+        val livre = espacoLivre(ctx)
+        val minimo = espacoNecessario
+        if (livre < minimo) recusar(faltaMemoria(minimo, livre)) else baixarVersao(ctx.applicationContext, alvo, minimo, aoFim)
         return false
     }
 
@@ -215,6 +289,8 @@ object GeckoPacote {
         return JSONObject()
             .put("instalado", BuildConfig.GECKO || instalado)
             .put("versao", versaoPronta ?: nulo)
+            .put("versaoEsperando", if (BuildConfig.GECKO_SEPARADO) versoes(ctx).proxima ?: nulo else nulo)
+            .put("versaoRecusada", if (BuildConfig.GECKO_SEPARADO) versoes(ctx).recusada ?: nulo else nulo)
             .put("embutido", BuildConfig.GECKO)
             .put("compativel", compativel)
             .put("instalar", regra().instalar ?: nulo)
@@ -229,10 +305,10 @@ object GeckoPacote {
     }
 
     /** Versão do Gecko que os sistemas usam agora; null = não há Gecko neste aparelho. */
-    val versaoPronta: String? get() = BuildConfig.GECKO_VERSAO.takeIf { disponivel }
+    val versaoPronta: String? get() = (GeckoExterno.pasta?.name ?: BuildConfig.GECKO_VERSAO).takeIf { disponivel }
 
     @WorkerThread
-    private fun baixar(app: Context, endereco: String, minimo: Long) {
+    private fun baixar(app: Context, versao: String, sha256: String, endereco: String, minimo: Long) {
         val livre = medirEspaco(app)
         if (livre < minimo) throw IOException(faltaMemoria(minimo, livre))
         val sm = app.getSystemService(StorageManager::class.java)
@@ -242,17 +318,17 @@ object GeckoPacote {
         tmp.deleteRecursively()
         try {
             EntradaRetomavel(endereco, { cancelado }).use { e ->
-                extrair(e, tmp, BuildConfig.GECKO_SHA256, BuildConfig.GECKO_BYTES + 20 * MB) { lidos ->
+                extrair(e, tmp, sha256, BuildConfig.GECKO_BYTES + 20 * MB) { lidos ->
                     val p = (lidos * 100 / e.total.coerceAtLeast(lidos)).toInt().coerceIn(0, 99)
                     if (p != progresso) main.post { if (progresso in 0 until p) progresso = p }
                 }
             }
             montarRecursos(app, tmp, File(tmp, "omni.ja").inputStream())
             File(tmp, "omni.ja").delete()
-            val destino = pasta(app)
+            val destino = versoes(app).pasta(versao)
             destino.deleteRecursively()
             if (!tmp.renameTo(destino)) throw IOException("não foi possível gravar na pasta do app")
-            File(destino, PRONTO).writeText(BuildConfig.GECKO_SHA256)
+            File(destino, PRONTO).writeText(sha256)
         } catch (e: Throwable) {
             tmp.deleteRecursively()
             throw e
@@ -341,6 +417,7 @@ object GeckoPacote {
         erro = null
         File(pasta(ctx), PRONTO).delete()
         raiz(ctx).deleteRecursively()
+        esperaReinicio = false
         GeckoExterno.pasta = null
         instalado = false
         mensagem = "Gecko removido."
@@ -356,7 +433,10 @@ object GeckoPacote {
     /** O motor iniciou sem problema, e nenhuma página foi pedida ainda. */
     fun motorSubiu(ctx: Context) { runCatching { marcaAbertura(ctx).writeText("motor") } }
     /** [resumo]: o tempo de cada etapa ([GeckoAbertura]). */
-    fun abriu(ctx: Context, resumo: String) { runCatching { marcaAbertura(ctx).writeText("abriu\n$resumo") } }
+    fun abriu(ctx: Context, resumo: String) {
+        runCatching { marcaAbertura(ctx).writeText("abriu\n$resumo") }
+        if (BuildConfig.GECKO_SEPARADO) runCatching { versoes(ctx).abriu() }
+    }
     /** A última vez que o motor foi iniciado, ou uma página pedida, não chegou ao fim. */
     fun travou(ctx: Context) = aberturaCrua(ctx) == "abrindo"
     private fun tempoAbertura(ctx: Context) = runCatching { marcaAbertura(ctx).readLines().getOrNull(1) }.getOrNull()

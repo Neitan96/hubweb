@@ -80,7 +80,11 @@ class EventosConfig(
     val erros: Boolean = true,
     /** false = não envia o evento `flutuante_aberto` a cada abertura de um botão flutuante. */
     val flutuantes: Boolean = true,
-)
+    /** O máximo entre duas tentativas de reenviar a fila; cada espera é sorteada (veja [Reenvio]). */
+    val esperaMaximaSegundos: Int = ESPERA_MAXIMA,
+) {
+    companion object { const val ESPERA_MAXIMA = 300 }
+}
 
 /**
  * Config "calculadora" da lista: controla o botão flutuante da calculadora.
@@ -275,10 +279,17 @@ class Config(
     val cobertura: CoberturaConfig? = null,
     /** `sistemas.prepararGecko`: iniciar o Gecko com o hub parado; null = conforme a RAM do aparelho. */
     val prepararGecko: Boolean? = null,
+    /** `sistemas.descarregarGecko`; null = o Gecko fica na memória. */
+    val descarregarGecko: GeckoParadoConfig? = null,
+    /** Bloco `autoteste`; null = sem o teste do aparelho. */
+    val autoteste: AutotesteConfig? = AutotesteConfig(),
     val webhooks: List<WebhookConfig> = emptyList(),
     /** `aparelho.grupo` e `aparelho.etiquetas`: escolhem os aparelhos no `alvo` dos comandos. */
     val grupo: String? = null,
     val etiquetas: List<String> = emptyList(),
+    val downloads: DownloadsConfig = DownloadsConfig(),
+    /** `leitor.intent`; null = o leitor não entrega por intent. */
+    val leitorIntent: LeitorIntentConfig? = null,
 )
 
 /**
@@ -403,8 +414,12 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
     var timeoutMin by mutableStateOf(prefs.timeoutMin); private set
     var lentidao: LentidaoConfig? = null; private set
     var cobertura: CoberturaConfig? = null; private set
+    var downloads = DownloadsConfig(); private set
+    var leitorIntent: LeitorIntentConfig? = null; private set
     var impressoras by mutableStateOf<List<ImpressoraConfig>>(emptyList()); private set
     var prepararGecko by mutableStateOf<Boolean?>(null); private set
+    var descarregarGecko: GeckoParadoConfig? = null; private set
+    var autoteste by mutableStateOf<AutotesteConfig?>(AutotesteConfig()); private set
     var versaoLista by mutableStateOf<Int?>(null); private set
     var abrirAoEntrar by mutableStateOf<AbrirAoEntrar?>(null); private set
     var sistemasAbertos by mutableStateOf(prefs.maxAlive); private set
@@ -466,8 +481,12 @@ class ConfigRepo(private val ctx: Context, private val prefs: Prefs) {
         timeoutMin = timeout
         sistemasAbertos = abertos
         prepararGecko = cfg.prepararGecko
+        descarregarGecko = cfg.descarregarGecko
+        autoteste = cfg.autoteste
         lentidao = cfg.lentidao
         cobertura = cfg.cobertura
+        downloads = cfg.downloads
+        leitorIntent = cfg.leitorIntent
         impressoras = cfg.impressoras
     }
 

@@ -84,6 +84,12 @@ class MainActivity : ComponentActivity() {
     private var current by mutableStateOf<Entry?>(null)
     private var geckoItem by mutableStateOf<AppItem?>(null) // sistema aberto no motor GeckoView (protótipo)
     private var geckoPopup by mutableStateOf<AppItem?>(null) // botão flutuante aberto no GeckoView
+    /** Esta abertura foi só para tirar o Gecko da memória. */
+    private val geckoDescarregado by lazy { prefs.geckoDescarregado.also { if (it) prefs.geckoDescarregado = false } }
+    private val usoAtalhos by lazy { UsoAtalhos(prefs) }
+    /** Muda a cada abertura contada: a ordem dos atalhos é refeita. */
+    private var aberturas by mutableStateOf(0)
+    private val leitorIntent by lazy { LeitorIntent(applicationContext, ::leuPorIntent) }
     private val rotinasEstado by lazy { RotinasEstado(prefs) }
     private var autoItem by mutableStateOf<AppItem?>(null) // sistema cujo diálogo de atualização automática está aberto
     private var autoEscolhas by mutableStateOf(0) // muda quando o usuário escolhe (redesenha o ícone e o diálogo)
@@ -220,6 +226,7 @@ class MainActivity : ComponentActivity() {
                 SegundoPlano.agendarTelemetria(this, repo.telemetria)
                 notif.reiniciar() // o bloco "notificacoes" pode ter mudado
                 verificarBloqueio()
+                if (emPrimeiroPlano) leitorIntent.aplicar(repo.leitorIntent)
                 comandos.daLista()
                 handler.postDelayed({ // a resposta de quem aplicou pelo painel sai antes de o servidor reiniciar
                     gerencia.verificar()
@@ -236,6 +243,12 @@ class MainActivity : ComponentActivity() {
         GeckoPacote.regra = { repo.atualizacao.gecko }
         Lentidao.regra = { repo.lentidao }
         Impressao.regra = { repo.impressoras }
+        AreaTransferencia.config = { repo.seguranca?.limparAreaTransferencia }
+        AreaTransferencia.vigiar(this)
+        Downloads.iniciar(prefs)
+        Downloads.config = { repo.downloads }
+        Downloads.enviar = { sistema, dados -> handler.post { telemetry.sendEvent("download", sistema, tracker.login(sistema).orEmpty(), "sistema", null, dados = dados) } }
+        Downloads.abrir = { uri, mime, nome -> handler.post { abrirBaixado(uri, mime, nome) } }
         tips = TipsRepo(this, prefs, repo).also { it.loadCache() }
         updater = AppUpdater(this, prefs, repo)
         // O MDM pode mudar a configuração gerenciada com o app aberto: aplica e busca a lista na hora.
@@ -275,6 +288,8 @@ class MainActivity : ComponentActivity() {
                 pool.descartarInjetados()
                 MotorGecko.descartarInjetados()
                 Injetor.saiu()
+                AreaTransferencia.saiu(this)
+                Downloads.saiuColaborador(this)
             }
         }
         uso = RegistroUso(
@@ -356,7 +371,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(screen, repo.items, repo.prepararGecko, GeckoPacote.instalado) {
                     if (screen != Screen.LAUNCHER || repo.items.none { Motor.usaGecko(this@MainActivity, it) }) return@LaunchedEffect
                     kotlinx.coroutines.delay(1_500)
-                    if (GeckoAbertura.preparar(repo.prepararGecko, repo.ramMb, GeckoPacote.travou(this@MainActivity))) runCatching { MotorGecko.aquecer(this@MainActivity) }
+                    if (!geckoDescarregado && GeckoAbertura.preparar(repo.prepararGecko, repo.ramMb, GeckoPacote.travou(this@MainActivity))) runCatching { MotorGecko.aquecer(this@MainActivity) }
                 }
                 // Registro de uso (bloco `uso`): cada troca do que está na tela encerra um período e abre outro.
                 val janela = janelaAtual()
@@ -408,7 +423,9 @@ class MainActivity : ComponentActivity() {
                     ),
                 ) {
                     val sistemas = repo.items
-                    val atalhos = remember(sistemas) { AcoesAtalhos(sistemas, ::abrirAtalho) }
+                    val atalhos = remember(sistemas, auth.colaborador, aberturas) {
+                        AcoesAtalhos(sistemas, QuemAtalhos(auth.colaborador?.sistemas, usoAtalhos.de(auth.colaborador?.codigo)), ::recusarAtalho, ::abrirAtalho)
+                    }
                     CompositionLocalProvider(LocalAtalhos provides atalhos) { when (screen) {
                         // Com `autenticacao.app`, a tela de entrada fica no lugar do hub até o colaborador se identificar.
                         Screen.LAUNCHER -> if (auth.exigeApp()) EntradaScreen(
@@ -645,6 +662,7 @@ class MainActivity : ComponentActivity() {
         emPrimeiroPlano = true
         handler.removeCallbacks(vigiaApagada)
         Teclado.colarDoLeitor = colarNaPagina
+        leitorIntent.aplicar(repo.leitorIntent)
         // Com a tela apagada: chegou a hora, entrou no carregador, a bateria caiu...
         ServicoGerencia.aoMudar = { if (!emPrimeiroPlano) { gerencia.verificar(); aplicarConversa(); telemetry.foraDaTela(ServicoGerencia.acordado) } }
         aplicarConversa()
@@ -693,6 +711,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         emPrimeiroPlano = false
+        leitorIntent.aplicar(null)
         if (gerencia.telaApagada() != null && ServicoGerencia.ativo) handler.postDelayed(vigiaApagada, 60_000)
         if (!ServicoGerencia.acordado) conversa.parar()
         telemetry.foraDaTela(gerencia.telaApagada() != null && ServicoGerencia.acordado)
@@ -825,13 +844,18 @@ class MainActivity : ComponentActivity() {
                 if (c != 0 && !event.isCtrlPressed) leituraNoHub.caracteres(c.toChar().toString(), agora) else null
             }
         }
-        if (lido == null) return false
-        if (!Senhas.confere(lido.trim(), esperado)) {
+        return lido != null && abrePeloCodigo(lido)
+    }
+
+    /** [lido] é o código de `seguranca.telaConfiguracoes.codigoSha256`? Então abre as Configurações. */
+    private fun abrePeloCodigo(lido: String): Boolean {
+        if (!Senhas.confere(lido.trim(), repo.seguranca?.configuracoes?.codigoSha256)) {
             // Ajuda a achar o motivo: a leitura chegou, mas não é o código (o conteúdo não é registrado).
             AppLog.historico("hub → leitura de ${lido.trim().length} caracteres não confere com o código das configurações")
             return false
         }
         leituraNoHub.limpar()
+        AreaTransferencia.leitorEntregou(this)
         AppLog.historico("configurações → abertas pelo código lido no hub")
         screen = Screen.SETTINGS
         return true
@@ -843,6 +867,27 @@ class MainActivity : ComponentActivity() {
         lastInput = SystemClock.elapsedRealtime()
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) RegistroUso.atual?.interacao("leitura")
         return true
+    }
+
+    /** Código que chegou por `leitor.intent`: vai para quem espera uma leitura ou, senão, para o campo em foco do sistema. */
+    private fun leuPorIntent(codigo: String, sufixo: String?) {
+        if (!emPrimeiroPlano) return
+        lastInput = SystemClock.elapsedRealtime()
+        Autoteste.leitura?.let { it(codigo); return }
+        uso.interacao("leitura")
+        val cracha = crachaItem
+        val item = itemNaTela()
+        when {
+            cracha != null -> submitCracha(cracha, codigo)
+            pinPendente != null || avisoRequer != null -> {} // há uma janela por cima: a página não está em uso
+            entradaPendente != null || (screen == Screen.LAUNCHER && auth.exigeApp()) -> codigoLido(codigo)
+            item != null -> {
+                val e = popupEntry ?: current?.takeIf { screen == Screen.BROWSER && geckoPopup == null }
+                val fim = sufixo ?: item.leitorSufixo
+                if (e != null) runCatching { KeyInjector.type(e.webView, codigo, fim) } else runCatching { MotorGecko.digitarComSufixo(codigo, fim) }
+            }
+            screen == Screen.LAUNCHER && repo.seguranca?.configuracoes?.codigoSha256 != null -> abrePeloCodigo(codigo)
+        }
     }
 
     private val colarNaPagina: (KeyEvent) -> Boolean = ::leituraColada
@@ -861,6 +906,7 @@ class MainActivity : ComponentActivity() {
             val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
             cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return false
+        AreaTransferencia.leitorEntregou(this)
         if (wv != null) { runCatching { KeyInjector.type(wv, texto, "") }; return true }
         return runCatching { MotorGecko.digitar(texto.filterNot { it.isISOControl() }.trim()) }.getOrDefault(false)
     }
@@ -923,6 +969,7 @@ class MainActivity : ComponentActivity() {
             runCatching { tracker.enviarPeriodicos() }
             runCatching { pool.verificarMudancas() } // urlInicial com variáveis que mudaram: volta à página inicial
             runCatching { conferirParado() }
+            runCatching { Downloads.limparVencidos(this@MainActivity) }
             runCatching { atualizarAutomatico(idleMs) } // atualizacaoAuto dos sistemas
             runCatching { comandos.daRotina() } // rotinas programadas e comandos agendados pela gerência
             runCatching { gerencia.verificar(); prepararLocalizar() }
@@ -934,7 +981,37 @@ class MainActivity : ComponentActivity() {
     private fun verificarGecko(idleMs: Long) {
         val remover = GeckoPacote.verificar(this, updater.regra.espalharSegundos, System.currentTimeMillis()) { telemetry.enviarAgora() }
         // Com o motor em uso o app reinicia: só no hub e com o aparelho parado.
-        if (remover && (!MotorGecko.iniciado || (screen == Screen.LAUNCHER && idleMs > 60_000))) removerGecko()
+        // E sem cortar um arquivo que ainda está baixando ou uma impressão: tenta de novo no próximo tick.
+        val ocupado = Downloads.emAndamento || Impressao.emAndamento
+        if (remover && (!MotorGecko.iniciado || (screen == Screen.LAUNCHER && idleMs > 60_000 && !ocupado))) { removerGecko(); return }
+        if (ocupado) return
+        val livre = emPrimeiroPlano && !guardaAberta() && GeckoPacote.progresso < 0
+        if (GeckoPacote.esperaReinicio && screen == Screen.LAUNCHER && idleMs > 60_000 && livre) {
+            AppLog.historico("gecko → reiniciando para usar a versão nova")
+            reiniciarProcesso(this)
+            return
+        }
+        descarregarGecko(idleMs, livre)
+    }
+
+    /** Há algo por cima do hub ou uma pessoa identificada, que o reinício perderia? */
+    private fun guardaAberta() = popupEntry != null || geckoPopup != null || crachaItem != null || pinPendente != null || entradaPendente != null || auth.colaborador != null
+
+    /** `sistemas.descarregarGecko`. Reiniciar com `abrirAoEntrar` abriria o sistema de novo: aí só fecha as páginas. */
+    private fun descarregarGecko(idleMs: Long, livre: Boolean) {
+        val c = repo.descarregarGecko ?: return
+        when (c.passo(screen == Screen.LAUNCHER && geckoPopup == null, idleMs, MotorGecko.paginas, MotorGecko.iniciado, livre && repo.abrirAoEntrar == null)) {
+            GeckoParadoConfig.Passo.NADA -> Unit
+            GeckoParadoConfig.Passo.FECHAR_PAGINAS -> {
+                AppLog.historico("gecko → ${MotorGecko.paginas} página(s) fechada(s) por falta de uso")
+                MotorGecko.fecharPaginas()
+            }
+            GeckoParadoConfig.Passo.REINICIAR -> {
+                AppLog.historico("gecko → fora da memória por falta de uso")
+                prefs.geckoDescarregado = true
+                reiniciarProcesso(this)
+            }
+        }
     }
 
     /** Apaga o Gecko baixado, avisa a telemetria e, se o motor já tinha sido usado, reinicia o app. */
@@ -1312,6 +1389,7 @@ class MainActivity : ComponentActivity() {
         runCatching { if (screen == Screen.BROWSER) closeBrowser() }
         runCatching { if (screen == Screen.GECKO) closeGecko() }
         runCatching { pool.destroyAll() }
+        Downloads.aoRemover(this)
         prefs.resetar()
         uso.apagar()
         runCatching { filesDir.listFiles()?.forEach { if (it.name != "mozilla" && it.name != "gecko-motor") it.deleteRecursively() } }
@@ -1406,10 +1484,23 @@ class MainActivity : ComponentActivity() {
         if (popup) openPopup(item) else openApp(item)
     }
 
+    private fun recusarAtalho(item: AppItem, motivo: String) {
+        AppLog.historico("atalho ${item.nome} → fora dos sistemas do colaborador")
+        avisoRequer = item.nome to motivo
+    }
+
+    /** Conta a abertura para `atalhos.ordem: "uso"`; sem essa ordem na lista, nada é guardado. */
+    private fun contarAbertura(item: AppItem) {
+        if (repo.items.none { it.atalhos?.porUso == true }) return
+        usoAtalhos.abriu(item.nome, auth.colaborador?.codigo)
+        aberturas++
+    }
+
     private fun openPopup(item: AppItem, pinOk: Boolean = false) {
         if (pedirEntrada(item, null, true)) return
         if (faltaVariavel(item)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, null, true); return }
+        contarAbertura(item)
         // App do aparelho: não há como mostrá-lo num popup; o botão é um atalho que abre o app em tela cheia.
         if (item.pacote != null) { if (abrirPacote(item) && popupDeAtalho != item.id) flutuanteAberto("app", item.nome, item.pacote); return }
         // Motor GeckoView (protótipo): o popup também usa o Gecko; sem ele nesta build, abre no WebView.
@@ -1468,6 +1559,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closePopup() {
+        (popupEntry?.item ?: geckoPopup)?.let(::saiuDoSistema)
         geckoPopup = null
         popupEntry = null
         pool.setPopupActive(null)
@@ -1477,8 +1569,10 @@ class MainActivity : ComponentActivity() {
         if (pedirEntrada(item, abrirEm, false)) return
         if (faltaVariavel(item)) return
         if (!pinOk && precisaPin(item)) { pinPendente = Triple(item, abrirEm, false); return }
+        contarAbertura(item)
         // App instalado no aparelho (item com "pacote"): sai do HubWeb e abre o app.
         if (item.pacote != null) { abrirPacote(item); return }
+        (if (screen == Screen.GECKO) geckoItem else current?.item)?.takeIf { it.id != item.id }?.let(::saiuDoSistema)
         // Motor GeckoView (protótipo): só nas builds que o incluem; nas demais o item abre no WebView normal.
         if (Motor.usaGecko(this, item)) {
             geckoItem = item
@@ -1598,7 +1692,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Fechou o sistema ou o trocou por outro: o que ele deixou fora da página sai, se a lista manda. */
+    private fun saiuDoSistema(item: AppItem) {
+        AreaTransferencia.saiu(this)
+        Downloads.saiuDoSistema(this, item.nome)
+    }
+
+    /** `downloads.abrirAoTerminar`: mostra o arquivo no app do aparelho para o tipo dele. */
+    private fun abrirBaixado(uri: Uri, mime: String, nome: String) {
+        if (!emPrimeiroPlano) return
+        val tipo = mime.takeIf { ArquivosWeb.tipoUtil(it) != null }
+            ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(nome.substringAfterLast('.', "").lowercase()) ?: "*/*"
+        uso.segurar()
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, tipo).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }.onFailure {
+            android.widget.Toast.makeText(this, "Nenhum app do aparelho abre $nome", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun closeGecko() {
+        geckoItem?.let(::saiuDoSistema)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         geckoItem = null
         AppStats.fecharSistema()
@@ -1606,6 +1718,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun closeBrowser() {
+        current?.item?.let(::saiuDoSistema)
         current = null
         AppStats.fecharSistema()
         screen = Screen.LAUNCHER

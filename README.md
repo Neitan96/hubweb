@@ -7,6 +7,7 @@ O HubWeb coloca os sistemas web da empresa em um só lugar, em cada coletor, tab
 - **Sistemas em cartões**, com grupos, pastas, horários, PIN e só os endereços permitidos.
 - **Impressão** em etiqueta, recibo ou folha, na rede ou por Bluetooth, e **botão de acessibilidade** nos sistemas.
 - **Feito para coletor:** leitor físico, leitor pela câmera, teclado da tela controlado e aparelhos antigos (com o motor Gecko).
+- **Ajustes pela lista:** destino e limpeza dos downloads, limites de impressão, leitor por intent e teste do aparelho.
 - **Quem está usando:** crachá ou matrícula, usuário detectado em cada sistema e valores que passam de um sistema para outro.
 - **À distância:** comandos, rotinas, notificações, chat, localização do aparelho e um painel de gerência, na rede local ou por um servidor seu.
 - **Acompanhamento:** telemetria, eventos, uso, lentidão e alertas, enviados só para onde você mandar.

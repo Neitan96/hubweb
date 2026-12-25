@@ -191,6 +191,21 @@ class Prefs(ctx: Context) {
     /** Valor efetivo: a lista, quando define, manda; senão vale a configuração do app. */
     val kiosk: Boolean get() = if (kioskRemote >= 0) kioskRemote == 1 else kioskLocal
 
+    /** O app reiniciou só para tirar o Gecko da memória: não o prepara de novo até alguém abrir um sistema. */
+    var geckoDescarregado: Boolean
+        get() = sp.getBoolean("geckoDescarregado", false)
+        set(v) = sp.edit().putBoolean("geckoDescarregado", v).apply()
+
+    /** Aberturas por sistema (veja [UsoAtalhos]). */
+    var usoAtalhos: String
+        get() = sp.getString("usoAtalhos", "").orEmpty()
+        set(v) = sp.edit().putString("usoAtalhos", v).apply()
+
+    /** Arquivos que os sistemas baixaram (veja [Downloads]). */
+    var baixados: String
+        get() = sp.getString("baixados", "").orEmpty()
+        set(v) = sp.edit().putString("baixados", v).apply()
+
     var bootCount: Int
         get() = sp.getInt("bootCount", -2)
         set(v) = sp.edit().putInt("bootCount", v).apply()

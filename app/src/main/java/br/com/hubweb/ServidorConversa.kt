@@ -20,6 +20,9 @@ class ServidorConversa(
 
     fun iniciar(porta: Int = config.porta): Int = http.iniciar(porta)
 
+    /** Na porta da lista ou, se estiver ocupada, na primeira livre de `portasAlternativas`. */
+    fun iniciarNaLivre(): Int = http.iniciar(listOf(config.porta) + config.portasAlternativas)
+
     fun parar() = http.parar()
 
     private fun cors(origem: String?): Map<String, String> {

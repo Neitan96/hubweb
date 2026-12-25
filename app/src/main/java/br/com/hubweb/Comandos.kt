@@ -43,7 +43,7 @@ class Comando(
             "recarregarLista" to emptyList(), "enviarTelemetria" to emptyList(), "mensagem" to listOf("texto"), "notificar" to listOf("texto"), "localizar" to emptyList(), "pararLocalizar" to emptyList(),
             "digitar" to listOf("texto"), "bloquearTela" to emptyList(), "desbloquearTela" to emptyList(),
             "instalarGecko" to emptyList(), "removerGecko" to emptyList(),
-            "fecharSistema" to listOf("sistema"), "testarConexao" to emptyList(), "desativarSistemas" to emptyList(), "reativarSistemas" to emptyList(),
+            "fecharSistema" to listOf("sistema"), "testarConexao" to emptyList(), "autoteste" to emptyList(), "desativarSistemas" to emptyList(), "reativarSistemas" to emptyList(),
             "ajustarVolume" to listOf("nivel"), "ajustarBrilho" to emptyList(), "tocarAudio" to listOf("url"), "falarTexto" to listOf("texto"), "imprimir" to emptyList(),
             "apagarConversa" to emptyList(), "apagarVariaveis" to emptyList(), "apagarBaixados" to emptyList(),
             "consultarNotificacoes" to emptyList(), "fecharAvisos" to emptyList(), "liberarConfiguracoes" to emptyList(),
@@ -188,6 +188,10 @@ class Comandos(
             "desbloquearTela" -> { avisos.bloquear(null); prefs.telaBloqueada = ""; OK }
             "fecharSistema" -> acoes.fecharSistema(c.sistema)
             "testarConexao" -> acoes.aparelho.testarConexao { fim -> concluir(c, fim) }
+            "autoteste" -> acoes.aparelho.autoteste { r ->
+                if (repo.autoteste?.evento == true) telemetry.sendEvent("autoteste", "", "", c.id, null, null, null, Autoteste.json(r))
+                concluir(c, Autoteste.resumo(r))
+            }
             "desativarSistemas" -> acoes.desativarSistemas(c.texto.trim().ifEmpty { "Sistemas desativados pela administração." })
             "reativarSistemas" -> acoes.desativarSistemas(null)
             "ajustarVolume" -> acoes.aparelho.volume(c.nivel)

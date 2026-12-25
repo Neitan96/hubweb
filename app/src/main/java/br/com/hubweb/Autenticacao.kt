@@ -98,6 +98,8 @@ class AutenticacaoConfig(
     val senhas: Map<String, String> = emptyMap(),
     /** Nome da variável -> caminho do valor na resposta da `url` (ex.: "token_api" -> "token"). */
     val variaveis: Map<String, String> = emptyMap(),
+    /** Código -> sistemas que ele pode usar (minúsculos), para `atalhos.porColaborador`; sem o código aqui, todos. */
+    val sistemasDe: Map<String, Set<String>> = emptyMap(),
 ) {
     val pedeSenha: Boolean get() = senha && (url != null || codigos.isNotEmpty())
 
@@ -110,12 +112,14 @@ class AutenticacaoConfig(
             val sist = o.optJSONArray("sistemas")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).trim().lowercase().takeIf { s -> s.isNotEmpty() } }.toSet() }.orEmpty()
             val codigos = LinkedHashMap<String, String>()
             val senhas = HashMap<String, String>()
+            val sistemasDe = HashMap<String, Set<String>>()
             o.optJSONArray("codigos")?.let { a ->
                 for (i in 0 until a.length()) {
                     val c = a.optJSONObject(i) ?: continue
                     val cod = c.optString("codigo").trim().takeIf { it.isNotEmpty() } ?: continue
                     codigos[cod] = c.optString("nome").trim().ifEmpty { cod }
                     c.optString("senhaSha256").trim().lowercase().takeIf { it.length == 64 }?.let { senhas[cod] = it }
+                    sistemas(c)?.let { sistemasDe[cod] = it }
                 }
             }
             val variaveis = LinkedHashMap<String, String>()
@@ -152,8 +156,13 @@ class AutenticacaoConfig(
                 rotuloSenha = str("rotuloSenha")?.take(60) ?: "Senha",
                 senhas = senhas,
                 variaveis = variaveis,
+                sistemasDe = sistemasDe,
             )
         }
+
+        /** `sistemas` de um código ou da resposta da `url`: os nomes que o colaborador pode usar; null = não diz (todos). */
+        internal fun sistemas(o: JSONObject?): Set<String>? =
+            o?.optJSONArray("sistemas")?.let { a -> (0 until a.length()).map { a.optString(it).trim().lowercase() }.filter { it.isNotEmpty() }.toSet() }
     }
 }
 
@@ -162,6 +171,8 @@ class Colaborador(
     val codigo: String, val nome: String, val login: String?, val desde: Long,
     /** Quando o token que o servidor mandou vence (`expiraEmSegundos`); 0 = não vence. */
     val expira: Long = 0,
+    /** Os sistemas que pode usar (minúsculos); null = todos. */
+    val sistemas: Set<String>? = null,
 )
 
 /**
@@ -267,7 +278,8 @@ class Autenticacao(
         when (resultado) {
             is Resultado.Aceito -> {
                 prefs.authFalhas = 0
-                val col = Colaborador(codigo, resultado.nome.take(80), resultado.login?.take(80), Relogio.agora(), expiraEm(resultado.resposta))
+                val col = Colaborador(codigo, resultado.nome.take(80), resultado.login?.take(80), Relogio.agora(), expiraEm(resultado.resposta),
+                    AutenticacaoConfig.sistemas(resultado.resposta) ?: c.sistemasDe[codigo])
                 colaborador = col
                 atual = col
                 restaurada = false
@@ -369,7 +381,8 @@ class Autenticacao(
 
     private fun guardarLembranca(c: AutenticacaoConfig, col: Colaborador, sistema: String?) {
         prefs.colaboradorLembrado = if (deveLembrar(c, sistema)) {
-            JSONObject().put("codigo", col.codigo).put("nome", col.nome).put("login", col.login ?: JSONObject.NULL).put("desde", col.desde).put("expira", col.expira).toString()
+            JSONObject().put("codigo", col.codigo).put("nome", col.nome).put("login", col.login ?: JSONObject.NULL).put("desde", col.desde).put("expira", col.expira)
+                .put("sistemas", col.sistemas?.let { org.json.JSONArray(it) } ?: JSONObject.NULL).toString()
         } else ""
     }
 
@@ -388,7 +401,7 @@ class Autenticacao(
             (c.sessaoMinutos > 0 && Relogio.agora() - o.optLong("desde") >= c.sessaoMinutos * 60_000L) ||
             (o.optLong("expira") > 0 && Relogio.agora() >= o.optLong("expira"))
         ) { prefs.colaboradorLembrado = ""; variaveis.limparAutenticacao(); return }
-        val col = Colaborador(cod, o.optString("nome").ifEmpty { cod }, o.optString("login").takeIf { it.isNotEmpty() && !o.isNull("login") }, o.optLong("desde"), o.optLong("expira"))
+        val col = Colaborador(cod, o.optString("nome").ifEmpty { cod }, o.optString("login").takeIf { it.isNotEmpty() && !o.isNull("login") }, o.optLong("desde"), o.optLong("expira"), AutenticacaoConfig.sistemas(o))
         if (c.lembrarRevalidar && c.url != null) {
             restaurando = true
             thread(name = "hubweb-autenticacao") {
@@ -400,7 +413,7 @@ class Autenticacao(
                         is Resultado.Aceito -> {
                             gravarVariaveis(c, r.resposta, true) // token novo, se o servidor mandou
                             injetar = r.resposta
-                            aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde, expiraEm(r.resposta).takeIf { it > 0 } ?: col.expira), true)
+                            aplicarLembranca(Colaborador(cod, r.nome.take(80), r.login?.take(80), col.desde, expiraEm(r.resposta).takeIf { it > 0 } ?: col.expira, AutenticacaoConfig.sistemas(r.resposta) ?: col.sistemas), true)
                         }
                         is Resultado.Falha -> aplicarLembranca(col, false) // servidor fora do ar: não tira o acesso de quem já estava identificado
                     }

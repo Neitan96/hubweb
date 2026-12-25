@@ -2,6 +2,7 @@
  * Ponte entre a página e o app (HubWeb, Gecko). Roda isolado da página: pede ao app a configuração de detecção de usuário
  * do sistema aberto, entrega ao main.js (que roda na página, com os mesmos hooks do WebView) e repassa ao app o que ele
  * reportar. Só o login chega ao app; nunca a senha.
+ * Na extensão vai junto com tempo, acessibilidade e copiar num arquivo só, isolado.js (gerarExtGecko, em build.gradle.kts).
  */
 (function () {
   'use strict';
@@ -11,12 +12,15 @@
     try { return browser.runtime.sendNativeMessage(APP, msg); } catch (e) { return Promise.reject(e); }
   }
 
-  enviar({ t: 'cfg', href: location.href, topo: window === window.top }).then(function (texto) {
+  // hubwebT0: quando o isolado.js começou; dá o tempo de início dos scripts sem uma mensagem a mais.
+  var pedido = { t: 'cfg', href: location.href, topo: window === window.top };
+  if (typeof hubwebT0 === 'number') pedido.inicioMs = performance.now() - hubwebT0;
+  enviar(pedido).then(function (texto) {
     var r = JSON.parse(texto); // o app responde em texto
-    try { if (r && r.semCopiar) hubwebCopiar(); } catch (e) {} // copiar.js: o mesmo hubweb_copiar.js do WebView
+    try { if (r && r.semCopiar) hubwebCopiar(r.copia || null); } catch (e) {} // o mesmo hubweb_copiar.js do WebView
     if (r && r.inj && injetar(r.inj)) return; // a página vai recarregar com os valores gravados
     if (r && r.inj) acompanhar(r.inj);
-    // tempo.js: o mesmo hubweb_tempo.js do WebView, que mede a lentidão da página.
+    // O mesmo hubweb_tempo.js do WebView, que mede a lentidão da página.
     try {
       if (r && r.tempo) hubwebTempo(r.tempo, function (s) { enviar({ t: 'tempo', href: location.href, medida: s }).catch(function () {}); });
     } catch (e) { enviar({ t: 'falhaTempo', href: location.href, texto: String(e) }).catch(function () {}); }
@@ -25,10 +29,10 @@
     if (r && r.cfgs && r.cfgs.length) window.postMessage({ __hw: 1, t: 'cfg', cfgs: r.cfgs }, '*');
   }).catch(function (e) { enviar({ t: 'falhaTempo', href: location.href, texto: String(e) }).catch(function () {}); });
 
-  // acess.js: o mesmo hubweb_acessibilidade.js do WebView.
+  // O mesmo hubweb_acessibilidade.js do WebView.
   function acessibilidade(cfg) { hubwebAcess(); window.__hwAcess(cfg); }
 
-  // imprimir.js roda na página e cria window.HubWebImprimir; daqui o pedido vai ao app, e a resposta volta para ela.
+  // O hubweb_imprimir.js roda na página e cria window.HubWebImprimir; daqui o pedido vai ao app, e a resposta volta para ela.
   function imprimir() {
     window.addEventListener('message', function (e) {
       var d = e.data;

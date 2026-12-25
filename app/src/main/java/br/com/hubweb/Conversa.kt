@@ -60,6 +60,8 @@ class Conversa(
     var aviso by mutableStateOf<Pair<Canal, Mensagem>?>(null); private set
     var aberta by mutableStateOf(false); private set
     var erro by mutableStateOf<String?>(null); private set
+    /** A porta aberta de verdade na rede local: a da lista ou uma das alternativas. */
+    var portaReal by mutableStateOf<Int?>(null); private set
     /** Estado do modo servidor em palavras; null = a lista não usa servidor. */
     var estadoServidor by mutableStateOf<String?>(null); private set
     var servidorConectado by mutableStateOf(false); private set
@@ -117,7 +119,8 @@ class Conversa(
         val porId = locais.associateBy { it.config.id }
         val s = ServidorConversa(cfg, locais.map { it.config to it.core }, pagina, variavel, imagem, css) { c, m -> naTela { porId[c.id]?.let { chegou(it, m) } } }
         try {
-            s.iniciar()
+            portaReal = s.iniciarNaLivre()
+            if (portaReal != cfg.porta) AppLog.historico("conversa → ligada na porta $portaReal; a ${cfg.porta} estava ocupada")
             servidor = s
             erro = null
         } catch (e: Exception) {
@@ -128,6 +131,7 @@ class Conversa(
     fun parar() {
         servidor?.parar()
         servidor = null
+        portaReal = null
         cliente?.parar()
         cliente = null
         atualizarEstado()
@@ -150,7 +154,7 @@ class Conversa(
 
     /** Endereço do modo local; null se ele não vale ou não há rede. */
     fun endereco(c: Canal? = null): String? = config?.takeIf { it.local && (c == null || c.config.local) }?.let { cfg ->
-        DeviceInfo.ipv4()?.let { "http://$it:${cfg.porta}" + if (c != null && canais.count { x -> x.config.local } > 1) "/?canal=${c.config.id}" else "" }
+        DeviceInfo.ipv4()?.let { "http://$it:${portaReal ?: cfg.porta}" + if (c != null && canais.count { x -> x.config.local } > 1) "/?canal=${c.config.id}" else "" }
     }
 
     fun presentes(c: Canal): List<String> = if (!c.config.mostrarPresentes) emptyList() else

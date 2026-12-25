@@ -135,6 +135,8 @@ class SegurancaConfig(
     val pin: PinConfig = PinConfig(),
     /** Gerar um APK com a configuração deste aparelho (Configurações e painel). */
     val gerarApk: RegraApk = RegraApk.PERMITIR,
+    /** Quando esvaziar a área de transferência; null = nunca. */
+    val limparAreaTransferencia: LimparAreaConfig? = null,
 ) {
     companion object {
         private fun JSONObject.str(k: String): String? = if (isNull(k)) null else optString(k).trim().takeIf { it.isNotEmpty() }
@@ -201,7 +203,7 @@ class SegurancaConfig(
             val pin = o.optJSONObject("pin")?.let { p ->
                 PinConfig(p.optInt("tentativasMaximas", 5).coerceIn(1, 50), p.optInt("bloqueioMinutos", 5).coerceIn(1, 1_440))
             } ?: PinConfig()
-            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false), pin, RegraApk.de(o.opt("gerarApk")))
+            return SegurancaConfig(redes, cerca, adulterado, protecao, relogio, o.bool("bloquearCapturaTela", false), pin, RegraApk.de(o.opt("gerarApk")), LimparAreaConfig.parse(o.opt("limparAreaTransferencia")))
         }
     }
 }

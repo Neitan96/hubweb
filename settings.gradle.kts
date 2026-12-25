@@ -17,3 +17,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "HubWeb"
 include(":app")
+// Medição do tempo de abertura (Macrobenchmark): só entra quando pedida, para não pesar nas outras builds.
+if (providers.gradleProperty("medicao").isPresent) include(":medicao")

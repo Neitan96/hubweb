@@ -50,6 +50,8 @@ class RegistroUso(
     private var ultimaRolagem = 0L
     private var ultimoBatimento = 0L
     private var ultimaTentativa = 0L
+    /** Depois de uma falha: um atraso sorteado a mais, para a frota não tentar toda junta. */
+    private var atraso = 0L
     private var enviando = false
     private var ultimoEnvioEm = 0L
     private var erro: String? = null
@@ -254,7 +256,7 @@ class RegistroUso(
         val c = config()?.takeIf { it.ativo } ?: return
         val t = agoraT()
         if (enviando) return
-        if (ultimaTentativa != 0L && t - ultimaTentativa < (if (forcar) 15_000L else c.envioSegundos * 1000L)) return
+        if (ultimaTentativa != 0L && t - ultimaTentativa < (if (forcar) 15_000L else c.envioSegundos * 1000L) + atraso) return
         diario.podar(Relogio.agora() - c.retencaoDias * 86_400_000L)
         val fechados = diario.pendentes(LOTE)
         val lote = JSONArray()
@@ -270,6 +272,7 @@ class RegistroUso(
         enviar(c, lote) { falha ->
             enviando = false
             erro = falha
+            atraso = if (falha != null) Reenvio.espalhar(c.envioSegundos * 1000L) - c.envioSegundos * 1000L else 0L
             if (falha != null) return@enviar
             ultimoEnvioEm = Relogio.agora()
             diario.confirmar(fechados.map { it.optString("id") }.toSet())

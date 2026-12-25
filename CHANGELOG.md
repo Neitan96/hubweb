@@ -7,6 +7,26 @@ Formato: [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). Versões s
 
 ## [Não publicado]
 
+## [1.1.3] - 2026-12-25
+
+Os itens abaixo passaram nos testes unitários, no lint e nos testes em Node.
+
+**Confirmado no emulador:** a suíte (8/8); o limite de impressão no WebView (60 pedidos por minuto passam e o 61º é recusado, 100 cópias passam e 101 não, `imprimirLimites` vale só no sistema dele, `false` libera e a recusa aparece no histórico); downloads com destino na pasta do app, com nome numerado no repetido; o `descarregarGecko` em modo motor, que esperou um arquivo de 2 MB terminar antes de reiniciar; o leitor por intent; os atalhos por colaborador; e a porta alternativa.
+
+**Ainda não confirmado:** impressão no Gecko (a ponte não aparece no emulador, como já acontecia na 1.1.2), `descarregarGecko` em modo páginas, impressora desligada com pedidos na fila, copiar e colar em parte, limpeza da área de transferência, envio de dois arquivos com o mesmo nome, prazo de retenção e abrir ao terminar nos downloads, versão do Gecko pela lista, atualização a partir da versão anterior e emulador arm64, conversão de PDF e imagem para ZPL em coletor, medição do tempo de abertura, teste do aparelho (`autoteste`), impressora de verdade e leitor DataWedge de verdade.
+- **Downloads** (bloco `downloads`): destino (Downloads ou pasta do app), subpasta, apagar por prazo ou na saída, abrir ao terminar e evento `download`.
+- **Leitor por intent** (`leitor.intent`, DataWedge e parecidos): o código chega sem depender do teclado.
+- **Teste do aparelho** (bloco `autoteste`): cartão em Configurações > Suporte, comando `autoteste` e evento opcional. O cartão aparece mesmo sem a chave.
+- **Copiar e colar em parte:** `permitirCopiarColar` aceita `{copiar, colar, campos}`. No WebView, o bloqueio passa a valer também dentro de iframes.
+- **Área de transferência:** `seguranca.limparAreaTransferencia` esvazia depois do leitor, na saída ou por tempo.
+- **Barra de atalhos:** ordem por uso, só os sistemas do colaborador (não é controle de acesso) e bloqueados apagados com o motivo.
+- **Gecko:** `atualizacao.gecko.versao` e `percentual` atualizam o motor sem atualizar o app; `sistemas.descarregarGecko` libera a memória com o aparelho parado. Essas ações, e a remoção do Gecko pela lista, esperam terminar os arquivos baixando no Gecko e as impressões.
+- **Impressão com limite, muda para quem já usa:** as páginas passam a ter, mesmo sem chave, 60 pedidos por minuto por sistema, 100 cópias e 100 páginas por pedido (antes não havia limite por minuto e iam até 999 cópias). Ajusta-se em `impressoras.limites` ou `apps[].imprimirLimites`; `"limites": false` volta ao de antes. Um trabalho que ocuparia memória demais também passa a ser recusado com aviso.
+- **Portas alternativas** no painel e no chat local (`portasAlternativas`).
+- **Reenvio de eventos** com espera crescente e sorteada (`monitoramento.eventos.esperaMaximaSegundos`).
+- **Scripts das páginas** num pacote só no WebView e em dois arquivos na extensão do Gecko (1.11); a telemetria de lentidão traz `scriptsInicioMs` e `scriptsInicioPiorMs`.
+- **Ferramentas:** `tools/testes/servidor-falso.js`, `tools/testar-atualizacao.ps1` e o módulo de medição (`-Pmedicao`).
+
 ## [1.1.2] - 2026-12-24
 
 - **Correção: lista nova que não aparecia na tela.** Quando duas listas chegavam do servidor no mesmo segundo e a segunda vinha da busca em segundo plano, a tela podia continuar mostrando a primeira. Caso raro. Coberto só por teste unitário.

@@ -8,16 +8,16 @@ const RELAY = fs.readFileSync(path.join(__dirname, '..', '..', 'app', 'src', 'ge
 
 async function abrir(resposta) {
   const enviadas = [], paraPagina = [], tempo = [];
-  let bloqueios = 0;
+  let bloqueios = 0, regra;
   const win = { addEventListener() {}, postMessage: (m) => paraPagina.push(m) };
   win.top = win;
   const browser = { runtime: {
     sendNativeMessage: (app, m) => { enviadas.push(m); return Promise.resolve(m.t === 'cfg' ? resposta : null); },
     connectNative: () => ({ onMessage: { addListener() {} } }),
   } };
-  new Function('window', 'browser', 'location', 'hubwebTempo', 'hubwebCopiar', RELAY)(win, browser, { href: 'https://a.com/' }, (cfg, enviar) => { tempo.push(cfg); enviar('medida'); }, () => { bloqueios++; });
+  new Function('window', 'browser', 'location', 'hubwebTempo', 'hubwebCopiar', RELAY)(win, browser, { href: 'https://a.com/' }, (cfg, enviar) => { tempo.push(cfg); enviar('medida'); }, (r) => { bloqueios++; regra = r; });
   await new Promise((r) => setTimeout(r, 20));
-  return { enviadas, paraPagina, tempo, bloqueios };
+  return { enviadas, paraPagina, tempo, bloqueios, regra };
 }
 
 (async () => {
@@ -36,6 +36,8 @@ async function abrir(resposta) {
   await teste('copiar e colar só é bloqueado quando o app manda', async () => {
     assert.strictEqual((await abrir(JSON.stringify({ cfgs: [], semCopiar: true }))).bloqueios, 1);
     assert.strictEqual((await abrir(JSON.stringify({ cfgs: [] }))).bloqueios, 0);
+    assert.strictEqual((await abrir(JSON.stringify({ cfgs: [], semCopiar: true }))).regra, null);
+    assert.deepStrictEqual((await abrir(JSON.stringify({ cfgs: [], semCopiar: true, copia: { copiar: true, colar: false, campos: [] } }))).regra, { copiar: true, colar: false, campos: [] });
   });
   await teste('resposta perdida vira aviso no histórico', async () => {
     const r = await abrir(undefined);

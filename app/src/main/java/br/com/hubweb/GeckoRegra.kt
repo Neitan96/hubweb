@@ -6,10 +6,12 @@ import org.json.JSONObject
  * Bloco `atualizacao.gecko` da lista: o motor Gecko baixado à parte (app padrão). [instalar]: true = o aparelho baixa sozinho e
  * mantém; false = não pode ter (se tiver, remove); null = quem decide é o administrador, no aparelho ou por comando.
  * [espacoMinimoMb] é a memória livre exigida para baixar, se o aparelho não tiver a sua; [url] é um endereço alternativo do mesmo pacote (`{versao}` vira a
- * versão do Gecko); [somenteWifi] vale para o download que começa sozinho.
+ * versão do Gecko); [somenteWifi] vale para o download que começa sozinho. [versao] pede um Gecko mais novo que o da build (veja
+ * [GeckoVersoes]), nos [percentual] % dos aparelhos. O SHA-256 dele vem sempre da Mozilla, nunca da lista.
  */
 data class RegraGecko(
     val instalar: Boolean? = null, val espacoMinimoMb: Int? = null, val url: String? = null, val somenteWifi: Boolean = true,
+    val versao: String? = null, val percentual: Int = 100,
 ) {
     enum class Passo { NADA, BAIXAR, REMOVER }
 
@@ -36,6 +38,8 @@ data class RegraGecko(
                 espacoMinimoMb = (o.opt("espacoMinimoMb") as? Number)?.toInt()?.coerceIn(0, ESPACO_MAXIMO_MB),
                 url = (o.opt("url") as? String)?.trim()?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) },
                 somenteWifi = o.opt("somenteWifi") as? Boolean ?: true,
+                versao = (o.opt("versao") as? String)?.trim()?.take(40)?.ifEmpty { null },
+                percentual = o.optInt("percentual", 100).coerceIn(0, 100),
             )
         }
     }

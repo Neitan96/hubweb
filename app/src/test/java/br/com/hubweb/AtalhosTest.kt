@@ -24,6 +24,44 @@ class AtalhosTest {
     private fun List<AppItem>.de(nome: String) = first { it.nome == nome }
     private fun nomes(l: List<AtalhoPronto>) = l.map { it.item.nome + if (it.popup) "*" else "" }
 
+    @Test fun porUsoEPorColaborador() {
+        val apps = arrayOf(app("ERP"), app("RH"), app("CRM"))
+        fun barra(geral: String, q: QuemAtalhos = QuemAtalhos()) = itens(geral, *apps).let { it[0].atalhos!!.resolver(it[0], it, q) }
+        val quem = QuemAtalhos(setOf("erp", "crm"), mapOf("CRM" to 5, "RH" to 5, "Outro" to 9))
+        assertEquals("sem as chaves nada muda", listOf("ERP", "RH", "CRM"), nomes(barra("true", quem).barra))
+        assertEquals("empate fica na ordem da lista", listOf("RH", "CRM", "ERP"), nomes(barra("{\"ordem\":\"uso\"}", quem).barra))
+        assertEquals(listOf("ERP", "CRM"), nomes(barra("{\"porColaborador\":true}", quem).barra))
+        assertEquals("sem identificação, todos", 3, barra("{\"porColaborador\":true}").barra.size)
+        val b = barra("{\"porColaborador\":true,\"mostrarBloqueados\":true,\"motivoBloqueado\":\"Fale com o líder\"}", quem).barra
+        assertEquals(listOf(null, "Fale com o líder", null), b.map { it.bloqueado })
+        val tocados = ArrayList<String>()
+        val acoes = AcoesAtalhos(emptyList(), quem, { i, m -> tocados += "${i.nome}: $m" }) { i, _ -> tocados += i.nome }
+        b.forEach(acoes::tocar)
+        assertEquals(listOf("ERP", "RH: Fale com o líder", "CRM"), tocados)
+    }
+
+    @Test fun sistemasDoColaborador() {
+        val c = AutenticacaoConfig.parse(org.json.JSONObject("""{"codigos":[{"codigo":"1","sistemas":["ERP"," Crm "]},{"codigo":"2"},{"codigo":"3","sistemas":[]}]}"""))!!
+        assertEquals(setOf("erp", "crm"), c.sistemasDe["1"])
+        assertNull("sem a chave, todos", c.sistemasDe["2"])
+        assertEquals(emptySet<String>(), c.sistemasDe["3"])
+        assertNull(AutenticacaoConfig.sistemas(org.json.JSONObject("{\"ok\":true}")))
+    }
+
+    @Test fun contagemPorColaboradorEPorAparelho() {
+        val prefs = Prefs(org.robolectric.RuntimeEnvironment.getApplication())
+        val u = UsoAtalhos(prefs)
+        assertTrue(u.de(null).isEmpty())
+        repeat(3) { u.abriu("ERP", "4711") }
+        u.abriu("RH", null)
+        assertEquals(mapOf("ERP" to 3), UsoAtalhos(prefs).de("4711"))
+        assertEquals(mapOf("RH" to 1), u.de(null))
+        assertFalse("o código não fica guardado", prefs.usoAtalhos.contains("4711"))
+        repeat(250) { u.abriu("X", "c$it") }
+        assertTrue("os mais antigos saem", u.de("4711").isEmpty())
+        assertEquals(200, org.json.JSONObject(prefs.usoAtalhos).length())
+    }
+
     @Test fun semAChaveNaoHaBarra() {
         assertNull(itens(null, app("ERP")).single().atalhos)
         assertNull(itens("false", app("ERP")).single().atalhos)

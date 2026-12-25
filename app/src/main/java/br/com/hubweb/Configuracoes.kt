@@ -232,7 +232,7 @@ private fun AbaResumo(
             val locais = conversa.canais.filter { it.local }
             Estado(
                 if (locais.isEmpty()) Nivel.NEUTRO else if (Conversa.atual?.erro != null) Nivel.ATENCAO else Nivel.OK, "Conversa na rede local",
-                if (locais.isEmpty()) "Desligada" else (Conversa.atual?.erro ?: DeviceInfo.ipv4()?.let { ip -> "http://$ip:${conversa.porta}" } ?: "Sem rede") + canais(locais),
+                if (locais.isEmpty()) "Desligada" else (Conversa.atual?.erro ?: DeviceInfo.ipv4()?.let { ip -> "http://$ip:${Conversa.atual?.portaReal ?: conversa.porta}" } ?: "Sem rede") + canais(locais),
             )
             val remotos = conversa.canais.filter { it.servidor != "nao" }
             Estado(
@@ -487,6 +487,7 @@ private fun AbaSuporte(repo: ConfigRepo, telemetry: Telemetry, updater: AppUpdat
         }
         if (repo.telemetria != null) Acao("Ver a última telemetria enviada", telemetry.ultimoEnvio != null) { ultima = true }
     }
+    CartaoAutoteste(repo, telemetry)
     Cartao("Ajuda") {
         Acao("Documentação do JSON e do app") { docs = 0 }
         Acao("Exemplo de JSON") { docs = 1 }

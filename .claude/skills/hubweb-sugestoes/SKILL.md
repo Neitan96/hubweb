@@ -62,12 +62,13 @@ Cada sugestão tem, nesta ordem: **código**, **título**, **problema ou oportun
 ## Estado
 
 ### Numeração: última usada de cada letra
-S6, P10, T7, E10, N16. O próximo é S7, P11, T8, E11, N17.
+S7, P11, T8, E11, N17. O próximo é S8, P12, T9, E12, N18.
 
 ### Versões já analisadas
 - Estado do código antes da publicação (1.1.0 não publicada): lista inicial de 7 ideias sem código, depois S1–N5.
 - 1.1.0 (versionCode 38): S3–N10, mais o complemento P7, T5, E7, N11.
 - 1.1.1 (versionCode 39), só correções: S5–N16.
+- 1.1.2, correções (bloqueio de copiar e colar nos dois motores, leitor com Ctrl+V, usuário recusado só da última tentativa, código no campo certo, lista nova no mesmo segundo, varredura de segredos): 5 sugestões, S7, P11, T8, E11, N17, enviadas só à coordenação.
 
 ### Implementados (já saíram na 1.1.0)
 - P1 telemetria só com o que mudou e comprimida (`telemetria.modo: "delta"`, `compactar`).
@@ -77,10 +78,11 @@ S6, P10, T7, E10, N16. O próximo é S7, P11, T8, E11, N17.
 - N4 mapa de falhas do Wi-Fi, enviado só quando falha (`monitoramento.cobertura`).
 
 ### Aprovados e enviados ao TODO, ainda não implementados
-- E7 atalhos que se ajustam ao uso e ao colaborador (`atalhos.ordem: "uso"`, `atalhos.porColaborador`). Pontos em aberto: contar o uso por colaborador (com `autenticacao`) ou por aparelho; esconder o sistema sem permissão ou mostrar bloqueado.
+- E7 atalhos que se ajustam ao uso e ao colaborador (`atalhos.ordem: "uso"`, `atalhos.porColaborador`). O TODO registrou, como proposta: contar o uso por colaborador quando houver `autenticacao` e por aparelho quando não houver; esconder da barra o sistema sem permissão, com chave opcional para mostrá-lo bloqueado com o motivo.
 
 ### Aguardando decisão
-- S1 fixação de certificados (pinning): detalhado; falta decidir se vai ao TODO como está, com ajustes ou não.
+- S1 fixação de certificados (pinning): o usuário decidiu "mandar com ajustes". A proposta em linguagem leiga foi enviada à coordenação para a caixa de pendências (recomendação: modo só avisar no começo, impressão reserva obrigatória, prazo de tolerância, caminho de emergência pelo painel na rede local; escopo inicial só lista e telemetria). Falta a decisão final sobre os ajustes; depois, enviar ao TODO.
+- S7, P11, T8, E11, N17 (rodada da 1.1.2): no painel da coordenação, sem resposta ainda.
 
 ### Recusados
 Nenhum até agora.

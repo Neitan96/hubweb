@@ -18,14 +18,15 @@ object LeitorLista {
         val acessoPadrao = AcessibilidadeConfig.parse(root?.opt("acessibilidadePadrao"))
         val barraPadrao = root?.optJSONObject("barraPadrao")
         val atalhosPadrao = root?.opt("atalhosPadrao")
+        val limitesPadrao = LimitesImpressao.parse(root?.optJSONObject("impressoras")?.opt("limites"))
         val imprimirPadrao = ImprimirItem.parse(root?.opt("imprimirPadrao"))
         val motorPadrao = when (root?.str("motorPadrao")?.trim()?.lowercase()) { "gecko" -> "gecko"; "auto" -> "auto"; else -> "webview" }
         val webviewMin = (root?.optInt("webviewMinimo", Motor.MINIMO_PADRAO) ?: Motor.MINIMO_PADRAO).coerceAtLeast(1)
         // "atualizacaoAutoPadrao" (raiz): atualização automática de todos os apps que não definem "atualizacaoAuto".
         val autoPadrao = AtualizacaoAutoConfig.parse(root?.opt("atualizacaoAutoPadrao"))
-        val apps = parseApps(root?.let { it.optJSONArray("apps") ?: throw org.json.JSONException("falta a lista de sistemas (apps)") } ?: JSONArray(t), atalhosPadrao = atalhosPadrao, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, acessoPadrao = acessoPadrao, imprimirPadrao = imprimirPadrao, barraPadrao = barraPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao, tecladoBloqueioPadrao = tecladoBloqueioPadrao)
+        val apps = parseApps(root?.let { it.optJSONArray("apps") ?: throw org.json.JSONException("falta a lista de sistemas (apps)") } ?: JSONArray(t), atalhosPadrao = atalhosPadrao, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, acessoPadrao = acessoPadrao, imprimirPadrao = imprimirPadrao, limitesPadrao = limitesPadrao, barraPadrao = barraPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao, tecladoBloqueioPadrao = tecladoBloqueioPadrao)
         // Formato antigo: array "flutuantes" na raiz (itens só flutuantes). Ainda aceito.
-        val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, atalhosPadrao = atalhosPadrao, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, acessoPadrao = acessoPadrao, imprimirPadrao = imprimirPadrao, barraPadrao = barraPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao, tecladoBloqueioPadrao = tecladoBloqueioPadrao) }.orEmpty()
+        val legados = root?.optJSONArray("flutuantes")?.let { parseApps(it, legado = true, atalhosPadrao = atalhosPadrao, motorPadrao = motorPadrao, webviewMinimo = webviewMin, autoPadrao = autoPadrao, acessoPadrao = acessoPadrao, imprimirPadrao = imprimirPadrao, limitesPadrao = limitesPadrao, barraPadrao = barraPadrao, tecladoPadrao = tecladoPadrao, tecladoBotaoPadrao = tecladoBotaoPadrao, tecladoBloqueioPadrao = tecladoBloqueioPadrao) }.orEmpty()
         return finishConfig(root, (apps + legados).distinctBy { it.id }, ChavesConhecidas.desconhecidas(t))
     }
 
@@ -37,7 +38,7 @@ object LeitorLista {
         arr: JSONArray, legado: Boolean = false, motorPadrao: String = "webview", webviewMinimo: Int = Motor.MINIMO_PADRAO,
         tecladoPadrao: String = Teclado.LIVRE, tecladoBotaoPadrao: Boolean = false, tecladoBloqueioPadrao: String = Teclado.FECHAR,
         autoPadrao: AtualizacaoAutoConfig = AtualizacaoAutoConfig(), acessoPadrao: AcessibilidadeConfig? = null,
-        imprimirPadrao: ImprimirItem? = null, barraPadrao: JSONObject? = null, atalhosPadrao: Any? = null,
+        imprimirPadrao: ImprimirItem? = null, limitesPadrao: LimitesImpressao = LimitesImpressao(), barraPadrao: JSONObject? = null, atalhosPadrao: Any? = null,
     ): List<AppItem> {
         val out = ArrayList<AppItem>()
         for (i in 0 until arr.length()) {
@@ -57,12 +58,14 @@ object LeitorLista {
             }
             // "barra": {"visivel": true, "voltar": true, "atualizar": true, "inicio": true}, por cima de sistemas.barra
             val barra = Barra.juntar(o.optJSONObject("barra"), barraPadrao)
+            val (copiaLivre, copiaParcial) = RegraCopia.parse(o.opt("permitirCopiarColar"))
             out += AppItem(
                 nome = nome,
                 urlInicial = url,
                 urlPermitida = if (pacote != null) emptyList() else o.globs("urlPermitida").ifEmpty { listOf("$host/*") },
                 icone = o.str("icone")?.takeIf { it.isNotBlank() },
-                permitirCopiarColar = o.bool("permitirCopiarColar", false),
+                permitirCopiarColar = copiaLivre,
+                copiaParcial = copiaParcial,
                 permitirHttp = o.bool("permitirHttp", false),
                 ordem = o.optInt("ordem", 0),
                 grupo = o.str("grupo")?.trim()?.takeIf { it.isNotEmpty() },
@@ -73,6 +76,7 @@ object LeitorLista {
                 tecladoBloqueio = o.str("tecladoBloqueio")?.trim()?.lowercase()?.takeIf { it in Teclado.BLOQUEIOS } ?: tecladoBloqueioPadrao,
                 acessibilidade = if (pacote != null) null else AcessibilidadeConfig.parse(o.opt("acessibilidade"), acessoPadrao),
                 imprimir = if (pacote != null) null else ImprimirItem.parse(o.opt("imprimir"), imprimirPadrao),
+                limitesImpressao = LimitesImpressao.parse(o.opt("imprimirLimites"), limitesPadrao),
                 orientacao = orient,
                 userAgent = o.str("userAgent")?.takeIf { it.isNotBlank() },
                 zoom = o.optInt("zoom", 100).coerceIn(50, 300),
@@ -324,6 +328,10 @@ object LeitorLista {
     }
 
     /** Um comando de `comandos` ou de `rotinas`; null se o `tipo` é desconhecido ou o `definirVariavel` veio sem `valor`. */
+    /** `portasAlternativas`: até 10 portas, na ordem em que são tentadas; as fora da faixa são ignoradas. */
+    internal fun parsePortas(a: JSONArray?): List<Int> =
+        if (a == null) emptyList() else (0 until a.length()).map { a.optInt(it) }.filter { it in 1024..65535 }.distinct().take(10)
+
     /** "inferior-direita" (texto) ou {"canto": "..."} ou {"x": 0.9, "y": 0.8} (fração da área livre). */
     internal fun parsePosicao(v: Any?): PosicaoFab? = when (v) {
         is String -> v.trim().lowercase().takeIf { it in PosicaoFab.CANTOS }?.let { PosicaoFab(canto = it) }
@@ -425,6 +433,7 @@ object LeitorLista {
                 ativo = e.bool("ativo", true),
                 erros = e.bool("erros", true),
                 flutuantes = e.bool("flutuantes", true),
+                esperaMaximaSegundos = e.optInt("esperaMaximaSegundos", EventosConfig.ESPERA_MAXIMA).coerceIn(30, 3_600),
             )
         }
         // "calculadora": {"habilitada": true, "obrigatoria": false, "inicial": false}.
@@ -545,11 +554,15 @@ object LeitorLista {
             impressoras = ImpressoraConfig.parse(root?.optJSONObject("impressoras")),
             cobertura = CoberturaConfig.parse(root?.optJSONObject("cobertura")),
             prepararGecko = root?.opt("prepararGecko") as? Boolean,
+            descarregarGecko = GeckoParadoConfig.parse(root?.opt("descarregarGecko")),
+            autoteste = AutotesteConfig.parse(root?.opt("autoteste")),
             gerencia = GerenciaConfig.parse(root?.optJSONObject("gerencia")),
             gerenciaNaLista = root?.optJSONObject("gerencia") != null,
             webhooks = WebhookConfig.parse(root?.optJSONArray("webhooks")),
             grupo = root?.str("grupoDispositivo")?.trim()?.take(60)?.takeIf { it.isNotEmpty() },
             etiquetas = root?.optJSONArray("etiquetasDispositivo")?.let { a -> (0 until a.length()).map { a.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.distinct().take(20) }.orEmpty(),
+            leitorIntent = LeitorIntentConfig.parse(root?.optJSONObject("leitor")),
+            downloads = DownloadsConfig.parse(root?.optJSONObject("downloads")),
         )
     }
 

@@ -118,6 +118,8 @@ data class ConversaConfig(
     val flutuanteInicial: Boolean = false,
     val flutuanteTravado: Boolean = false,
     val flutuantePosicao: PosicaoFab? = null,
+    /** Tentadas na ordem quando [porta] está ocupada. */
+    val portasAlternativas: List<Int> = emptyList(),
 ) {
     val local: Boolean get() = canais.any { it.local }
 
@@ -209,6 +211,7 @@ data class ConversaConfig(
                 flutuanteInicial = fab?.optBoolean("inicial", false) ?: false,
                 flutuanteTravado = fab?.optBoolean("travado", false) ?: false,
                 flutuantePosicao = fab?.let { LeitorLista.parsePosicao(it.opt("posicao")) },
+                portasAlternativas = LeitorLista.parsePortas(local?.optJSONArray("portasAlternativas")),
             )
         }
     }

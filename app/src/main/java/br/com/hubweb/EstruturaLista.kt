@@ -53,6 +53,7 @@ object EstruturaLista {
         mover(sistemas, "tecladoBloqueio", "tecladoBloqueioPadrao")
         mover(sistemas, "webviewMinimo", "webviewMinimo")
         mover(sistemas, "prepararGecko", "prepararGecko")
+        mover(sistemas, "descarregarGecko", "descarregarGecko")
         mover(sistemas, "atualizacaoAuto", "atualizacaoAutoPadrao")
         mover(sistemas, "abrirAoEntrar", "abrirAoEntrar")
         mover(sistemas, "abertos", "sistemasAbertos")

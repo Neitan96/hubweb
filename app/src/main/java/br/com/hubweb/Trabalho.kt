@@ -26,6 +26,7 @@ class Trabalho(
 
     companion object {
         const val MAXIMO = 20_000_000
+        const val MAXIMO_COPIAS = 999
 
         /** null = não há o que imprimir, ou o pedido não faz sentido. */
         fun ler(o: JSONObject, daPagina: Boolean): Trabalho? {
@@ -41,7 +42,7 @@ class Trabalho(
                 else -> texto.toByteArray(Charsets.UTF_8)
             }
             if (dados == null && url == null) return null
-            return Trabalho(str("impressora").trim(), formato, dados, url, o.optInt("copias", 1).coerceIn(1, 999))
+            return Trabalho(str("impressora").trim(), formato, dados, url, o.optInt("copias", 1).coerceIn(1, MAXIMO_COPIAS))
         }
 
         private fun base64(t: String) = runCatching { Base64.decode(t, Base64.DEFAULT) }.getOrNull()?.takeIf { it.isNotEmpty() }

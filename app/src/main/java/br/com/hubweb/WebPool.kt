@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.view.ViewGroup
 import android.webkit.DownloadListener
 import android.webkit.PermissionRequest
@@ -68,14 +67,10 @@ class WebPool(
         activity.resources.openRawResource(R.raw.hubweb_copiar).bufferedReader().use { it.readText() }
     }
 
-    /** Script de detecção de usuário (res/raw/hubweb_user.js); o bloco "usuario" do item entra no lugar de __CFG__. */
+    /** Script de detecção de usuário (res/raw/hubweb_user.js). */
     private val userScript: String by lazy {
         activity.resources.openRawResource(R.raw.hubweb_user).bufferedReader().use { it.readText() }
     }
-
-    /** A ponte do app (HubWebUser) pode chegar um instante depois do início do documento: espera até 3 s por ela. */
-    private fun esperaPonte(js: String) =
-        "(function(){var n=0;(function t(){if(window.HubWebUser){$js\n}else if(++n<60)setTimeout(t,50);})();})();"
 
     /**
      * Abre (ou reaproveita) o sistema. [abrirEm] (opcional, de `abrirAoEntrar.url`) é a página em que ele abre no lugar da
@@ -274,7 +269,7 @@ class WebPool(
         Sessoes.cookies(item).setAcceptCookie(true)
         Sessoes.cookies(item).setAcceptThirdPartyCookies(wv, true)
 
-        if (!item.permitirCopiarColar) {
+        if (!item.permitirCopiarColar && item.copiaParcial == null) {
             wv.isLongClickable = false
             wv.setOnLongClickListener { true } // sem seleção de texto / menu de contexto
         }
@@ -284,40 +279,33 @@ class WebPool(
         fun escutarToques() = wv.setOnTouchListener { _, ev -> RegistroUso.atual?.toque(ev); false }
         escutarToques()
         wv.addJavascriptInterface(RegistroUso.Ponte(main), "HubWebUso")
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            runCatching { WebViewCompat.addDocumentStartJavaScript(wv, RegistroUso.ENTRADA_JS, setOf("*")) }
-        }
 
         // Identificação do usuário por script na página (todos os tipos, menos "cracha", que é feito pelo app).
-        // Um script por detecção (um sistema pode ter várias); cada um carrega o seu bloco e o seu índice.
-        val userJs: List<String> = item.capturas.filter { it.tipo != "cracha" }
-            .map { esperaPonte(userScript.replace("__CFG__", it.json)) }
-        if (userJs.isNotEmpty()) {
-            wv.addJavascriptInterface(UserBridge(item, tracker, main), "HubWebUser")
-            // No início de cada documento, inclusive de iframes (sistemas embutidos em outra página): os ganchos de
-            // fetch/XHR já valem para as primeiras chamadas. Sem suporte do WebView, o script entra ao carregar a
-            // página (só no quadro principal), como antes.
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                userJs.forEach { runCatching { WebViewCompat.addDocumentStartJavaScript(wv, it, setOf("*")) } }
-            }
-        }
-
-        if (item.acessibilidade != null) {
-            val js = Acessibilidade.script(activity)
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) runCatching { WebViewCompat.addDocumentStartJavaScript(wv, js, setOf("*")) }
-        }
-
-        ImpressaoPonte.ligar(activity, wv, item, main)
+        val capturas = item.capturas.filter { it.tipo != "cracha" }.map { it.json }
+        if (capturas.isNotEmpty()) wv.addJavascriptInterface(UserBridge(item, tracker, main), "HubWebUser")
+        val imprimirJs = ImpressaoPonte.ligar(activity, wv, item, main)
         Injetor.observar(wv, item)
 
         // Lentidão da página (`monitoramento.lentidao`), também dentro de iframes.
         val tempoJs = Lentidao.scriptWebView(activity)
         if (tempoJs != null) {
             wv.addJavascriptInterface(Lentidao.Ponte(item, main) { entry.dialogoEm }, "HubWebTempo")
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                runCatching { WebViewCompat.addDocumentStartJavaScript(wv, tempoJs, setOf("*")) }
-            }
         }
+
+        val pacote = ScriptsInicio.montar(
+            listOfNotNull(
+                if (item.permitirCopiarColar) null else ScriptsInicio.copiar(copiarScript, item.copiaParcial),
+                RegistroUso.ENTRADA_JS,
+                if (capturas.isEmpty()) null else ScriptsInicio.usuario(userScript, capturas),
+                if (item.acessibilidade == null) null else Acessibilidade.script(activity),
+                imprimirJs, tempoJs,
+            ),
+            medir = tempoJs != null,
+        )
+        // No início de cada documento, inclusive de iframes (sistemas embutidos em outra página): os ganchos de fetch/XHR já
+        // valem para as primeiras chamadas. Sem suporte do WebView, entra ao carregar a página, só no quadro principal.
+        val cedo = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+            runCatching { WebViewCompat.addDocumentStartJavaScript(wv, pacote, setOf("*")) }.isSuccess
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -339,28 +327,17 @@ class WebPool(
                 entry.error = null
                 entry.loading = true
                 Injetor.aoComecar(view, url)
-                injectNoCopy(view)
+                if (!cedo) view.evaluateJavascript(pacote, null)
             }
 
             override fun onPageCommitVisible(view: WebView, url: String?) = Acessibilidade.aplicar(view, item)
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (item.acessibilidade != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) view.evaluateJavascript(Acessibilidade.script(activity), null)
+                view.evaluateJavascript(pacote, null) // cada parte roda uma vez só: aqui é a garantia de que ela entrou
                 Acessibilidade.aplicar(view, item)
                 entry.loading = false
                 entry.firstLoadDone = true
                 auto.marcar(item.id) // a atualização automática conta a partir do último carregamento
-                injectNoCopy(view)
-                view.evaluateJavascript(RegistroUso.ENTRADA_JS, null)
-                tempoJs?.let { view.evaluateJavascript(it, null) }
-            }
-
-            private fun injectNoCopy(view: WebView) {
-                if (!item.permitirCopiarColar) view.evaluateJavascript(copiarScript, null)
-                // Só em páginas permitidas do item (iframes recebem o script no início do documento, quando o WebView permite).
-                if (userJs.isNotEmpty() && item.allows(Uri.parse(view.url ?: return))) {
-                    userJs.forEach { view.evaluateJavascript(it, null) }
-                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -459,7 +436,7 @@ class WebPool(
                 )
                 return@DownloadListener
             }
-            if (Build.VERSION.SDK_INT < 29 && !activity.hasStoragePermission()) {
+            if (Downloads.precisaPermissao() && !activity.hasStoragePermission()) {
                 activity.requestStoragePermission()
                 toast("Autorize o armazenamento e tente de novo")
                 return@DownloadListener
@@ -470,12 +447,8 @@ class WebPool(
                     addRequestHeader("Cookie", Sessoes.cookies(item).getCookie(url) ?: "")
                     addRequestHeader("User-Agent", userAgent)
                     setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    setDestinationInExternalPublicDir(
-                        Environment.DIRECTORY_DOWNLOADS,
-                        ArquivosWeb.nomeDownload(url, contentDisposition, mime),
-                    )
                 }
-                (activity.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+                Downloads.pedir(activity, item.nome, req, ArquivosWeb.nomeDownload(url, contentDisposition, mime), mime)
                 toast("Baixando…")
             } catch (e: Exception) {
                 toast("Falha no download: ${e.message}")

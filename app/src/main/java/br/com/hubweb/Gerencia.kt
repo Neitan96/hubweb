@@ -74,6 +74,8 @@ class LocalizarConfig(
 /** Bloco `gerencia`: o painel e a API na rede local. Só existe com pelo menos um usuário ou um token válido. */
 class GerenciaConfig(
     val porta: Int,
+    /** Tentadas na ordem quando [porta] está ocupada. */
+    val portasAlternativas: List<Int>,
     val usuarios: List<UsuarioGerencia>,
     val tokens: List<TokenGerencia>,
     /** null = qualquer endereço da rede privada; vazia = nenhum (a lista só tinha endereços inválidos). */
@@ -125,6 +127,7 @@ class GerenciaConfig(
             val script = ap?.optJSONObject("javascript")?.takeIf { it.optBoolean("ativo", false) }
             return GerenciaConfig(
                 porta = o.optInt("porta", PORTA_PADRAO).takeIf { it in 1024..65535 } ?: PORTA_PADRAO,
+                portasAlternativas = LeitorLista.parsePortas(o.optJSONArray("portasAlternativas")),
                 usuarios = usuarios, tokens = tokens, ips = ips,
                 sessaoMinutos = o.optInt("sessaoMinutos", 30).coerceIn(1, 1_440),
                 tentativasMaximas = o.optInt("tentativasMaximas", 5).coerceIn(1, 50),

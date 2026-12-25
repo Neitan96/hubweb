@@ -465,6 +465,14 @@ class Telemetry(
 
     private val fila = java.io.File(ctx.filesDir, "eventos.fila")
     private var reenviando = false
+    private var filaFalhas = 0
+    private var filaAte = 0L
+
+    /** A fila não saiu: espera um tempo sorteado, cada vez maior, para a frota não tentar toda junta quando a rede volta. */
+    private fun filaFalhou() {
+        val maximo = (repo.eventos?.esperaMaximaSegundos ?: EventosConfig.ESPERA_MAXIMA) * 1000L
+        filaAte = SystemClock.elapsedRealtime() + Reenvio.esperaMs(++filaFalhas, 30_000, maximo)
+    }
 
     private fun lerFila(): MutableList<String> =
         runCatching { fila.readLines().filter { it.isNotBlank() }.toMutableList() }.getOrDefault(mutableListOf())
@@ -477,19 +485,21 @@ class Telemetry(
             while (l.size > 200) l.removeAt(0)
             runCatching { fila.writeText(l.joinToString("\n")) }
         }
+        if (filaFalhas == 0) filaFalhou()
     }
 
     /** Tenta enviar os eventos guardados, do mais antigo ao mais novo; para no primeiro que falhar por falta de rede. */
     fun reenviarFila() {
-        if (reenviando || !fila.exists()) return
+        if (reenviando || SystemClock.elapsedRealtime() < filaAte || !fila.exists()) return
         reenviando = true
+        var parou = false
         thread(name = "hubweb-fila") {
             try {
                 while (true) {
                     val linha = synchronized(fila) { lerFila().firstOrNull() } ?: break
                     val o = runCatching { JSONObject(linha) }.getOrNull()
                     val r = if (o == null) "HTTP 400" else postBloqueante(o.optString("u"), o.optString("t").ifEmpty { null }, o.optString("b"))
-                    if (r != "OK" && !r.startsWith("HTTP 4")) break
+                    if (r != "OK" && !r.startsWith("HTTP 4")) { parou = true; break }
                     synchronized(fila) {
                         val l = lerFila()
                         if (l.isNotEmpty()) l.removeAt(0)
@@ -497,7 +507,7 @@ class Telemetry(
                     }
                 }
             } finally {
-                handler.post { reenviando = false }
+                handler.post { reenviando = false; if (parou) filaFalhou() else { filaFalhas = 0; filaAte = 0 } }
             }
         }
     }

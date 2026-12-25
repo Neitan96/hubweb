@@ -188,6 +188,16 @@ object MotorGecko {
         acompanhar(rt.storageController.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL))
     }
 
+    /** Quantas páginas estão abertas na memória. */
+    val paginas: Int get() = sessoes.size
+
+    /** Fecha as páginas guardadas; logins e dados ficam no disco. */
+    fun fecharPaginas() {
+        sessoes.values.forEach { it.session.close() }
+        sessoes.clear()
+        atual = null
+    }
+
     /** Só os arquivos em cache: cookies e dados dos sistemas ficam. */
     fun limparCache() {
         runtime?.let { acompanhar(it.storageController.clearData(org.mozilla.geckoview.StorageController.ClearFlags.ALL_CACHES)) }
@@ -211,7 +221,7 @@ object MotorGecko {
         activity?.let { a -> a.runOnUiThread { Toast.makeText(a, msg, Toast.LENGTH_LONG).show() } }
     }
 
-    // ---- download: o Gecko entrega o corpo da resposta; o app grava em Downloads (os cookies do Gecko não existem no Android).
+    // ---- download: o Gecko entrega o corpo da resposta; o app grava (veja [Downloads]; os cookies do Gecko não existem no Android).
     private fun baixar(item: AppItem, r: WebResponse) {
         val a = activity ?: return
         if (!item.permitirDownload || !runCatching { item.allows(Uri.parse(r.uri)) }.getOrDefault(false)) {
@@ -223,7 +233,7 @@ object MotorGecko {
             )
             aviso("Download bloqueado"); return
         }
-        if (android.os.Build.VERSION.SDK_INT < 29 && !a.hasStoragePermission()) {
+        if (Downloads.precisaPermissao() && !a.hasStoragePermission()) {
             a.runOnUiThread { a.requestStoragePermission() }
             aviso("Autorize o armazenamento e tente de novo"); return
         }
@@ -233,35 +243,12 @@ object MotorGecko {
         aviso("Baixando $nome…")
         Thread {
             try {
-                r.body?.use { entrada -> gravar(a, nome, mime, entrada) } ?: throw IllegalStateException("sem conteúdo")
-                aviso("Salvo em Downloads: $nome")
+                r.body?.use { entrada -> Downloads.gravar(a, item.nome, nome, mime, entrada) } ?: throw IllegalStateException("sem conteúdo")
+                aviso("Salvo ${Downloads.lugar(Downloads.config())}: $nome")
             } catch (e: Exception) {
                 aviso("Falha no download: ${e.message}")
             }
         }.start()
-    }
-
-    private fun gravar(a: Context, nome: String, mime: String, entrada: java.io.InputStream) {
-        if (android.os.Build.VERSION.SDK_INT >= 29) {
-            val cv = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, nome)
-                put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
-                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
-            }
-            val uri = a.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
-                ?: throw IllegalStateException("não foi possível criar o arquivo")
-            a.contentResolver.openOutputStream(uri)!!.use { entrada.copyTo(it) }
-        } else {
-            val pasta = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-            pasta.mkdirs()
-            val base = nome.substringBeforeLast('.', nome)
-            val ext = if ('.' in nome) "." + nome.substringAfterLast('.') else ""
-            var f = java.io.File(pasta, nome)
-            var n = 1
-            while (f.exists()) f = java.io.File(pasta, "$base (${n++})$ext")
-            f.outputStream().use { entrada.copyTo(it) }
-            android.media.MediaScannerConnection.scanFile(a, arrayOf(f.absolutePath), null, null)
-        }
     }
 
     // ---- upload e caixas de diálogo (alert/confirm/prompt) da página
@@ -465,7 +452,8 @@ object MotorGecko {
                     val r = JSONObject().put("cfgs", arr)
                     Lentidao.regra()?.let { r.put("tempo", it.paraScript()) }
                     if (item.imprimir != null) r.put("imp", true)
-                    if (!item.permitirCopiarColar) r.put("semCopiar", true)
+                    if (!item.permitirCopiarColar) { r.put("semCopiar", true); item.copiaParcial?.let { r.put("copia", it.paraScript()) } }
+                    if (m.has("inicioMs")) main.post { Lentidao.inicio(item, m.optDouble("inicioMs", -1.0)) }
                     if (item.acessibilidade != null) r.put("acess", Acessibilidade.paraScript(item))
                     Injetor.paraGecko(item, href, m.optBoolean("topo"), nova.marca, !nova.cookiesEntregues)?.let {
                         if (it.has("cookies")) nova.cookiesEntregues = true
@@ -583,7 +571,8 @@ object MotorGecko {
         }
         s.promptDelegate = prompts(item)
         s.permissionDelegate = permissoes(item)
-        if (!item.permitirCopiarColar) s.selectionActionDelegate = SemCopiar // sem isto, o GeckoView põe o menu dele
+        // Sem isto, o GeckoView põe o menu dele.
+        if (!item.permitirCopiarColar) s.selectionActionDelegate = item.copiaParcial?.let { regra -> activity?.let { CopiarEmParte(it, regra) } } ?: SemCopiar
         val rt = runtime(ctx)
         GeckoPacote.vaiAbrir(ctx)
         s.open(rt)
@@ -791,14 +780,29 @@ private object SemCopiar : GeckoSession.SelectionActionDelegate {
     ): GeckoResult<AllowOrDeny>? = GeckoResult.deny()
 }
 
+/** `permitirCopiarColar` em parte: o menu da seleção só com o que a regra libera; os campos quem confere é o hubweb_copiar.js. */
+private class CopiarEmParte(a: android.app.Activity, private val regra: RegraCopia) : org.mozilla.geckoview.BasicSelectionActionDelegate(a) {
+    override fun isActionAvailable(id: String): Boolean = super.isActionAvailable(id) && when (id) {
+        GeckoSession.SelectionActionDelegate.ACTION_COPY, GeckoSession.SelectionActionDelegate.ACTION_CUT -> regra.copiar
+        GeckoSession.SelectionActionDelegate.ACTION_PASTE, GeckoSession.SelectionActionDelegate.ACTION_PASTE_AS_PLAIN_TEXT -> regra.colar
+        else -> true
+    }
+
+    override fun onShowClipboardPermissionRequest(
+        session: GeckoSession, perm: GeckoSession.SelectionActionDelegate.ClipboardPermission,
+    ): GeckoResult<AllowOrDeny>? = if (regra.colaLivre()) super.onShowClipboardPermissionRequest(session, perm) else GeckoResult.deny()
+}
+
 /**
  * `permitirCopiarColar: false`: copiar, recortar e colar pedidos pelo teclado do Android. O GeckoView os faz direto no texto do
- * campo, sem os eventos "copy" e "paste" que o hubweb_copiar.js bloqueia na página.
+ * campo, sem os eventos "copy" e "paste" que o hubweb_copiar.js bloqueia na página. Aqui não dá para saber o campo: com `campos`
+ * na regra, por este caminho fica tudo bloqueado.
  */
-private class ConexaoSemCopiar(original: android.view.inputmethod.InputConnection) :
+private class ConexaoSemCopiar(original: android.view.inputmethod.InputConnection, private val regra: RegraCopia?) :
     android.view.inputmethod.InputConnectionWrapper(original, false) {
     override fun performContextMenuAction(id: Int): Boolean = when (id) {
-        android.R.id.copy, android.R.id.cut, android.R.id.paste, android.R.id.pasteAsPlainText -> true
+        android.R.id.copy, android.R.id.cut -> regra?.copiaLivre() != true || super.performContextMenuAction(id)
+        android.R.id.paste, android.R.id.pasteAsPlainText -> regra?.colaLivre() != true || super.performContextMenuAction(id)
         else -> super.performContextMenuAction(id)
     }
 }
@@ -816,7 +820,7 @@ private class HubGeckoView(context: android.content.Context, private val item: A
         Teclado.antesDoTeclado(item, event) || super.onKeyPreIme(keyCode, event)
 
     override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
-        val original = super.onCreateInputConnection(outAttrs)?.let { if (item.permitirCopiarColar) it else ConexaoSemCopiar(it) }
+        val original = super.onCreateInputConnection(outAttrs)?.let { if (item.permitirCopiarColar) it else ConexaoSemCopiar(it, item.copiaParcial) }
         return Teclado.conexao(this, Teclado.modo(item), item.tecladoBloqueio, outAttrs) { original }
     }
 }

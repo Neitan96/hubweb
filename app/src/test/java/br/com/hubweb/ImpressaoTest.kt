@@ -47,6 +47,56 @@ class ImpressaoTest {
         assertNull(ConfigRepo.parseConfig("""{"apps":[{"nome":"A","urlInicial":"https://a.exemplo.com"}]}""").items.single().imprimir)
     }
 
+    @Test fun limitesDasPaginas() {
+        fun lim(geral: String?, item: String? = null): LimitesImpressao {
+            val l = """{"impressoras":{${geral?.let { "\"limites\":$it," }.orEmpty()}"itens":[]},"apps":[{"nome":"A","urlInicial":"https://a.exemplo.com"${item?.let { ",\"imprimirLimites\":$it" }.orEmpty()}},{"nome":"B","urlInicial":"https://b.exemplo.com"}]}"""
+            assertEquals(emptyList<String>(), ChavesConhecidas.desconhecidas(l))
+            val c = ConfigRepo.parseConfig(l)
+            assertEquals("o do item não passa para os outros", LimitesImpressao.parse(geral?.let { org.json.JSONTokener(it).nextValue() }), c.items[1].limitesImpressao)
+            return c.items[0].limitesImpressao
+        }
+        val sem = LimitesImpressao(0, 999, 100)
+        assertEquals("sem as chaves, o padrão", LimitesImpressao(60, 100, 100), lim(null))
+        assertEquals(sem, lim("false")); assertEquals(sem, lim("""{"ativo":false,"copias":5}"""))
+        assertEquals("0 = sem aquele limite", LimitesImpressao(0, 999, 20), lim("""{"porMinuto":0,"copias":0,"paginas":20}"""))
+        assertEquals("o que não vale fica no padrão", LimitesImpressao(60, 100, 100), lim("""{"porMinuto":-1,"copias":"x","paginas":500}"""))
+        assertEquals("o sistema muda só o que diz", LimitesImpressao(10, 7, 100), lim("""{"porMinuto":10,"copias":5}""", """{"copias":7}"""))
+        assertEquals(sem, lim("""{"porMinuto":10}""", "false"))
+        assertEquals("geral desligado, sistema com limite", LimitesImpressao(10, 999, 100), lim("false", """{"porMinuto":10}"""))
+        assertEquals(LimitesImpressao(10, 100, 100), lim("""{"porMinuto":10}""", "true"))
+        val f = FreioImpressao()
+        assertEquals(listOf(true, true, false), listOf(0L, 10L, 20L).map { f.passa("a", 2, it) })
+        assertTrue("cada sistema conta à parte", f.passa("b", 2, 20))
+        assertTrue("o mais antigo saiu do minuto", f.passa("a", 2, 60_000))
+        assertTrue(f.passa("a", 0, 60_001))
+    }
+
+    @Test fun recusaDoSistemaNaoAlcancaOsComandos() {
+        val c = ConfigRepo.parseConfig("""{"impressoras":{"itens":[{"id":"x","endereco":"127.0.0.1","porta":9,"linguagem":"zpl","tentativas":1}]},"apps":[{"nome":"A","urlInicial":"https://a.exemplo.com","imprimir":true,"imprimirLimites":{"copias":2}}]}""")
+        val antes = Impressao.regra
+        Impressao.regra = { c.impressoras }
+        try {
+            val ctx = RuntimeEnvironment.getApplication()
+            fun pedir(copias: Int, item: AppItem?): String? {
+                var r: String? = null
+                Impressao.pedir(ctx, Trabalho("", Trabalho.Formato.ZPL, "^XA^XZ".toByteArray(), null, copias), item) { r = it }
+                return r
+            }
+            assertEquals("passa de 2 cópias", pedir(3, c.items.single()))
+            assertNull("dentro do limite: vai para a fila", pedir(2, c.items.single()))
+            assertNull("comando: sem limite", pedir(3, null))
+        } finally { Impressao.regra = antes }
+    }
+
+    @Test fun copiasDemaisNaoEnchemAMemoria() {
+        val doca = ConfigRepo.parseConfig(lista).impressoras.first()
+        val t = Trabalho("", Trabalho.Formato.TSPL, null, null, 10)
+        val dados = ByteArray(100) { 'A'.code.toByte() }
+        assertEquals(1_000, Impressao.preparar(RuntimeEnvironment.getApplication(), doca, t, dados, maximo = 1_000).size)
+        val e = org.junit.Assert.assertThrows(java.io.IOException::class.java) { Impressao.preparar(RuntimeEnvironment.getApplication(), doca, t, dados, maximo = 999) }
+        assertTrue(e.message!!, "grande demais" in e.message!!)
+    }
+
     // ---------------------------------------------------------------- linguagens
 
     /** Desenho 20x3: linha toda preta, linha com um ponto no fim, repetida. */

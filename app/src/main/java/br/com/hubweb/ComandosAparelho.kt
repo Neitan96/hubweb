@@ -99,6 +99,16 @@ class ComandosAparelho(private val tela: Activity, private val prefs: Prefs, pri
 
     fun calar() { voz?.let { runCatching { it.stop() } } }
 
+    /** O que dá para conferir sem ninguém no aparelho: bateria, Wi-Fi, GPS e câmera. */
+    fun autoteste(aoFim: (Map<Autoteste.Item, Autoteste.Resultado>) -> Unit): String {
+        val itens = repo.autoteste?.itens ?: return "o autoteste está desligado na lista"
+        if (itens.none { it.sozinho }) return "nada para conferir sem alguém no aparelho"
+        val r = LinkedHashMap<Autoteste.Item, Autoteste.Resultado>()
+        // Depois de o comando ficar registrado como "testando".
+        main.post { Autoteste(tela).sozinho(itens, { i, x -> r[i] = x }) { aoFim(r) } }
+        return TESTANDO
+    }
+
     /** Mede o servidor da lista e o de cada sistema (só a página raiz, sem mandar nada do aparelho). */
     fun testarConexao(aoFim: (String) -> Unit): String {
         val alvos = alvosDoTeste(prefs.configUrl.takeIf { !prefs.modoLocal }, repo.items.filter { it.urlInicial.isNotBlank() }.map { it.nome to it.startUrl(tela) })

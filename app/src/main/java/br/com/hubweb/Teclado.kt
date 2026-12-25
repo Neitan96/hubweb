@@ -93,12 +93,12 @@ object Teclado {
                     val aberto = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                     if (atual != anterior) {
                         if (atual != FIXADO) imm.hideSoftInputFromWindow(view.windowToken, 0)
-                        view.requestFocus()
+                        if (!view.hasFocus()) view.requestFocus() // pedir de novo levaria ao primeiro campo da página
                         imm.restartInput(view)
                         anterior = atual
                     }
                     if (atual == FIXADO && !aberto) {
-                        view.requestFocus()
+                        if (!view.hasFocus()) view.requestFocus() // pedir de novo levaria ao primeiro campo da página
                         imm.showSoftInput(view, 0)
                     } else if (atual == BLOQUEADO && aberto && view.hasFocus()) {
                         imm.hideSoftInputFromWindow(view.windowToken, 0)

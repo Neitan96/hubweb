@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -54,13 +55,23 @@ data class AtalhosConfig(
     val itens: List<Atalho>? = null,
     /** Os de "Mais sistemas"; null = todos os cartões do hub que não estão na barra; vazio = sem o botão. */
     val mais: List<Atalho>? = emptyList(),
+    /** `ordem: "uso"`: os sistemas mais abertos primeiro; false = a ordem da lista. */
+    val porUso: Boolean = false,
+    /** Só os sistemas que o colaborador identificado pode usar (`autenticacao`); sem identificação, todos. */
+    val porColaborador: Boolean = false,
+    /** Os que ele não pode usar aparecem apagados, com este motivo ao tocar; null = não aparecem. */
+    val motivoBloqueado: String? = null,
 ) {
     /** Os atalhos que existem agora (o sistema está na lista e no horário), prontos para mostrar. */
-    fun resolver(atual: AppItem, sistemas: List<AppItem>): Atalhos {
+    fun resolver(atual: AppItem, sistemas: List<AppItem>, quem: QuemAtalhos = QuemAtalhos()): Atalhos {
+        val permitidos = quem.permitidos?.takeIf { porColaborador }
         fun achar(lista: List<Atalho>?) = (
             lista?.mapNotNull { a -> sistemas.firstOrNull { it.nome.equals(a.sistema, true) }?.let { AtalhoPronto(it, a.popup) } }
                 ?: sistemas.filter { it.hub }.map { AtalhoPronto(it, popup) }
             ).distinctBy { it.item.id }
+            .map { if (permitidos == null || it.item.nome.lowercase() in permitidos) it else AtalhoPronto(it.item, it.popup, motivoBloqueado ?: "") }
+            .filter { it.bloqueado != "" }
+            .let { l -> if (porUso) l.sortedByDescending { quem.aberturas[it.item.nome] ?: 0 } else l } // empate: a ordem da lista
         val barra = achar(itens)
         val naBarra = barra.map { it.item.id }.toSet() + atual.id
         return Atalhos(barra, achar(mais).filter { it.item.id !in naBarra }, embaixo)
@@ -84,6 +95,10 @@ data class AtalhosConfig(
                     true -> null
                     else -> emptyList()
                 },
+                porUso = (o.opt("ordem") as? String)?.trim().equals("uso", true),
+                porColaborador = o.optBoolean("porColaborador", false),
+                motivoBloqueado = if (!o.optBoolean("mostrarBloqueados", false)) null
+                else (o.opt("motivoBloqueado") as? String)?.trim()?.take(200)?.ifEmpty { null } ?: "Você não tem permissão para usar este sistema.",
             )
         }
 
@@ -108,7 +123,11 @@ data class AtalhosConfig(
     }
 }
 
-class AtalhoPronto(val item: AppItem, val popup: Boolean)
+/** [bloqueado]: por que este colaborador não pode abri-lo; null = pode. */
+class AtalhoPronto(val item: AppItem, val popup: Boolean, val bloqueado: String? = null)
+
+/** Quem está usando: [permitidos] são os sistemas dele (minúsculos; null = todos), e [aberturas], quantas vezes abriu cada um. */
+class QuemAtalhos(val permitidos: Set<String>? = null, val aberturas: Map<String, Int> = emptyMap())
 
 /** O que mostrar: os [barra] e os do menu "Mais sistemas" ([mais]). */
 class Atalhos(val barra: List<AtalhoPronto>, val mais: List<AtalhoPronto>, val embaixo: Boolean = true) {
@@ -117,14 +136,19 @@ class Atalhos(val barra: List<AtalhoPronto>, val mais: List<AtalhoPronto>, val e
 }
 
 /** Os sistemas disponíveis agora e como abrir um deles (mesmas regras do hub: PIN, identificação, crachá...). */
-class AcoesAtalhos(val sistemas: List<AppItem>, val abrir: (AppItem, popup: Boolean) -> Unit) {
+class AcoesAtalhos(
+    val sistemas: List<AppItem>, val quem: QuemAtalhos = QuemAtalhos(), val recusar: (AppItem, motivo: String) -> Unit = { _, _ -> },
+    val abrir: (AppItem, popup: Boolean) -> Unit,
+) {
+    fun tocar(a: AtalhoPronto) = if (a.bloqueado != null) recusar(a.item, a.bloqueado) else abrir(a.item, a.popup)
+
     /**
      * Os atalhos do sistema [aberto], pela lista em vigor: ela pode ter mudado depois que ele abriu, e a tela guarda o item
      * antigo. null = sem a barra.
      */
     fun de(aberto: AppItem): Atalhos? {
         val atual = sistemas.firstOrNull { it.id == aberto.id } ?: return null
-        return atual.atalhos?.resolver(atual, sistemas)?.takeIf { it.serve(atual) }
+        return atual.atalhos?.resolver(atual, sistemas, quem)?.takeIf { it.serve(atual) }
     }
 }
 
@@ -142,7 +166,7 @@ fun atalhosDe(item: AppItem): Atalhos? {
 @Composable
 fun BarraAtalhos(atual: AppItem, atalhos: Atalhos, altura: Dp, onEsconder: () -> Unit) {
     val embaixo = atalhos.embaixo
-    val abrir = LocalAtalhos.current?.abrir ?: return
+    val tocar = LocalAtalhos.current?.let { it::tocar } ?: return
     Box(Modifier.fillMaxWidth().height(altura).background(MaterialTheme.colorScheme.surfaceVariant)) {
         Row(Modifier.fillMaxWidth().height(altura), verticalAlignment = Alignment.CenterVertically) {
             // Na mesma ponta em que fica o botão de mostrar; a outra barra usa a ponta direita.
@@ -154,8 +178,9 @@ fun BarraAtalhos(atual: AppItem, atalhos: Atalhos, altura: Dp, onEsconder: () ->
                     val aberto = a.item.id == atual.id
                     Box(
                         Modifier.width(maxOf(altura, 48.dp)).fillMaxHeight().semFoco()
-                            .clickable(enabled = !aberto) { abrir(a.item, a.popup) }
-                            .semantics { contentDescription = a.item.nome; selected = aberto },
+                            .clickable(enabled = !aberto) { tocar(a) }
+                            .alpha(if (a.bloqueado != null) 0.35f else 1f)
+                            .semantics { contentDescription = a.item.nome + if (a.bloqueado != null) ", bloqueado" else ""; selected = aberto },
                         Alignment.Center,
                     ) {
                         IconeSistema(a.item, 28.dp)
@@ -164,14 +189,14 @@ fun BarraAtalhos(atual: AppItem, atalhos: Atalhos, altura: Dp, onEsconder: () ->
                     }
                 }
             }
-            MaisSistemas(atalhos.mais, abrir)
+            MaisSistemas(atalhos.mais, tocar)
         }
         HorizontalDivider(Modifier.align(if (embaixo) Alignment.TopCenter else Alignment.BottomCenter))
     }
 }
 
 @Composable
-private fun MaisSistemas(sistemas: List<AtalhoPronto>, abrir: (AppItem, Boolean) -> Unit) {
+private fun MaisSistemas(sistemas: List<AtalhoPronto>, tocar: (AtalhoPronto) -> Unit) {
     if (sistemas.isEmpty()) return
     var aberto by remember { mutableStateOf(false) }
     Box {
@@ -180,7 +205,7 @@ private fun MaisSistemas(sistemas: List<AtalhoPronto>, abrir: (AppItem, Boolean)
             sistemas.forEach { a ->
                 DropdownMenuItem(
                     text = { Text(a.item.nome) }, leadingIcon = { IconeSistema(a.item, 24.dp) },
-                    onClick = { aberto = false; abrir(a.item, a.popup) },
+                    onClick = { aberto = false; tocar(a) }, modifier = Modifier.alpha(if (a.bloqueado != null) 0.35f else 1f),
                 )
             }
         }

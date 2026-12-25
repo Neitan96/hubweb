@@ -39,6 +39,14 @@ object Lentidao {
             if (texto == null || texto.length > 8_000) return
             main.post { medida(item, "webview", texto, dialogoEm()) }
         }
+
+        @JavascriptInterface
+        fun inicio(ms: Double) { main.post { inicio(item, ms) } }
+    }
+
+    /** Quanto os scripts do app levaram no começo de um documento de [item]. */
+    fun inicio(item: AppItem, ms: Double) {
+        if (regra() != null && ms in 0.0..60_000.0) cada { it.de(item.nome).inicio(ms) }
     }
 
     /** Uma medida que veio da página: nada nela é confiável, então os números têm teto e o endereço precisa ser do sistema. */

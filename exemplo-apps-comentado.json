@@ -157,7 +157,9 @@
     "bloquearCaptura": false,
     "bloquearCaptura_doc": "true impede captura de tela e gravação em todo o app. Para só alguns sistemas, use 'bloquearCaptura' no item de apps. Nome antigo: bloquearCapturaTela.",
     "gerarApk": "permitir",
-    "gerarApk_doc": "Gerar um APK do HubWeb já com a configuração deste aparelho, nas Configurações (Suporte) ou no painel de gerência: 'permitir' (padrão), 'semToken' (sai sem o token da lista e a chave de assinatura) ou 'bloquear'. Valor escrito errado bloqueia."
+    "gerarApk_doc": "Gerar um APK do HubWeb já com a configuração deste aparelho, nas Configurações (Suporte) ou no painel de gerência: 'permitir' (padrão), 'semToken' (sai sem o token da lista e a chave de assinatura) ou 'bloquear'. Valor escrito errado bloqueia.",
+    "limparAreaTransferencia": {"aposLeitor": true, "aoSair": true, "aposSegundos": 60},
+    "limparAreaTransferencia_doc": "OPCIONAL. Esvazia a área de transferência: depois que o leitor entrega o código ('aposLeitor'), ao sair do sistema ou do colaborador ('aoSair') e, se 'aposSegundos' for maior que 0 (até 3600), tanto tempo depois de algo ser copiado com o app na tela. true = aposLeitor e aoSair; ausente ou false = nunca limpa."
   },
   "seguranca_doc": "OPCIONAL. Todas as partes são opcionais.",
   "sistemas": {
@@ -176,7 +178,15 @@
       "itens": ["Webmail", {"sistema": "Consulta de preço", "abrir": "popup"}],
       "itens_doc": "Os atalhos da barra, pelo 'nome' do item em apps, com ou sem 'abrir'. Sem a chave, são todos os cartões do hub.",
       "maisSistemas": true,
-      "maisSistemas_doc": "true põe o botão 'Mais sistemas' com os outros cartões do hub; aceita também uma lista como a de 'itens'. Padrão false."
+      "maisSistemas_doc": "true põe o botão 'Mais sistemas' com os outros cartões do hub; aceita também uma lista como a de 'itens'. Padrão false.",
+      "ordem": "uso",
+      "ordem_doc": "'uso' = os mais abertos primeiro (por colaborador identificado ou, sem ele, do aparelho). Sem a chave, a ordem da lista.",
+      "porColaborador": true,
+      "porColaborador_doc": "true mostra na barra só os sistemas que o colaborador identificado pode usar (autenticacao.codigos[].sistemas ou a resposta da url). Só muda a barra de atalhos: NÃO é controle de acesso, o hub continua mostrando tudo. Padrão false.",
+      "mostrarBloqueados": true,
+      "mostrarBloqueados_doc": "Com porColaborador: os que ele não pode usar aparecem apagados e, ao tocar, mostram o motivo. Padrão false.",
+      "motivoBloqueado": "Você não tem permissão para usar este sistema.",
+      "motivoBloqueado_doc": "Texto mostrado ao tocar num atalho apagado."
     },
     "barra": {
       "_doc": "Padrão da barra para todos os sistemas; o 'barra' do item muda só as chaves que trouxer.",
@@ -209,6 +219,8 @@
     "webviewMinimo_doc": "OPCIONAL. Com motor 'auto': versão principal mínima do WebView (a do Chrome, ex.: 80). Abaixo dela o sistema abre no Gecko. Padrão 80. A versão de cada aparelho vai na telemetria, em dispositivo.webview.",
     "prepararGecko": true,
     "prepararGecko_doc": "OPCIONAL. O motor Gecko é iniciado com o hub parado, antes do toque, para o sistema abrir mais rápido. Usa mais memória RAM. true = sempre; false = só quando um sistema for aberto. Sem o campo, só em aparelhos com 3 GB de RAM ou mais. Só vale se algum sistema da lista abrir no Gecko.",
+    "descarregarGecko": {"ativo": true, "minutos": 30, "modo": "paginas"},
+    "descarregarGecko_doc": "OPCIONAL. Libera a memória do Gecko com o aparelho parado no hub por 'minutos' (1 a 1440; padrão 30). 'modo': 'paginas' (padrão) fecha as páginas; 'motor' reinicia o app para tirar o motor da memória, e as páginas abertas no WebView também fecham. Com colaborador identificado, janela aberta ou abrirAoEntrar, 'motor' só fecha as páginas. Com arquivo baixando no Gecko ou impressão na fila, espera terminar. true = os padrões; ausente = nunca.",
     "atualizacaoAuto": {
       "ativo": false,
       "ativo_doc": "OPCIONAL. Valores padrão da atualização automática de TODOS os sistemas que não definem o próprio 'atualizacaoAuto' (ou que definem só parte das chaves: o que faltar vem daqui). Mesmas chaves do 'atualizacaoAuto' de cada app; veja a explicação completa lá. Sem este bloco, o padrão é desligada.",
@@ -315,7 +327,9 @@
         "codigo": "1001",
         "codigo_doc": "Matrícula ou código do crachá.",
         "nome": "Maria Silva", "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac", "senhaSha256_doc": "SHA-256 (hex) da senha, para conferir sem servidor.",
-        "nome_doc": "Nome mostrado no hub. Sem ele, mostra o código."
+        "nome_doc": "Nome mostrado no hub. Sem ele, mostra o código.",
+        "sistemas": ["Webmail", "Consulta de preço"],
+        "sistemas_doc": "Nomes dos sistemas que este colaborador pode usar, para atalhos.porColaborador. Sem a chave, todos. Não bloqueia o acesso."
       }
     ],
     "codigos_doc": "Lista local de códigos aceitos (para conferir sem servidor). Só vale sem 'url'. Evite deixar crachás de verdade em um JSON público.",
@@ -430,7 +444,11 @@
       "somenteWifi": true,
       "somenteWifi_doc": "OPCIONAL (padrão true). O download que começa sozinho espera uma rede sem cobrança por dados. O pedido nas Configurações ou por comando não espera.",
       "url": "https://exemplo.com/gecko/geckoview-arm64-v8a-{versao}.aar",
-      "url_doc": "OPCIONAL. Outro endereço (https ou http) para o mesmo arquivo, em redes que não alcançam maven.mozilla.org. '{versao}' vira a versão do Gecko. O app só aceita o arquivo original da Mozilla, conferido pelo SHA-256 gravado nele. Sem o campo, baixa da Mozilla."
+      "url_doc": "OPCIONAL. Outro endereço (https ou http) para o mesmo arquivo, em redes que não alcançam maven.mozilla.org. '{versao}' vira a versão do Gecko. O app só aceita o arquivo original da Mozilla, conferido pelo SHA-256 gravado nele. Sem o campo, baixa da Mozilla.",
+      "versao": null,
+      "versao_doc": "OPCIONAL. Só no app padrão. Versão do Gecko a usar, ex.: '162.0.20261218144139': a mesma versão principal do APK, igual ou mais nova. Além do arquivo gravado no APK, vale o que a Mozilla publicar para essa versão (o SHA-256 é sempre lido do site dela). Aqui vale null (usa a do APK).",
+      "percentual": 100,
+      "percentual_doc": "Com 'versao': parte dos aparelhos (0 a 100) que passa para ela. Padrão 100."
     },
     "gecko_doc": "OPCIONAL. O motor Gecko do app padrão, baixado à parte e removível. No app completo não muda nada.",
     "app_doc": "Verificação de versão nova do HubWeb, sem a Play Store: o app consulta o último Release do repositório do projeto no GitHub (o endereço fica dentro do app, não vem deste JSON). Mesmos campos da regra da lista; padrão: a cada 6 h (21600), ao abrir e ao voltar ao hub. 'ativo': false desliga a verificação por completo (sem aviso e sem botão nas configurações). Se houver versão nova, aparece um aviso no hub; aparelho comum pede a confirmação do usuário e a permissão 'Instalar apps desconhecidos'; device owner instala sozinho. Não use em versão publicada na Play Store."
@@ -444,6 +462,8 @@
       "_doc": "Modo local: o coletor atende quem estiver na mesma rede. Sem HTTPS.",
       "porta": 8765,
       "porta_doc": "Porta em que o coletor atende (1024 a 65535; padrão 8765).",
+      "portasAlternativas": [8766, 8767],
+      "portasAlternativas_doc": "Até 10 portas (1024 a 65535) tentadas se a principal estiver ocupada. A porta usada aparece nas Configurações.",
       "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",
       "senhaSha256_doc": "Modo local: SHA-256 (hex) da senha que a pessoa digita no navegador. Em branco (\"\") = sem senha: qualquer um na rede entra. Ausente, null ou inválido = o coletor não atende na rede local.",
       "variaveis": ["usuario", "filial"],
@@ -614,6 +634,8 @@
   },
   "impressoras": {
     "_doc": "OPCIONAL. Impressoras de etiqueta, recibo e folha, na rede ou por Bluetooth clássico. Só imprime quem tiver 'imprimir'.",
+    "limites": {"ativo": true, "porMinuto": 60, "copias": 100, "paginas": 100},
+    "limites_doc": "OPCIONAL. Quanto as páginas dos sistemas podem imprimir: 'porMinuto' pedidos por sistema (1 a 1000; padrão 60), 'copias' por pedido (1 a 999; padrão 100) e 'paginas' por PDF (1 a 100; padrão 100). 0 numa chave = sem aquele limite; false ou 'ativo': false = sem limite (restam 999 cópias e 100 páginas). Conta pedidos e cópias, não etiquetas: a quantidade dentro de um comando ZPL não é contada. Comandos da lista e do painel não têm limite.",
     "modelos": [
       {
         "nome": "etiqueta-100x50",
@@ -718,9 +740,16 @@
       }
     ]
   },
+  "downloads": {"destino": "downloads", "pasta": "HubWeb", "retencaoHoras": 72, "apagarAoSair": "nunca", "abrirAoTerminar": false, "evento": false},
+  "downloads_doc": "OPCIONAL. Arquivos que os sistemas baixam. 'destino': 'downloads' (padrão) ou 'app' (pasta do app, some com ele); 'pasta': subpasta; 'retencaoHoras': apaga depois disso (0 = não; até 8760); 'apagarAoSair': 'nunca' (padrão), 'sistema' ou 'colaborador'; 'abrirAoTerminar': abre no visualizador do aparelho (nunca APK; no kiosk o visualizador precisa estar liberado); 'evento': manda o evento 'download'. Só apaga o que o próprio app baixou.",
+  "leitor": {"intent": {"ativo": true, "acao": "com.exemplo.hubweb.LEITURA", "extra": ["com.symbol.datawedge.data_string"], "sufixo": "enter", "permissao": null}},
+  "leitor_doc": "OPCIONAL. Leitor do coletor entregando o código por intent de broadcast (DataWedge e parecidos). 'acao' obrigatória (não pode começar com 'android.'); 'extra': onde vem o código, texto ou até 5 nomes; 'sufixo': 'enter', 'tab' ou '' (ausente = o leitorSufixo do sistema); 'permissao': permissão que o app do leitor precisa ter. Sem 'permissao', qualquer app do aparelho pode mandar um código. Só funciona com o app na tela.",
+  "autoteste": {"ativo": true, "itens": ["bateria", "wifi", "gps", "camera", "lanterna", "som", "leitor", "toque"], "evento": false},
+  "autoteste_doc": "OPCIONAL. Teste do aparelho em Configurações > Suporte e no comando 'autoteste' (que confere só bateria, wifi, gps e camera). Sem o bloco, ligado com todos os itens; false ou 'ativo': false desliga. 'evento': true manda o evento 'autoteste' com o resultado.",
   "automacao": {
     "_doc": "Comandos remotos e rotinas programadas.",
     "comandos": [
+      {"id": "2026-12-25-autoteste", "tipo": "autoteste"},
       {
         "id": "etiqueta-teste",
         "tipo": "imprimir",
@@ -950,7 +979,9 @@
       "url": "/eventos",
       "url_doc": "Endereço próprio para os eventos (tipo 'evento'). Sem ele, os eventos vão para a telemetria.url, com tipo 'evento'. Só https. Aqui vale null (usa o endereço da telemetria); para um endereço próprio, ponha por exemplo https://api.exemplo.com/hubweb/eventos.",
       "token": null,
-      "token_doc": "Token opcional só dos eventos. Sem ele, vale o da telemetria (mesmo endereço) ou o da lista (mesmo servidor). Aqui vale null (sem token próprio)."
+      "token_doc": "Token opcional só dos eventos. Sem ele, vale o da telemetria (mesmo endereço) ou o da lista (mesmo servidor). Aqui vale null (sem token próprio).",
+      "esperaMaximaSegundos": 300,
+      "esperaMaximaSegundos_doc": "Teto da espera entre tentativas de reenvio quando a fila não sai (30 a 3600; padrão 300). A espera dobra a cada falha e é sorteada."
     },
     "eventos_doc": "Para onde vão, na hora, os logins/logouts das detecções por evento (formulario, requisicao, resposta, cracha). Bloco opcional: sem ele os eventos usam o endereço da telemetria.",
     "uso": {
@@ -1028,6 +1059,8 @@
       "teclado": "bloqueado",
       "teclado_doc": "Teclado da tela neste sistema: 'livre' (padrão), 'bloqueado' (não aparece; teclado físico e leitor continuam digitando) ou 'fixado' (fica sempre aberto).",
       "tecladoBotao": true,
+      "imprimirLimites": {"porMinuto": 120, "copias": 200},
+      "imprimirLimites_doc": "OPCIONAL. Limite só deste sistema, com as mesmas chaves de impressoras.limites (e false = sem limite). O que faltar vem de impressoras.limites.",
       "imprimir": [
         "etiquetas"
       ],
@@ -1300,7 +1333,8 @@
       "nome": "Sistema legado",
       "urlInicial": "http://legado.exemplo.local:8080/",
       "urlPermitida": "legado.exemplo.local:8080/*",
-      "permitirCopiarColar": true,
+      "permitirCopiarColar": {"copiar": true, "colar": true, "campos": ["#observacao", ".copiavel"]},
+      "permitirCopiarColar_doc": "Liberação em parte: 'copiar' e 'colar' nos campos dos seletores CSS de 'campos'. Só 'campos' = os dois neles; sem 'campos' = a página toda. No Gecko, com 'campos', copiar e colar pelo menu do teclado ficam bloqueados.",
       "permitirHttp": true,
       "ordem": 2,
       "grupo": "Trabalho",
@@ -1765,6 +1799,8 @@
     "servidor_doc": "Painel pelo servidor do chat, para usar de fora da rede. Usa a conexão de `conversa.servidor`, que precisa estar na lista. Vale junto com a rede local ou sozinho.",
     "porta": 8780,
     "porta_doc": "Porta do painel e da API (1024 a 65535; padrão 8780).",
+    "portasAlternativas": [8781, 8782],
+    "portasAlternativas_doc": "Até 10 portas (1024 a 65535) usadas se a principal estiver ocupada. A porta real aparece no endereço, nas Configurações e no anúncio da rede.",
     "usuarios": [{
       "usuario": "suporte",
       "usuario_doc": "Nome de entrada.",

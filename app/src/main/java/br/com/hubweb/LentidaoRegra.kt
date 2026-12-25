@@ -52,6 +52,10 @@ class MedidasSistema {
     private val amostras = ArrayList<Long>()
     var chamadas = 0; var chamadasMs = 0L; var chamadasLentas = 0; var piorChamada = 0L
     var travamentos = 0; var piorTravamento = 0L
+    /** Os scripts que o app põe no começo de cada documento: quantos mediram e quanto levaram. */
+    var inicios = 0; var iniciosMs = 0.0; var piorInicio = 0.0
+
+    fun inicio(ms: Double) { inicios++; iniciosMs += ms; piorInicio = maxOf(piorInicio, ms) }
 
     fun pagina(ms: Long, partes: LongArray, lenta: Boolean) {
         paginas++
@@ -74,6 +78,7 @@ class MedidasSistema {
         while (amostras.size > 300) amostras.removeAt(0)
         chamadas += o.chamadas; chamadasMs += o.chamadasMs; chamadasLentas += o.chamadasLentas; piorChamada = maxOf(piorChamada, o.piorChamada)
         travamentos += o.travamentos; piorTravamento = maxOf(piorTravamento, o.piorTravamento)
+        inicios += o.inicios; iniciosMs += o.iniciosMs; piorInicio = maxOf(piorInicio, o.piorInicio)
     }
 
     fun json(sistema: String): JSONObject {
@@ -83,7 +88,10 @@ class MedidasSistema {
             .put("etapaMaisLenta", EtapaLenta.maior(etapas)?.chave ?: nulo)
             .put("chamadas", chamadas).put("chamadasLentas", chamadasLentas).put("chamadaMediaMs", if (chamadas > 0) chamadasMs / chamadas else nulo).put("piorChamadaMs", if (chamadas > 0) piorChamada else nulo)
             .put("travamentos", travamentos).put("piorTravamentoMs", if (travamentos > 0) piorTravamento else nulo)
+            .put("scriptsInicioMs", if (inicios > 0) decimos(iniciosMs / inicios) else nulo).put("scriptsInicioPiorMs", if (inicios > 0) decimos(piorInicio) else nulo)
     }
+
+    private fun decimos(ms: Double) = Math.round(ms * 10) / 10.0
 
     /** Uma linha para as Configurações e o diagnóstico. */
     fun linha(): String = listOfNotNull(
@@ -91,6 +99,7 @@ class MedidasSistema {
         if (paginasLentas > 0) "$paginasLentas de $paginas lentas" + (EtapaLenta.maior(etapas)?.let { ", mais tempo em: ${it.texto}" } ?: "") else null,
         if (chamadasLentas > 0) "$chamadasLentas de $chamadas chamadas lentas (pior: ${segundos(piorChamada)})" else null,
         if (travamentos > 0) "travou $travamentos vez(es) (pior: ${segundos(piorTravamento)})" else null,
+        if (paginas > 0 && inicios > 0) "scripts do HubWeb: ${decimos(iniciosMs / inicios)} ms por documento (pior: ${decimos(piorInicio)} ms)" else null,
     ).joinToString("; ").ifEmpty { if (abriu && paginas == 0) "aberto, mas a página ainda não apareceu com a tela aberta" else "" }
 }
 

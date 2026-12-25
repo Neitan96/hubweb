@@ -30,7 +30,7 @@ fun CartaoGecko(prefs: Prefs, repo: ConfigRepo) {
         val exigido = remember(minimo, regra) { GeckoPacote.espacoNecessario / GeckoPacote.MB }
         Estado(
             if (GeckoPacote.instalado) Nivel.OK else Nivel.NEUTRO, if (GeckoPacote.instalado) "Instalado" else "Não instalado",
-            "Versão ${BuildConfig.GECKO_VERSAO.substringBefore('.')}. " +
+            "Versão ${(GeckoPacote.versaoPronta ?: BuildConfig.GECKO_VERSAO).substringBefore('.')}. " +
                 if (GeckoPacote.instalado) "Ocupa ${GeckoPacote.ocupa(ctx) / GeckoPacote.MB} MB."
                 else "Sem ele, os sistemas abrem no WebView do aparelho. Precisa de $exigido MB livres; há ${GeckoPacote.espacoLivre(ctx) / GeckoPacote.MB} MB.",
         )

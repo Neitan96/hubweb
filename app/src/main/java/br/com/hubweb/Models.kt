@@ -166,6 +166,8 @@ data class AppItem(
     val tecladoBloqueio: String = "fechar",
     /** Impressoras que as páginas deste sistema podem usar (`window.HubWebImprimir`); null = nenhuma. */
     val imprimir: ImprimirItem? = null,
+    /** O limite que vale para este sistema (`imprimirLimites`, por cima de `impressoras.limites`). */
+    val limitesImpressao: LimitesImpressao = LimitesImpressao(),
     /** Botão de acessibilidade na barra; null = sem botão (veja [Acessibilidade]). */
     val acessibilidade: AcessibilidadeConfig? = null,
     /** Variáveis que precisam estar preenchidas para o sistema abrir. */
@@ -189,6 +191,8 @@ data class AppItem(
     /** Cookies e chaves do localStorage gravados antes de o sistema abrir (veja [Injetor]). */
     val cookies: List<CookieInjetado> = emptyList(),
     val armazenamento: List<ArmazenamentoInjetado> = emptyList(),
+    /** O que continua liberado quando [permitirCopiarColar] é false; null = nada. */
+    val copiaParcial: RegraCopia? = null,
 ) {
     val id: String get() = "$nome|$urlInicial"
 

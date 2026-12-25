@@ -112,6 +112,13 @@ class ServidorHttp(
         return s.localPort
     }
 
+    /** Abre na primeira porta livre de [portas]; se nenhuma servir, lança o erro da primeira. */
+    fun iniciar(portas: List<Int>): Int {
+        var erro: Exception? = null
+        for (p in portas) try { return iniciar(p) } catch (e: Exception) { if (erro == null) erro = e }
+        throw erro ?: IllegalArgumentException("nenhuma porta")
+    }
+
     fun parar() {
         runCatching { socket?.close() }
         atendentes?.shutdownNow()

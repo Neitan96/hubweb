@@ -107,6 +107,54 @@ class ImpressoraConfig(
     }
 }
 
+/**
+ * Quanto as páginas de um sistema podem mandar: `impressoras.limites` vale para todos e `imprimirLimites`, no item, muda só o
+ * dele. Comandos e o teste das Configurações não passam por aqui.
+ */
+data class LimitesImpressao(
+    /** Pedidos por minuto; 0 = sem limite. Uma impressora de etiquetas comum solta perto de uma por segundo. */
+    val porMinuto: Int = 60,
+    /** Cópias por pedido. */
+    val copias: Int = 100,
+    /** Páginas por PDF. */
+    val paginas: Int = MAXIMO_PAGINAS,
+) {
+    companion object {
+        const val MAXIMO_PAGINAS = 100
+        /** Desligado: sobra só o que o app aguenta. */
+        val SEM = LimitesImpressao(0, Trabalho.MAXIMO_COPIAS, MAXIMO_PAGINAS)
+
+        /** `false` ou `ativo: false` = sem limite; 0 numa chave = sem aquele limite; o que falta ou não vale vem do [padrao]. */
+        fun parse(v: Any?, padrao: LimitesImpressao = LimitesImpressao()): LimitesImpressao {
+            if (v == false) return SEM
+            val o = v as? JSONObject ?: return padrao
+            if (o.opt("ativo") == false) return SEM
+            fun num(k: String, padrao: Int, semLimite: Int, maximo: Int): Int {
+                val n = (o.opt(k) as? Number)?.toInt() ?: return padrao
+                return if (n < 0) padrao else if (n == 0) semLimite else n.coerceAtMost(maximo)
+            }
+            return LimitesImpressao(
+                num("porMinuto", padrao.porMinuto, SEM.porMinuto, 1_000), num("copias", padrao.copias, SEM.copias, SEM.copias),
+                num("paginas", padrao.paginas, SEM.paginas, SEM.paginas),
+            )
+        }
+    }
+}
+
+/** Conta os pedidos de cada sistema no último minuto. */
+class FreioImpressao {
+    private val pedidos = HashMap<String, ArrayDeque<Long>>()
+
+    fun passa(sistema: String, porMinuto: Int, agora: Long): Boolean {
+        if (porMinuto <= 0) return true
+        val l = pedidos.getOrPut(sistema) { ArrayDeque() }
+        while (l.isNotEmpty() && agora - l.first() >= 60_000) l.removeFirst()
+        if (l.size >= porMinuto) return false
+        l.addLast(agora)
+        return true
+    }
+}
+
 /** `imprimir` do item: em que impressoras as páginas dele podem imprimir. null = em nenhuma (sem a ponte na página). */
 class ImprimirItem(private val ids: Set<String>?) {
     fun pode(p: ImpressoraConfig) = ids == null || ids.any { it.equals(p.id, true) }

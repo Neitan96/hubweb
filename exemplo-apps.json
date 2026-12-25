@@ -59,7 +59,8 @@
       "assinaturaSha256": "0000000000000000000000000000000000000000000000000000000000000000"
     },
     "bloquearCaptura": false,
-    "gerarApk": "permitir"
+    "gerarApk": "permitir",
+    "limparAreaTransferencia": {"aposLeitor": true, "aoSair": true, "aposSegundos": 60}
   },
   "sistemas": {
     "teclado": "livre",
@@ -69,7 +70,11 @@
       "posicao": "baixo",
       "abrir": "direto",
       "itens": ["Webmail", {"sistema": "Consulta de preço", "abrir": "popup"}],
-      "maisSistemas": true
+      "maisSistemas": true,
+      "ordem": "uso",
+      "porColaborador": true,
+      "mostrarBloqueados": true,
+      "motivoBloqueado": "Você não tem permissão para usar este sistema."
     },
     "barra": {
       "visivel": true,
@@ -90,6 +95,7 @@
     "motor": "webview",
     "webviewMinimo": 80,
     "prepararGecko": true,
+    "descarregarGecko": {"ativo": true, "minutos": 30, "modo": "paginas"},
     "atualizacaoAuto": {"ativo": false, "minutos": 30},
     "abrirAoEntrar": {
       "sistema": "Webmail",
@@ -132,7 +138,7 @@
     "pedirSenha": false,
     "rotuloSenha": "Senha",
     "variaveis": {"token_api": "token"},
-    "codigos": [{"codigo": "1001", "nome": "Maria Silva", "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac"}],
+    "codigos": [{"codigo": "1001", "nome": "Maria Silva", "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac", "sistemas": ["Webmail", "Consulta de preço"]}],
     "semRede": "negar",
     "sessaoMinutos": 480,
     "inatividadeMinutos": 10,
@@ -192,13 +198,16 @@
       "instalar": true,
       "espacoMinimoMb": 500,
       "somenteWifi": true,
-      "url": "https://exemplo.com/gecko/geckoview-arm64-v8a-{versao}.aar"
+      "url": "https://exemplo.com/gecko/geckoview-arm64-v8a-{versao}.aar",
+      "versao": null,
+      "percentual": 100
     }
   },
   "conversa": {
     "ativo": true,
     "redeLocal": {
       "porta": 8765,
+      "portasAlternativas": [8766, 8767],
       "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",
       "variaveis": ["usuario", "filial"],
       "origensPermitidas": ["https://app.exemplo.com"],
@@ -290,6 +299,7 @@
     }
   },
   "impressoras": {
+    "limites": {"ativo": true, "porMinuto": 60, "copias": 100, "paginas": 100},
     "modelos": [
       {
         "nome": "etiqueta-100x50",
@@ -347,8 +357,12 @@
       }
     ]
   },
+  "downloads": {"destino": "downloads", "pasta": "HubWeb", "retencaoHoras": 72, "apagarAoSair": "nunca", "abrirAoTerminar": false, "evento": false},
+  "leitor": {"intent": {"ativo": true, "acao": "com.exemplo.hubweb.LEITURA", "extra": ["com.symbol.datawedge.data_string"], "sufixo": "enter", "permissao": null}},
+  "autoteste": {"ativo": true, "itens": ["bateria", "wifi", "gps", "camera", "lanterna", "som", "leitor", "toque"], "evento": false},
   "automacao": {
     "comandos": [
+      {"id": "2026-12-25-autoteste", "tipo": "autoteste"},
       {
         "id": "etiqueta-teste",
         "tipo": "imprimir",
@@ -477,7 +491,7 @@
       "token": null,
       "ajustarRelogio": false
     },
-    "eventos": {"ativo": true, "erros": true, "flutuantes": true, "url": "/eventos", "token": null},
+    "eventos": {"ativo": true, "erros": true, "flutuantes": true, "url": "/eventos", "token": null, "esperaMaximaSegundos": 300},
     "uso": {
       "ativo": true,
       "url": "/uso",
@@ -515,6 +529,7 @@
       "nome": "Webmail",
       "teclado": "bloqueado",
       "tecladoBotao": true,
+      "imprimirLimites": {"porMinuto": 120, "copias": 200},
       "imprimir": [
         "etiquetas"
       ],
@@ -660,7 +675,7 @@
       "nome": "Sistema legado",
       "urlInicial": "http://legado.exemplo.local:8080/",
       "urlPermitida": "legado.exemplo.local:8080/*",
-      "permitirCopiarColar": true,
+      "permitirCopiarColar": {"copiar": true, "colar": true, "campos": ["#observacao", ".copiavel"]},
       "permitirHttp": true,
       "ordem": 2,
       "grupo": "Trabalho",
@@ -1008,6 +1023,7 @@
       "perfilMaximo": "operador"
     },
     "porta": 8780,
+    "portasAlternativas": [8781, 8782],
     "usuarios": [{
       "usuario": "suporte",
       "senhaSha256": "09cb9fce4fb0518b4b99f6e2912a3c67de85c131174f57698aaadf2091c085ac",

@@ -230,7 +230,7 @@ class Cobertura(
         if (d.falhando || agora < tentarEm) return
         val lote = f.lote(POR_LOTE).ifEmpty { return }
         val ids = lote.map { it.optString("id") }
-        tentarEm = agora + DE_NOVO_MS
+        tentarEm = agora + Reenvio.espalhar(DE_NOVO_MS)
         val servidor = externa()
         if (c.destino == CoberturaConfig.Destino.SERVIDOR || c.destino == CoberturaConfig.Destino.AUTO && c.url == null && servidor != null) {
             val id = UUID.randomUUID().toString()
@@ -240,7 +240,7 @@ class Cobertura(
             return
         }
         porHttp(c, JSONArray(lote)) { erro ->
-            if (erro == null) { fila?.tirar(ids); tentarEm = 0 } else if (erro.startsWith("HTTP 4")) tentarEm = SystemClock.elapsedRealtime() + 5 * DE_NOVO_MS
+            if (erro == null) { fila?.tirar(ids); tentarEm = 0 } else if (erro.startsWith("HTTP 4")) tentarEm = SystemClock.elapsedRealtime() + Reenvio.espalhar(5 * DE_NOVO_MS)
             mostrar()
         }
     }

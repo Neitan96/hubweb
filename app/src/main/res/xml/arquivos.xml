@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Só a pasta do APK gerado em Configurações > Suporte pode ser compartilhada. -->
+<!-- O APK gerado em Configurações > Suporte e os arquivos baixados pelos sistemas (downloads.abrirAoTerminar). -->
 <paths>
     <cache-path name="apk" path="apk-configurado/" />
+    <external-files-path name="baixados" path="Download/" />
+    <external-path name="downloads" path="Download/" />
 </paths>

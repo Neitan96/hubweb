@@ -48,7 +48,7 @@ val conferirGecko = tasks.register("conferirGecko") {
 }
 if (geckoSeparado) tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(conferirGecko) }
 
-// Extensão interna do Gecko (detecção de usuário nos sistemas abertos no Gecko): o main.js é o mesmo hubweb_user.js do
+// Extensão interna do Gecko (detecção de usuário nos sistemas abertos no Gecko): o pagina.js leva o mesmo hubweb_user.js do
 // WebView, embrulhado para rodar na página e falar com o relay.js (que fala com o app). Gerado a cada build.
 val geckoExtDir = layout.buildDirectory.dir("generated/gecko-ext/assets/hubweb-ext")
 val gerarExtGecko by tasks.registering {
@@ -57,10 +57,11 @@ val gerarExtGecko by tasks.registering {
     val acess = layout.projectDirectory.file("src/main/res/raw/hubweb_acessibilidade.js")
     val imprimir = layout.projectDirectory.file("src/main/res/raw/hubweb_imprimir.js")
     val copiar = layout.projectDirectory.file("src/main/res/raw/hubweb_copiar.js")
-    inputs.files(origem, tempo, acess, imprimir, copiar)
+    val relay = layout.projectDirectory.file("src/gecko/assets/hubweb-ext/relay.js")
+    inputs.files(origem, tempo, acess, imprimir, copiar, relay)
     outputs.dir(geckoExtDir)
     doLast {
-        val dir = geckoExtDir.get().asFile.apply { mkdirs() }
+        val dir = geckoExtDir.get().asFile.apply { deleteRecursively(); mkdirs() }
         var js = origem.asFile.readText(Charsets.UTF_8)
         val ponte = "var B = { report: function (u, f, h, i, n) { window.postMessage({ __hw: 1, t: 'report', user: u, " +
             "fonte: f, idx: i, novo: n }, '*'); }, cookie: function () { return ''; } };"
@@ -77,19 +78,26 @@ val gerarExtGecko by tasks.registering {
             "      try { run(c); } catch (x) {}\n" +
             "    });\n" +
             "  });\n})();\n"
-        File(dir, "main.js").writeText(glue, Charsets.UTF_8)
-        // A medição de lentidão roda no mundo isolado, junto do relay.js.
-        File(dir, "tempo.js").writeText("var hubwebTempo = " + tempo.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n", Charsets.UTF_8)
-        // Este roda na página, que precisa enxergar window.HubWebImprimir; o relay.js avisa quando o sistema pode imprimir.
-        File(dir, "imprimir.js").writeText(
-            "(function () {\n  var ps = {}, n = 0;\n  window.addEventListener('message', function (e) {\n    var d = e.data;\n" +
+        // Dois arquivos por documento, um para cada mundo. No da página vão a detecção e a impressão, que cria
+        // window.HubWebImprimir quando o relay.js avisa que o sistema pode imprimir.
+        File(dir, "pagina.js").writeText(
+            glue + "(function () {\n  var ps = {}, n = 0;\n  window.addEventListener('message', function (e) {\n    var d = e.data;\n" +
                 "    if (e.source !== window || !d || d.__hw !== 1) return;\n" +
                 "    if (d.t === 'imprimiu') { var f = ps[d.n]; delete ps[d.n]; if (f) f(d.r); }\n    if (d.t === 'imp') criar(function (t) {\n" +
                 "      return new Promise(function (ok) { ps[++n] = ok; window.postMessage({ __hw: 1, t: 'imprimir', n: n, pedido: t }, '*'); });\n    });\n  });\n" +
                 "  var criar = " + imprimir.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n})();\n", Charsets.UTF_8,
         )
-        File(dir, "acess.js").writeText("function hubwebAcess() {\n" + acess.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n", Charsets.UTF_8)
-        File(dir, "copiar.js").writeText("function hubwebCopiar() {\n" + copiar.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n", Charsets.UTF_8)
+        // O resto roda isolado da página, com o relay.js por último: é ele que chama os outros.
+        val regra = copiar.asFile.readText(Charsets.UTF_8).trimEnd()
+        require(regra.endsWith("})(__REGRA__)")) { "hubweb_copiar.js mudou: ajuste gerarExtGecko" }
+        File(dir, "isolado.js").writeText(
+            "var hubwebT0 = performance.now();\n" +
+                "var hubwebTempo = " + tempo.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n" +
+                "function hubwebAcess() {\n" + acess.asFile.readText(Charsets.UTF_8).trimEnd() + ";\n}\n" +
+                "function hubwebCopiar(regra) {\n" + regra.removeSuffix("(__REGRA__)") + "(regra);\n}\n" +
+                relay.asFile.readText(Charsets.UTF_8),
+            Charsets.UTF_8,
+        )
     }
 }
 if (gecko) {
@@ -127,8 +135,8 @@ android {
         applicationId = "br.com.hubweb"
         minSdk = 26 // o GeckoView exige Android 8
         targetSdk = 36
-        versionCode = 40
-        versionName = "1.1.2"
+        versionCode = 41
+        versionName = "1.1.3"
         // Variante desta build; o app compara com `atualizacao.app.gecko` da lista.
         buildConfigField("boolean", "GECKO", completo.toString())
         buildConfigField("boolean", "GECKO_SEPARADO", geckoSeparado.toString())
@@ -182,6 +190,13 @@ android {
             // Sem R8: não consigo testar a versão ofuscada em aparelho aqui; o APK fica maior, porém previsível.
             isMinifyEnabled = false
             if (ksProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
+        }
+        // Cópia para medir o tempo de abertura (módulo :medicao): igual à release, mas instalada ao lado e assinada como debug.
+        if (project.hasProperty("medicao")) create("medicao") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".medicao.app"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 

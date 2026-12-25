@@ -45,6 +45,10 @@ object MotorGecko {
 
     fun limparCache() {}
 
+    const val paginas = 0
+
+    fun fecharPaginas() {}
+
     fun acessibilidade(item: AppItem) {}
 
     fun limparHost(host: String): Boolean = true

@@ -43,6 +43,8 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
 
     var erro by mutableStateOf<String?>(null); private set
     var ligada by mutableStateOf(false); private set
+    /** A porta aberta de verdade: a da lista ou uma das alternativas. */
+    var portaReal by mutableStateOf<Int?>(null); private set
     /** Texto do aviso na tela enquanto há alguém conectado; null = ninguém (ou a lista desligou o aviso). */
     var aviso by mutableStateOf<String?>(null); private set
 
@@ -87,13 +89,15 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
         emUso = cfg
         try {
             val s = ServidorHttp("gerencia", fabrica = if (cfg.https) CertificadoLocal::socket else ({ java.net.ServerSocket() }), aceita = cfg::aceita, soRedePrivada = cfg.ips == null, responder = api::responder)
-            s.iniciar(cfg.porta)
+            // Na primeira falha só espera: a porta pode estar presa por um instante na tela que acabou de ser recriada.
+            val porta = s.iniciar(listOf(cfg.porta) + if (falhas > 0) cfg.portasAlternativas else emptyList())
             servidor = s
+            portaReal = porta
             ligada = true
             erro = null
             falhouCom = null
-            if (cfg.anunciarNaRede) anuncio = Anuncio(ctx).also { it.iniciar(DeviceInfo.nomeApp(ctx) ?: DeviceInfo.name(ctx), cfg) }
-            AppLog.historico("gerência → ligada na porta ${cfg.porta}" + if (cfg.https) " (https)" else "")
+            if (cfg.anunciarNaRede) anuncio = Anuncio(ctx).also { it.iniciar(DeviceInfo.nomeApp(ctx) ?: DeviceInfo.name(ctx), porta, cfg.https) }
+            AppLog.historico("gerência → ligada na porta $porta" + (if (cfg.https) " (https)" else "") + (if (porta != cfg.porta) "; a ${cfg.porta} estava ocupada" else ""))
         } catch (e: Exception) {
             erro = "A gerência não ligou na porta ${cfg.porta}: ${e.message ?: e.javaClass.simpleName}"
             if (falhas == 0) AppLog.historico("gerência → $erro")
@@ -111,6 +115,7 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
         anuncio = null
         emUso = null
         ligadaCom = null
+        portaReal = null
         aviso = null
         if (ligada) AppLog.historico("gerência → desligada")
         ligada = false
@@ -129,7 +134,7 @@ class GerenciaServico(private val ctx: Context, private val prefs: Prefs, privat
         verificar()
     }
 
-    fun endereco(): String? = config()?.let { c -> DeviceInfo.ipv4()?.let { "${if (c.https) "https" else "http"}://$it:${c.porta}" } }
+    fun endereco(): String? = config()?.let { c -> DeviceInfo.ipv4()?.let { "${if (c.https) "https" else "http"}://$it:${portaReal ?: c.porta}" } }
 
     companion object {
         /** Sobrevive a recriar a tela: quem está no painel não precisa entrar de novo. */
@@ -145,13 +150,13 @@ private class Anuncio(ctx: Context) {
     private val nsd = ctx.getSystemService(NsdManager::class.java)
     private var ouvinte: NsdManager.RegistrationListener? = null
 
-    fun iniciar(nome: String, cfg: GerenciaConfig) {
+    fun iniciar(nome: String, porta: Int, https: Boolean) {
         val info = NsdServiceInfo().apply {
             serviceName = "HubWeb $nome".take(60)
             serviceType = "_hubweb._tcp."
-            port = cfg.porta
+            port = porta
             setAttribute("versao", BuildConfig.VERSION_NAME)
-            setAttribute("https", if (cfg.https) "1" else "0")
+            setAttribute("https", if (https) "1" else "0")
         }
         val o = object : NsdManager.RegistrationListener {
             override fun onRegistrationFailed(i: NsdServiceInfo?, e: Int) = AppLog.historico("gerência → não foi possível anunciar na rede ($e)")

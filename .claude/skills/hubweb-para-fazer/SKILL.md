@@ -32,7 +32,10 @@ Este arquivo basta para recomeçar o papel do zero. O repositório é público: 
 
 ## Formato da lista
 
-- Só funcionalidades futuras. Compilar, testar em aparelho e outras pendências operacionais ficam de fora; informá-las no relatório, sem registrar.
+- Funcionalidades futuras. Compilar, testar em aparelho e outras pendências operacionais ficam de fora (informar no relatório, sem registrar), **exceto** itens de teste ou medição que o usuário aprovou no painel.
+- Item vindo do painel leva o código no título (`## S7 · Título`). Aprovado só entra uma vez: se já existe, atualizar. Recusado ou sem resposta não entra.
+- Observação escrita pelo usuário no painel vira parte do item.
+- Se o código já faz parte do pedido, dizer no contexto o que já existe e registrar o que falta.
 - Ordem de prioridade, de cima para baixo.
 - Um título `##` por item, com: contexto em uma ou duas frases (como é hoje e o que falta), tópicos do que fazer com as chaves do JSON, esforço e risco.
 - Decisões em aberto ficam dentro do item, sob `A decidir (proposta até haver decisão):`, cada uma com a proposta. Só o usuário as fecha; silêncio não é decisão. Fechada, a resposta sobe para os tópicos e sai de "A decidir".
